@@ -1,0 +1,31 @@
+# Project Agent Instructions — AIdoforyou Stock Metadata
+
+## Antigravity Harness Adapter
+- Whenever a loaded skill instructs `Call the Skill tool with "<name>"` (or references sibling skills such as `grilling`, `domain-modeling`, `codebase-design`, `tdd`, or `code-review`), immediately read its `SKILL.md` (from `.agents/skills/<name>/SKILL.md` in the repo if present, otherwise from global `~/.agents/skills/<name>/SKILL.md` or the path listed in your available skills) and follow its instructions in full.
+- If a skill requests parallel sub-agents (e.g., `/code-review` Standards and Spec reviewers) and sub-agent spawning is unavailable, execute each reviewer role sequentially and output all reports clearly.
+
+## Verification Commands
+- Lint: `ruff check app tests alembic`
+- Typecheck (strict): `mypy app`
+- Frontend JS tests: `node --test tests/js/metadata_controllers.test.mjs`
+- Single Python test: `pytest <path-to-test-file> -v`
+- Full Python test suite: `pytest -v`
+
+## Runtime & Architecture Constraints
+- Python >= 3.14, FastAPI, SQLAlchemy async + Alembic, Pydantic v2, Jinja2/JS frontend, and Taskiq + Redis 8 async worker/scheduler.
+- Must remain compatible with both local dev mode (SQLite `aiosqlite` + in-process worker) and production mode (PostgreSQL 18 `asyncpg` + Redis 8 + Taskiq worker/scheduler).
+- Zero-raw client proxy rule: browser converts media locally into JPEG inspection proxies; server only handles ephemeral local `tmpfs` transit (`/var/tmp/stock-metadata-transit`) with no external S3/R2 bucket.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs are tracked as GitHub Issues in `ekoyuliawan/stock-metadata` via `gh`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default five-role triage vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context layout (`GLOSSARY.md` and `docs/adr/` at the repo root, created lazily). See `docs/agents/domain.md`.
