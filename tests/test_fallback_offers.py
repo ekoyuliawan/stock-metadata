@@ -16,7 +16,6 @@ from app.models import AIModel, AIProvider
 from app.models.enums import ModelTier, PlanSlug, ProviderProtocol
 from app.repositories import credit_repo, user_repo
 from app.schemas.provider import ModelIn
-from app.services import billing_service
 from app.services.catalog_service import ScopedCatalog
 from app.worker.queue import InProcessTaskQueue
 from tests.conftest import (
@@ -25,31 +24,12 @@ from tests.conftest import (
     PUBLIC_BYOK_BASE_URL,
     SAMPLE_TEXT_CONCEPT,
     FakeProviderAdapter,
+    activate_plan_by_email,
+    bearer_headers,
+    credit_balance,
     install_fake_adapter,
+    register_contributor,
 )
-
-
-def _bearer(token: str) -> dict[str, str]:
-    return {"Authorization": f"Bearer {token}"}
-
-
-async def _register_contributor(
-    client: httpx.AsyncClient, *, email: str, username: str, password: str = "StrongPassword123!"
-) -> dict[str, str]:
-    res = await client.post(
-        "/api/v1/auth/register",
-        json={"email": email, "username": username, "password": password},
-    )
-    assert res.status_code == 201, res.text
-    return _bearer(res.json()["access_token"])
-
-
-async def _activate_plan_by_email(app: FastAPI, email: str, plan_slug: PlanSlug) -> None:
-    async with app.state.container.session_factory() as session:
-        user = await user_repo.get_user_by_email(session, email)
-        assert user is not None
-        await billing_service.activate_plan(session, user, plan_slug)
-        await session.commit()
 
 
 async def _grant_credits_by_email(app: FastAPI, email: str, amount: int) -> None:
@@ -58,12 +38,6 @@ async def _grant_credits_by_email(app: FastAPI, email: str, amount: int) -> None
         assert user is not None
         await credit_repo.adjust(session, user.id, amount, "Test grant")
         await session.commit()
-
-
-async def _credit_balance(client: httpx.AsyncClient, headers: dict[str, str]) -> int:
-    res = await client.get("/api/v1/auth/me", headers=headers)
-    assert res.status_code == 200, res.text
-    return int(res.json()["credit_balance"])
 
 
 async def _submit_and_drain_text_batch(
@@ -106,7 +80,7 @@ async def test_fallback_offers_include_accessible_pro_tier_and_reprice_on_retry(
     transport = httpx.ASGITransport(app=test_app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         # 1. Active Trial Contributor: Lite & Flash Batches exclude Pro Tier (Gemini 4 Argon).
-        trial_headers = await _register_contributor(
+        trial_headers = await register_contributor(
             client, email="trial_fallback@test.example", username="trial_fallback"
         )
         platform = await _platform_models_by_id(client, trial_headers)
@@ -131,9 +105,9 @@ async def test_fallback_offers_include_accessible_pro_tier_and_reprice_on_retry(
 
         # 2. Pro Plan Contributor: Lite & Flash Batches include Pro Tier (Gemini 4 Argon) and Retry reprices to 10.
         pro_email = "pro_fallback@test.example"
-        pro_headers = await _register_contributor(client, email=pro_email, username="pro_fallback")
-        await _activate_plan_by_email(test_app, pro_email, PlanSlug.PRO)
-        pre_balance = await _credit_balance(client, pro_headers)
+        pro_headers = await register_contributor(client, email=pro_email, username="pro_fallback")
+        await activate_plan_by_email(test_app, pro_email, PlanSlug.PRO)
+        pre_balance = await credit_balance(client, pro_headers)
 
         pro_lite = await _submit_and_drain_text_batch(
             client, queue, pro_headers, platform["gemini-3.5-flash-lite"]["id"]
@@ -142,7 +116,7 @@ async def test_fallback_offers_include_accessible_pro_tier_and_reprice_on_retry(
         pro_lite_offers = {o["label"]: o for o in pro_lite["items"][0]["available_fallbacks"]}
         assert set(pro_lite_offers) == {"Gemini 4 Argon", "Gemini 4 Hydrogen", "Gemini 3.8 Flash"}
         assert pro_lite_offers["Gemini 4 Argon"]["tier"] == "pro"
-        assert await _credit_balance(client, pro_headers) == pre_balance
+        assert await credit_balance(client, pro_headers) == pre_balance
 
         pro_flash = await _submit_and_drain_text_batch(
             client, queue, pro_headers, platform["gemini-4-hydrogen"]["id"]
@@ -170,26 +144,26 @@ async def test_fallback_offers_include_accessible_pro_tier_and_reprice_on_retry(
         assert retried_item["status"] == "completed"
         assert retried_item["model_label_used"] == "Gemini 4 Argon"
         assert retried_item["credits_reserved"] == 10
-        assert await _credit_balance(client, pro_headers) == pre_balance - 10
+        assert await credit_balance(client, pro_headers) == pre_balance - 10
 
         # 3. Agency Plan Contributor & Admin (on Trial Plan) include Pro Tier in Fallback Offers.
         fake_adapter.fail = True
         agency_email = "agency_fallback@test.example"
-        agency_headers = await _register_contributor(client, email=agency_email, username="agency_fallback")
-        await _activate_plan_by_email(test_app, agency_email, PlanSlug.AGENCY)
+        agency_headers = await register_contributor(client, email=agency_email, username="agency_fallback")
+        await activate_plan_by_email(test_app, agency_email, PlanSlug.AGENCY)
         agency_flash = await _submit_and_drain_text_batch(
             client, queue, agency_headers, platform["gemini-4-hydrogen"]["id"]
         )
         assert "Gemini 4 Argon" in {o["label"] for o in agency_flash["items"][0]["available_fallbacks"]}
 
-        await _activate_plan_by_email(test_app, ADMIN_EMAIL, PlanSlug.TRIAL)
+        await activate_plan_by_email(test_app, ADMIN_EMAIL, PlanSlug.TRIAL)
         await _grant_credits_by_email(test_app, ADMIN_EMAIL, 50)
         admin_login = await client.post(
             "/api/v1/auth/login",
             json={"identifier": ADMIN_EMAIL, "password": ADMIN_PASSWORD},
         )
         assert admin_login.status_code == 200, admin_login.text
-        admin_headers = _bearer(admin_login.json()["access_token"])
+        admin_headers = bearer_headers(admin_login.json()["access_token"])
         admin_flash = await _submit_and_drain_text_batch(
             client, queue, admin_headers, platform["gemini-4-hydrogen"]["id"]
         )
@@ -474,8 +448,8 @@ async def test_fallback_offers_order_same_tier_before_higher_and_lower_tiers(
     transport = httpx.ASGITransport(app=test_app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         pro_email = "ordering_pro@test.example"
-        pro_headers = await _register_contributor(client, email=pro_email, username="ordering_pro")
-        await _activate_plan_by_email(test_app, pro_email, PlanSlug.PRO)
+        pro_headers = await register_contributor(client, email=pro_email, username="ordering_pro")
+        await activate_plan_by_email(test_app, pro_email, PlanSlug.PRO)
         platform = await _platform_models_by_id(client, pro_headers)
 
         flash_batch = await _submit_and_drain_text_batch(
@@ -495,7 +469,7 @@ async def test_workspace_retry_dialog_copy_allows_any_available_fallback_model(
 ) -> None:
     transport = httpx.ASGITransport(app=test_app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-        headers = await _register_contributor(
+        headers = await register_contributor(
             client, email="workspace_copy@test.example", username="workspace_copy"
         )
         res = await client.get("/", headers=headers)

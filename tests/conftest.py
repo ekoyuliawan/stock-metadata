@@ -12,8 +12,10 @@ from app.core.config import Settings
 from app.domain.ai_gateway import DiscoveryResult, InferenceSpec, PingSpec, VerifiedEndpoint
 from app.domain.catalog_scope import PLATFORM_SCOPE
 from app.main import create_app
-from app.models.enums import ProviderProtocol
+from app.models.enums import PlanSlug, ProviderProtocol
+from app.repositories import user_repo
 from app.schemas.provider import ApiKeyIn, ProviderUpdate
+from app.services import billing_service
 from app.services.ai_adapters.base import AdapterError, ProviderAdapter
 from app.services.ai_gateway import AIGateway
 from app.services.catalog_service import ScopedCatalog
@@ -53,7 +55,7 @@ class FakeProviderAdapter:
     async def discover(
         self, client: httpx.AsyncClient, endpoint: VerifiedEndpoint, *, timeout_s: float | None = None
     ) -> DiscoveryResult:
-        return DiscoveryResult(models=[], vision_map={})
+        return DiscoveryResult(model_ids=(), vision_map={})
 
     async def ping(
         self, client: httpx.AsyncClient, endpoint: VerifiedEndpoint, spec: PingSpec, *, timeout_s: float | None = None
@@ -70,6 +72,10 @@ class FakeProviderAdapter:
         if self.fail:
             raise AdapterError("Upstream unavailable", kind="transient", http_status=503)
         return VALID_METADATA_JSON
+
+
+def _check_fake_adapter_protocol(adapter: FakeProviderAdapter) -> ProviderAdapter:
+    return adapter
 
 
 def install_fake_adapter(app: FastAPI, adapter: ProviderAdapter) -> None:
@@ -93,6 +99,35 @@ def install_fake_adapter(app: FastAPI, adapter: ProviderAdapter) -> None:
     )
     assert isinstance(container.queue, InProcessTaskQueue)
     container.queue.processor = container.processor
+
+
+def bearer_headers(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+async def activate_plan_by_email(app: FastAPI, email: str, plan_slug: PlanSlug) -> None:
+    async with app.state.container.session_factory() as session:
+        user = await user_repo.get_user_by_email(session, email)
+        assert user is not None
+        await billing_service.activate_plan(session, user, plan_slug)
+        await session.commit()
+
+
+async def register_contributor(
+    client: httpx.AsyncClient, *, email: str, username: str, password: str = "StrongPassword123!"
+) -> dict[str, str]:
+    res = await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "username": username, "password": password},
+    )
+    assert res.status_code == 201, res.text
+    return bearer_headers(res.json()["access_token"])
+
+
+async def credit_balance(client: httpx.AsyncClient, headers: dict[str, str]) -> int:
+    res = await client.get("/api/v1/auth/me", headers=headers)
+    assert res.status_code == 200, res.text
+    return int(res.json()["credit_balance"])
 
 
 def build_test_settings() -> Settings:
