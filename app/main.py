@@ -48,6 +48,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         except Exception as exc:
             log.warning("startup_recovery_skipped", reason=type(exc).__name__)
+        if cfg.task_queue_backend != "taskiq":
+            try:
+                await container.expire_inspection_proxies()
+            except Exception as exc:
+                log.warning("startup_expiry_skipped", reason=type(exc).__name__)
         container.start_watchdog()
         yield
         await container.close()
