@@ -1,122 +1,36 @@
 """Behavioral and domain tests for cross-Tier Fallback Offers (#3)."""
 
-import json
 import uuid
-from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
-import pytest
 from fastapi import FastAPI
 
-from app.core.config import Settings
 from app.domain.ai_gateway import (
-    DiscoveryResult,
-    InferenceSpec,
     ModelPair,
-    PingSpec,
-    VerifiedEndpoint,
     manual_fallback_pool,
     select_auto_fallbacks,
 )
 from app.domain.catalog_scope import PLATFORM_SCOPE
-from app.main import create_app
 from app.models import AIModel, AIProvider
 from app.models.enums import ModelTier, PlanSlug, ProviderProtocol
 from app.repositories import credit_repo, user_repo
-from app.schemas.provider import ApiKeyIn, ModelIn, ProviderUpdate
+from app.schemas.provider import ModelIn
 from app.services import billing_service
-from app.services.ai_adapters.base import AdapterError, ProviderAdapter
-from app.services.ai_gateway import AIGateway
 from app.services.catalog_service import ScopedCatalog
-from app.worker.processor import BatchProcessor
 from app.worker.queue import InProcessTaskQueue
-
-ADMIN_EMAIL = "admin@test.example"
-ADMIN_PASSWORD = "AdminPassword123!"
-PUBLIC_BYOK_BASE_URL = "https://93.184.216.34/v1"
-SAMPLE_TEXT_CONCEPT = "Minimalist ceramic coffee mug on a wooden desk in morning sunlight"
-VALID_METADATA_JSON = json.dumps(
-    {
-        "pre_generation_audit": {
-            "detected_modules": ["food"],
-            "literal_visual_evidence": "Ceramic mug on oak desk",
-            "ip_neutralization_check": "No logos",
-            "commercial_concept": "Morning workspace routine",
-            "category_and_title_strategy": "Drinks category",
-            "keyword_strategy": "Literal nouns first",
-        },
-        "media_type": "Photos",
-        "category": "Drinks",
-        "title": "Minimalist ceramic coffee mug resting on oak wooden desk in warm morning sunlight",
-        "keywords": "coffee, mug, ceramic, wooden, desk, morning, sunlight, drink, beverage, workspace",
-    }
+from tests.conftest import (
+    ADMIN_EMAIL,
+    ADMIN_PASSWORD,
+    PUBLIC_BYOK_BASE_URL,
+    SAMPLE_TEXT_CONCEPT,
+    FakeProviderAdapter,
+    install_fake_adapter,
 )
-
-
-class FakeProviderAdapter:
-    """Boundary double for ProviderAdapter returning deterministic metadata or transient failures."""
-
-    def __init__(self, *, fail: bool = False) -> None:
-        self.fail = fail
-
-    async def discover(
-        self, client: httpx.AsyncClient, endpoint: VerifiedEndpoint, *, timeout_s: float | None = None
-    ) -> DiscoveryResult:
-        return DiscoveryResult(model_ids=(), vision_map={})
-
-    async def ping(
-        self, client: httpx.AsyncClient, endpoint: VerifiedEndpoint, spec: PingSpec, *, timeout_s: float | None = None
-    ) -> str:
-        return "ok"
-
-    async def complete(
-        self, client: httpx.AsyncClient, endpoint: VerifiedEndpoint, spec: InferenceSpec
-    ) -> str:
-        if self.fail:
-            raise AdapterError("Upstream unavailable", kind="transient", http_status=503)
-        return VALID_METADATA_JSON
-
-
-def _install_fake_adapter(app: FastAPI, adapter: ProviderAdapter) -> None:
-    container = app.state.container
-    container.ai_gateway = AIGateway(
-        container.session_factory,
-        container.http,
-        container.pacer,
-        container.settings,
-        adapters={
-            ProviderProtocol.GEMINI_NATIVE: adapter,
-            ProviderProtocol.OPENAI_COMPATIBLE: adapter,
-            ProviderProtocol.ANTHROPIC_NATIVE: adapter,
-        },
-    )
-    container.processor = BatchProcessor(
-        container.session_factory,
-        container.storage,
-        container.ai_gateway,
-        container.events,
-    )
-    assert isinstance(container.queue, InProcessTaskQueue)
-    container.queue.processor = container.processor
 
 
 def _bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
-
-
-def _test_settings() -> Settings:
-    return Settings(
-        database_url="sqlite+aiosqlite:///:memory:",
-        storage_backend="memory",
-        task_queue_backend="inprocess",
-        cookie_secure=False,
-        secret_key="test-secret-key-at-least-32-chars-long!!",
-        encryption_key="test-encrypt-key-at-least-32-chars-long!",
-        bootstrap_admin_email=ADMIN_EMAIL,
-        bootstrap_admin_username="admin",
-        bootstrap_admin_password=ADMIN_PASSWORD,
-    )
 
 
 async def _register_contributor(
@@ -181,29 +95,11 @@ async def _platform_models_by_id(client: httpx.AsyncClient, headers: dict[str, s
     return {m["model_id"]: m for m in res.json()["models"] if m["platform"] is True}
 
 
-@pytest.fixture
-async def test_app() -> AsyncIterator[FastAPI]:
-    app = create_app(_test_settings())
-    async with app.router.lifespan_context(app):
-        container = app.state.container
-        async with container.session_factory() as session:
-            platform_catalog = ScopedCatalog(session, PLATFORM_SCOPE, container.settings)
-            providers = await platform_catalog.list_providers()
-            gemini = next(p for p in providers if p.slug == "gemini")
-            await platform_catalog.update_provider(gemini.id, ProviderUpdate(peak_rpm=600))
-            await platform_catalog.add_key(
-                gemini.id,
-                ApiKeyIn(label="Primary Gemini Key", raw_key="platform-gemini-test-key-123456"),
-            )
-            await session.commit()
-        yield app
-
-
 async def test_fallback_offers_include_accessible_pro_tier_and_reprice_on_retry(
     test_app: FastAPI,
 ) -> None:
     fake_adapter = FakeProviderAdapter(fail=True)
-    _install_fake_adapter(test_app, fake_adapter)
+    install_fake_adapter(test_app, fake_adapter)
     queue = test_app.state.container.queue
     assert isinstance(queue, InProcessTaskQueue)
 
@@ -555,7 +451,7 @@ async def test_fallback_offers_order_same_tier_before_higher_and_lower_tiers(
     test_app: FastAPI,
 ) -> None:
     fake_adapter = FakeProviderAdapter(fail=True)
-    _install_fake_adapter(test_app, fake_adapter)
+    install_fake_adapter(test_app, fake_adapter)
     queue = test_app.state.container.queue
     assert isinstance(queue, InProcessTaskQueue)
 
