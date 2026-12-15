@@ -10,11 +10,15 @@
 - Frontend JS tests: `node --test tests/js/metadata_controllers.test.mjs`
 - Single Python test: `pytest <path-to-test-file> -v`
 - Full Python test suite: `pytest -v`
+- Note: `tests/` does not exist in the repo yet; run `ruff check app alembic` until created, and include `tests/` (plus `tests/js/metadata_controllers.test.mjs`) in `ruff`, `pytest`, and `node --test` once those test files exist.
 
 ## Runtime & Architecture Constraints
 - Python >= 3.14, FastAPI, SQLAlchemy async + Alembic, Pydantic v2, Jinja2/JS frontend, and Taskiq + Redis 8 async worker/scheduler.
 - Must remain compatible with both local dev mode (SQLite `aiosqlite` + in-process worker) and production mode (PostgreSQL 18 `asyncpg` + Redis 8 + Taskiq worker/scheduler).
 - Zero-raw client proxy rule: browser converts media locally into JPEG inspection proxies; server only handles ephemeral local `tmpfs` transit (`/var/tmp/stock-metadata-transit`) with no external S3/R2 bucket.
+
+## Coding Standards
+- **Coding standards** (`CODING_STANDARDS.md`): hard invariants for tenant/BYOK security, CAS credit ledger, dual-runtime twins, layer seams, and tests — read before editing `app/`, `alembic/`, or `tests/`, or when reviewing a diff.
 
 ## Agent skills
 
