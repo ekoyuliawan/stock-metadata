@@ -128,6 +128,26 @@ async def _register_contributor(
     return _bearer(res.json()["access_token"])
 
 
+async def _submit_text_batch(
+    client: httpx.AsyncClient, headers: dict[str, str], model_row_id: str
+) -> httpx.Response:
+    return await client.post(
+        "/api/v1/batches",
+        headers=headers,
+        json={
+            "input_mode": "text",
+            "model_row_id": model_row_id,
+            "text_input": SAMPLE_TEXT_CONCEPT,
+        },
+    )
+
+
+async def _credit_balance(client: httpx.AsyncClient, headers: dict[str, str]) -> int:
+    res = await client.get("/api/v1/auth/me", headers=headers)
+    assert res.status_code == 200, res.text
+    return int(res.json()["credit_balance"])
+
+
 async def _add_byok_model_via_api(client: httpx.AsyncClient, headers: dict[str, str]) -> dict[str, Any]:
     prov_res = await client.post(
         "/api/v1/byok/providers",
@@ -353,15 +373,7 @@ async def test_batch_submit_retry_and_regenerate_reject_platform_models_on_byok_
         }
 
         # Batch 1 on Trial fails and refunds its 2-credit Reservation.
-        b1_res = await client.post(
-            "/api/v1/batches",
-            headers=headers,
-            json={
-                "input_mode": "text",
-                "model_row_id": platform_by_tier["lite"]["id"],
-                "text_input": SAMPLE_TEXT_CONCEPT,
-            },
-        )
+        b1_res = await _submit_text_batch(client, headers, platform_by_tier["lite"]["id"])
         assert b1_res.status_code == 201, b1_res.text
         batch1_id = b1_res.json()["id"]
         await queue.drain()
@@ -369,19 +381,11 @@ async def test_batch_submit_retry_and_regenerate_reject_platform_models_on_byok_
         b1_detail = await client.get(f"/api/v1/batches/{batch1_id}", headers=headers)
         assert b1_detail.status_code == 200
         assert b1_detail.json()["status"] == "failed"
-        assert (await client.get("/api/v1/auth/me", headers=headers)).json()["credit_balance"] == 20
+        assert await _credit_balance(client, headers) == 20
 
         # Batch 2 on Trial completes and consumes 2 Credits (18 remaining).
         fake_adapter.fail = False
-        b2_res = await client.post(
-            "/api/v1/batches",
-            headers=headers,
-            json={
-                "input_mode": "text",
-                "model_row_id": platform_by_tier["lite"]["id"],
-                "text_input": SAMPLE_TEXT_CONCEPT,
-            },
-        )
+        b2_res = await _submit_text_batch(client, headers, platform_by_tier["lite"]["id"])
         assert b2_res.status_code == 201, b2_res.text
         batch2_id = b2_res.json()["id"]
         await queue.drain()
@@ -389,25 +393,17 @@ async def test_batch_submit_retry_and_regenerate_reject_platform_models_on_byok_
         b2_detail = await client.get(f"/api/v1/batches/{batch2_id}", headers=headers)
         assert b2_detail.status_code == 200
         assert b2_detail.json()["status"] == "completed"
-        assert (await client.get("/api/v1/auth/me", headers=headers)).json()["credit_balance"] == 18
+        assert await _credit_balance(client, headers) == 18
 
         # Move Contributor to BYOK Free with 18 unused Credits still on balance.
         await _activate_plan_by_email(test_app, contributor_email, PlanSlug.BYOK_FREE)
 
         for tier in ("lite", "flash", "pro"):
-            submit_res = await client.post(
-                "/api/v1/batches",
-                headers=headers,
-                json={
-                    "input_mode": "text",
-                    "model_row_id": platform_by_tier[tier]["id"],
-                    "text_input": SAMPLE_TEXT_CONCEPT,
-                },
-            )
+            submit_res = await _submit_text_batch(client, headers, platform_by_tier[tier]["id"])
             assert submit_res.status_code == 403
             assert "BYOK Free" in submit_res.text
             assert "BYOK Connection" in submit_res.text
-            assert (await client.get("/api/v1/auth/me", headers=headers)).json()["credit_balance"] == 18
+            assert await _credit_balance(client, headers) == 18
 
         for retry_payload in ({}, {"model_row_id": platform_by_tier["flash"]["id"]}):
             retry_res = await client.post(
@@ -416,7 +412,7 @@ async def test_batch_submit_retry_and_regenerate_reject_platform_models_on_byok_
                 json=retry_payload,
             )
             assert retry_res.status_code == 403
-            assert (await client.get("/api/v1/auth/me", headers=headers)).json()["credit_balance"] == 18
+            assert await _credit_balance(client, headers) == 18
 
         regen_res = await client.post(
             f"/api/v1/batches/{batch2_id}/regenerate",
@@ -424,18 +420,10 @@ async def test_batch_submit_retry_and_regenerate_reject_platform_models_on_byok_
             json={},
         )
         assert regen_res.status_code == 403
-        assert (await client.get("/api/v1/auth/me", headers=headers)).json()["credit_balance"] == 18
+        assert await _credit_balance(client, headers) == 18
 
         # Submitting with the Contributor's own BYOK Connection Model still succeeds at 0 Credit cost.
-        byok_batch_res = await client.post(
-            "/api/v1/batches",
-            headers=headers,
-            json={
-                "input_mode": "text",
-                "model_row_id": byok_model["id"],
-                "text_input": SAMPLE_TEXT_CONCEPT,
-            },
-        )
+        byok_batch_res = await _submit_text_batch(client, headers, byok_model["id"])
         assert byok_batch_res.status_code == 201, byok_batch_res.text
         byok_batch_id = byok_batch_res.json()["id"]
         await queue.drain()
@@ -445,7 +433,7 @@ async def test_batch_submit_retry_and_regenerate_reject_platform_models_on_byok_
         assert byok_detail.json()["status"] == "completed"
         assert byok_detail.json()["key_source"] == "byok"
         assert byok_detail.json()["items"][0]["credits_reserved"] == 0
-        assert (await client.get("/api/v1/auth/me", headers=headers)).json()["credit_balance"] == 18
+        assert await _credit_balance(client, headers) == 18
 
 
 async def test_batch_processor_excludes_platform_fallback_offers_on_byok_free(
@@ -468,15 +456,7 @@ async def test_batch_processor_excludes_platform_fallback_offers_on_byok_free(
         )
 
         # Control case on active Trial: exhausted Flash candidates produce Lite Fallback Offers.
-        trial_res = await client.post(
-            "/api/v1/batches",
-            headers=headers,
-            json={
-                "input_mode": "text",
-                "model_row_id": flash_model["id"],
-                "text_input": SAMPLE_TEXT_CONCEPT,
-            },
-        )
+        trial_res = await _submit_text_batch(client, headers, flash_model["id"])
         assert trial_res.status_code == 201, trial_res.text
         await queue.drain()
 
@@ -492,15 +472,7 @@ async def test_batch_processor_excludes_platform_fallback_offers_on_byok_free(
         # Mid-flight Plan change to BYOK Free: Fallback Offers exclude all Platform Catalog Models.
         fake_adapter.entered = asyncio.Event()
         fake_adapter.release = asyncio.Event()
-        byok_free_res = await client.post(
-            "/api/v1/batches",
-            headers=headers,
-            json={
-                "input_mode": "text",
-                "model_row_id": flash_model["id"],
-                "text_input": SAMPLE_TEXT_CONCEPT,
-            },
-        )
+        byok_free_res = await _submit_text_batch(client, headers, flash_model["id"])
         assert byok_free_res.status_code == 201, byok_free_res.text
         await asyncio.wait_for(fake_adapter.entered.wait(), timeout=20.0)
         await _activate_plan_by_email(test_app, contributor_email, PlanSlug.BYOK_FREE)
@@ -512,6 +484,6 @@ async def test_batch_processor_excludes_platform_fallback_offers_on_byok_free(
         byok_free_item = byok_free_detail.json()["items"][0]
         assert byok_free_item["status"] == "failed"
         assert byok_free_item["available_fallbacks"] == []
-        assert (await client.get("/api/v1/auth/me", headers=headers)).json()["credit_balance"] == 20
+        assert await _credit_balance(client, headers) == 20
 
 
