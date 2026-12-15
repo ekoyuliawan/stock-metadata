@@ -5,4 +5,4 @@ The same code runs in Local Mode (SQLite, in-process task queue, in-memory event
 ## Consequences
 
 - Recovery differs by mode: Local Mode fails every in-flight Item on startup, since nothing else can still be processing it; Production Mode only recovers Items stalled for more than 10 minutes, from both the web watchdog (every 60 s) and the scheduler (every 5 min), relying on compare-and-swap transitions so the two never double-settle an Item.
-- Scheduled jobs (Expiry sweep, record pruning) are defined on the Taskiq scheduler.
+- Expiry and housekeeping also split by mode: Production Mode runs Inspection Proxy Expiry sweeps and record pruning on the Taskiq scheduler (keeping Expiry out of web server processes), whereas Local Mode runs Inspection Proxy Expiry sweeps at application startup and on each in-process watchdog tick.

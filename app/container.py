@@ -13,6 +13,7 @@ from app.core.logging import get_logger
 from app.core.rate_limit import RateLimiter, RedisSlidingWindowLimiter, SlidingWindowLimiter
 from app.db.session import create_engine, create_session_factory
 from app.services.ai_gateway import AIGateway
+from app.services.batch_state import commit_with_retry
 from app.services.events import EventBus, InMemoryEventBus, RedisEventBus
 from app.services.rpm_pacer import InMemoryRpmPacer, RedisRpmPacer, RpmPacer
 from app.services.storage_service import AssetService
@@ -43,6 +44,16 @@ class Container:
     redis: Any = None
     watchdog_task: asyncio.Task[None] | None = None
 
+    async def expire_inspection_proxies(self) -> int:
+        if self.settings.task_queue_backend == "taskiq":
+            return 0
+        async with self.session_factory() as session:
+            count = await self.assets.gc_expired(session)
+            await commit_with_retry(session)
+        if count:
+            log.info("inspection_proxies_expired", count=count)
+        return count
+
     def start_watchdog(self, interval_seconds: float = 60.0) -> None:
         if self.watchdog_task is not None and not self.watchdog_task.done():
             return
@@ -50,6 +61,11 @@ class Container:
         async def _loop() -> None:
             while True:
                 await asyncio.sleep(interval_seconds)
+                if self.settings.task_queue_backend != "taskiq":
+                    try:
+                        await self.expire_inspection_proxies()
+                    except Exception as exc:
+                        log.warning("watchdog_expiry_error", error=type(exc).__name__)
                 try:
                     await self.processor.recover_stale_batches()
                 except Exception as exc:
