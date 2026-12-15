@@ -1,0 +1,126 @@
+"""Shared Local Mode test fixtures and ProviderAdapter boundary double."""
+
+import asyncio
+import json
+from collections.abc import AsyncIterator
+
+import httpx
+import pytest
+from fastapi import FastAPI
+
+from app.core.config import Settings
+from app.domain.ai_gateway import DiscoveryResult, InferenceSpec, PingSpec, VerifiedEndpoint
+from app.domain.catalog_scope import PLATFORM_SCOPE
+from app.main import create_app
+from app.models.enums import ProviderProtocol
+from app.schemas.provider import ApiKeyIn, ProviderUpdate
+from app.services.ai_adapters.base import AdapterError, ProviderAdapter
+from app.services.ai_gateway import AIGateway
+from app.services.catalog_service import ScopedCatalog
+from app.worker.processor import BatchProcessor
+from app.worker.queue import InProcessTaskQueue
+
+ADMIN_EMAIL = "admin@test.example"
+ADMIN_PASSWORD = "AdminPassword123!"
+PUBLIC_BYOK_BASE_URL = "https://93.184.216.34/v1"
+SAMPLE_TEXT_CONCEPT = "Minimalist ceramic coffee mug on a wooden desk in morning sunlight"
+VALID_METADATA_JSON = json.dumps(
+    {
+        "pre_generation_audit": {
+            "detected_modules": ["food"],
+            "literal_visual_evidence": "Ceramic mug on oak desk",
+            "ip_neutralization_check": "No logos",
+            "commercial_concept": "Morning workspace routine",
+            "category_and_title_strategy": "Drinks category",
+            "keyword_strategy": "Literal nouns first",
+        },
+        "media_type": "Photos",
+        "category": "Drinks",
+        "title": "Minimalist ceramic coffee mug resting on oak wooden desk in warm morning sunlight",
+        "keywords": "coffee, mug, ceramic, wooden, desk, morning, sunlight, drink, beverage, workspace",
+    }
+)
+
+
+class FakeProviderAdapter:
+    """Boundary double for ProviderAdapter returning deterministic output or transient errors."""
+
+    def __init__(self, *, fail: bool = False) -> None:
+        self.fail = fail
+        self.entered: asyncio.Event | None = None
+        self.release: asyncio.Event | None = None
+
+    async def discover(
+        self, client: httpx.AsyncClient, endpoint: VerifiedEndpoint, *, timeout_s: float | None = None
+    ) -> DiscoveryResult:
+        return DiscoveryResult(models=[], vision_map={})
+
+    async def ping(
+        self, client: httpx.AsyncClient, endpoint: VerifiedEndpoint, spec: PingSpec, *, timeout_s: float | None = None
+    ) -> str:
+        return "ok"
+
+    async def complete(
+        self, client: httpx.AsyncClient, endpoint: VerifiedEndpoint, spec: InferenceSpec
+    ) -> str:
+        if self.entered is not None:
+            self.entered.set()
+        if self.release is not None:
+            await self.release.wait()
+        if self.fail:
+            raise AdapterError("Upstream unavailable", kind="transient", http_status=503)
+        return VALID_METADATA_JSON
+
+
+def install_fake_adapter(app: FastAPI, adapter: ProviderAdapter) -> None:
+    container = app.state.container
+    container.ai_gateway = AIGateway(
+        container.session_factory,
+        container.http,
+        container.pacer,
+        container.settings,
+        adapters={
+            ProviderProtocol.GEMINI_NATIVE: adapter,
+            ProviderProtocol.OPENAI_COMPATIBLE: adapter,
+            ProviderProtocol.ANTHROPIC_NATIVE: adapter,
+        },
+    )
+    container.processor = BatchProcessor(
+        container.session_factory,
+        container.storage,
+        container.ai_gateway,
+        container.events,
+    )
+    assert isinstance(container.queue, InProcessTaskQueue)
+    container.queue.processor = container.processor
+
+
+def build_test_settings() -> Settings:
+    return Settings(
+        database_url="sqlite+aiosqlite:///:memory:",
+        storage_backend="memory",
+        task_queue_backend="inprocess",
+        secret_key="test-secret-key-at-least-32-chars-long!!",
+        encryption_key="test-encrypt-key-at-least-32-chars-long!",
+        bootstrap_admin_email=ADMIN_EMAIL,
+        bootstrap_admin_username="admin",
+        bootstrap_admin_password=ADMIN_PASSWORD,
+    )
+
+
+@pytest.fixture
+async def test_app() -> AsyncIterator[FastAPI]:
+    app = create_app(build_test_settings())
+    async with app.router.lifespan_context(app):
+        container = app.state.container
+        async with container.session_factory() as session:
+            platform_catalog = ScopedCatalog(session, PLATFORM_SCOPE, container.settings)
+            providers = await platform_catalog.list_providers()
+            gemini = next(p for p in providers if p.slug == "gemini")
+            await platform_catalog.update_provider(gemini.id, ProviderUpdate(peak_rpm=600))
+            await platform_catalog.add_key(
+                gemini.id,
+                ApiKeyIn(label="Primary Gemini Key", raw_key="platform-gemini-test-key-123456"),
+            )
+            await session.commit()
+        yield app
