@@ -96,6 +96,52 @@ async def _upload_inspection_proxy(
     return dict(res.json())
 
 
+async def _stop_watchdog(app: FastAPI) -> None:
+    container = app.state.container
+    if container.watchdog_task is not None:
+        container.watchdog_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await container.watchdog_task
+        container.watchdog_task = None
+
+
+async def _seed_expired_pending_proxy(
+    app: FastAPI,
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    filename: str,
+    expired_by: timedelta,
+) -> tuple[uuid.UUID, str]:
+    asset_id = uuid.uuid7()
+    storage_key = f"u/{user_id}/{asset_id}"
+    await app.state.container.storage.put(storage_key, VALID_PNG_BYTES, "image/png")
+    session.add(
+        EphemeralAsset(
+            id=asset_id,
+            user_id=user_id,
+            original_filename=filename,
+            mime_type="image/png",
+            size_bytes=len(VALID_PNG_BYTES),
+            storage_key=storage_key,
+            status=AssetStatus.PENDING,
+            expires_at=utcnow() - expired_by,
+        )
+    )
+    return asset_id, storage_key
+
+
+def _write_orphan_file(transit_dir: Path, filename: str, *, stale: bool) -> Path:
+    orphan_dir = transit_dir / "u"
+    orphan_dir.mkdir(parents=True, exist_ok=True)
+    path = orphan_dir / filename
+    path.write_bytes(VALID_PNG_BYTES)
+    if stale:
+        old_mtime = time.time() - (PROXY_TTL.total_seconds() + 120)
+        os.utime(path, (old_mtime, old_mtime))
+    return path
+
+
 async def test_local_mode_startup_expires_stale_inspection_proxies_and_preserves_fresh_ones(
     tmp_path: Path,
 ) -> None:
@@ -105,8 +151,6 @@ async def test_local_mode_startup_expires_stale_inspection_proxies_and_preserves
     await _bootstrap_sqlite_schema(settings)
 
     contributor_email = "startup_expiry@test.example"
-    pending_asset_id = uuid.uuid7()
-    pending_key = ""
 
     # Session 1: upload Inspection Proxies and leave expired rows + orphan files in Transit.
     app1 = create_app(settings)
@@ -135,31 +179,17 @@ async def test_local_mode_startup_expires_stale_inspection_proxies_and_preserves
                 assert fresh_row is not None
                 fresh_uploaded_key = fresh_row.storage_key
 
-                pending_key = f"u/{contributor.id}/{pending_asset_id}"
-                await app1.state.container.storage.put(pending_key, VALID_PNG_BYTES, "image/png")
-                session.add(
-                    EphemeralAsset(
-                        id=pending_asset_id,
-                        user_id=contributor.id,
-                        original_filename="expired_pending.png",
-                        mime_type="image/png",
-                        size_bytes=len(VALID_PNG_BYTES),
-                        storage_key=pending_key,
-                        status=AssetStatus.PENDING,
-                        expires_at=utcnow() - timedelta(seconds=5),
-                    )
+                pending_asset_id, pending_key = await _seed_expired_pending_proxy(
+                    app1,
+                    session,
+                    user_id=contributor.id,
+                    filename="expired_pending.png",
+                    expired_by=timedelta(seconds=5),
                 )
                 await session.commit()
 
-            orphan_dir = transit_dir / "u"
-            orphan_dir.mkdir(parents=True, exist_ok=True)
-            stale_orphan = orphan_dir / "stale_orphan.png"
-            stale_orphan.write_bytes(VALID_PNG_BYTES)
-            old_mtime = time.time() - (PROXY_TTL.total_seconds() + 120)
-            os.utime(stale_orphan, (old_mtime, old_mtime))
-
-            fresh_orphan = orphan_dir / "fresh_orphan.png"
-            fresh_orphan.write_bytes(VALID_PNG_BYTES)
+            stale_orphan = _write_orphan_file(transit_dir, "stale_orphan.png", stale=True)
+            fresh_orphan = _write_orphan_file(transit_dir, "fresh_orphan.png", stale=False)
 
     # Session 2: Local Mode startup immediately sweeps expired Inspection Proxies & stale orphans.
     app2 = create_app(settings)
@@ -241,11 +271,7 @@ async def test_local_mode_watchdog_periodically_expires_inspection_proxies(
     app = create_app(settings)
     async with app.router.lifespan_context(app):
         container = app.state.container
-        if container.watchdog_task is not None:
-            container.watchdog_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await container.watchdog_task
-            container.watchdog_task = None
+        await _stop_watchdog(app)
 
         await _configure_platform_gemini_key(app)
         fake_adapter = FakeProviderAdapter(fail=True)
@@ -285,7 +311,6 @@ async def test_local_mode_watchdog_periodically_expires_inspection_proxies(
             await queue.drain()
 
             # Simulate 30 minutes elapsing for the failed proxy + add an expired PENDING proxy & stale orphan.
-            pending_asset_id = uuid.uuid7()
             async with container.session_factory() as session:
                 contributor = await user_repo.get_user_by_email(session, contributor_email)
                 assert contributor is not None
@@ -299,31 +324,17 @@ async def test_local_mode_watchdog_periodically_expires_inspection_proxies(
                 assert fresh_row is not None
                 fresh_proxy_key = fresh_row.storage_key
 
-                pending_key = f"u/{contributor.id}/{pending_asset_id}"
-                await container.storage.put(pending_key, VALID_PNG_BYTES, "image/png")
-                session.add(
-                    EphemeralAsset(
-                        id=pending_asset_id,
-                        user_id=contributor.id,
-                        original_filename="watchdog_pending.png",
-                        mime_type="image/png",
-                        size_bytes=len(VALID_PNG_BYTES),
-                        storage_key=pending_key,
-                        status=AssetStatus.PENDING,
-                        expires_at=utcnow() - timedelta(seconds=10),
-                    )
+                pending_asset_id, pending_key = await _seed_expired_pending_proxy(
+                    app,
+                    session,
+                    user_id=contributor.id,
+                    filename="watchdog_pending.png",
+                    expired_by=timedelta(seconds=10),
                 )
                 await session.commit()
 
-            orphan_dir = transit_dir / "u"
-            orphan_dir.mkdir(parents=True, exist_ok=True)
-            stale_orphan = orphan_dir / "watchdog_stale_orphan.png"
-            stale_orphan.write_bytes(VALID_PNG_BYTES)
-            old_mtime = time.time() - (PROXY_TTL.total_seconds() + 120)
-            os.utime(stale_orphan, (old_mtime, old_mtime))
-
-            fresh_orphan = orphan_dir / "watchdog_fresh_orphan.png"
-            fresh_orphan.write_bytes(VALID_PNG_BYTES)
+            stale_orphan = _write_orphan_file(transit_dir, "watchdog_stale_orphan.png", stale=True)
+            fresh_orphan = _write_orphan_file(transit_dir, "watchdog_fresh_orphan.png", stale=False)
 
             # Start the Local Mode watchdog on a short interval and wait for Expiry to complete.
             container.start_watchdog(interval_seconds=0.02)
@@ -426,11 +437,7 @@ async def test_local_mode_expiry_uses_commit_with_retry_and_isolates_errors_from
     app1 = create_app(settings)
     async with app1.router.lifespan_context(app1):
         container1 = app1.state.container
-        if container1.watchdog_task is not None:
-            container1.watchdog_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await container1.watchdog_task
-            container1.watchdog_task = None
+        await _stop_watchdog(app1)
 
         transport1 = httpx.ASGITransport(app=app1)
         async with httpx.AsyncClient(transport=transport1, base_url="http://testserver") as client1:
@@ -508,11 +515,7 @@ async def test_local_mode_expiry_uses_commit_with_retry_and_isolates_errors_from
     async with app2.router.lifespan_context(app2):
         assert sweep_fault_calls == 1
         container2 = app2.state.container
-        if container2.watchdog_task is not None:
-            container2.watchdog_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await container2.watchdog_task
-            container2.watchdog_task = None
+        await _stop_watchdog(app2)
 
         transport2 = httpx.ASGITransport(app=app2)
         async with httpx.AsyncClient(transport=transport2, base_url="http://testserver") as client2:
@@ -563,7 +566,6 @@ async def test_production_mode_skips_expiry_on_web_startup_and_watchdog(
     await _bootstrap_sqlite_schema(local_seed_settings)
 
     contributor_email = "prod_mode_expiry@test.example"
-    pending_asset_id = uuid.uuid7()
 
     # Seed expired Inspection Proxies, a stale orphan file, and a stale in-flight Item.
     seed_app = create_app(local_seed_settings)
@@ -584,19 +586,12 @@ async def test_production_mode_skips_expiry_on_web_startup_and_watchdog(
             uploaded_key = uploaded_row.storage_key
             uploaded_row.expires_at = utcnow() - timedelta(minutes=5)
 
-            pending_key = f"u/{contributor.id}/{pending_asset_id}"
-            await seed_app.state.container.storage.put(pending_key, VALID_PNG_BYTES, "image/png")
-            session.add(
-                EphemeralAsset(
-                    id=pending_asset_id,
-                    user_id=contributor.id,
-                    original_filename="prod_expired_pending.png",
-                    mime_type="image/png",
-                    size_bytes=len(VALID_PNG_BYTES),
-                    storage_key=pending_key,
-                    status=AssetStatus.PENDING,
-                    expires_at=utcnow() - timedelta(minutes=5),
-                )
+            pending_asset_id, pending_key = await _seed_expired_pending_proxy(
+                seed_app,
+                session,
+                user_id=contributor.id,
+                filename="prod_expired_pending.png",
+                expired_by=timedelta(minutes=5),
             )
             _, stale_item_id = await _seed_inflight_batch_and_item(
                 session,
@@ -606,12 +601,7 @@ async def test_production_mode_skips_expiry_on_web_startup_and_watchdog(
             )
             await session.commit()
 
-        orphan_dir = transit_dir / "u"
-        orphan_dir.mkdir(parents=True, exist_ok=True)
-        stale_orphan = orphan_dir / "prod_stale_orphan.png"
-        stale_orphan.write_bytes(VALID_PNG_BYTES)
-        old_mtime = time.time() - (PROXY_TTL.total_seconds() + 120)
-        os.utime(stale_orphan, (old_mtime, old_mtime))
+        stale_orphan = _write_orphan_file(transit_dir, "prod_stale_orphan.png", stale=True)
 
     # Double only the external Taskiq Redis broker boundary; run real Production Mode lifespan & watchdog.
     monkeypatch.setattr("app.worker.main.broker.startup", AsyncMock())
@@ -621,11 +611,7 @@ async def test_production_mode_skips_expiry_on_web_startup_and_watchdog(
     prod_app = create_app(prod_settings)
     async with prod_app.router.lifespan_context(prod_app):
         container = prod_app.state.container
-        if container.watchdog_task is not None:
-            container.watchdog_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await container.watchdog_task
-            container.watchdog_task = None
+        await _stop_watchdog(prod_app)
 
         # Startup in Production Mode must NOT run Expiry.
         async with container.session_factory() as session:
