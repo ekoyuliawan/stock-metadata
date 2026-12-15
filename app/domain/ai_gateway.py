@@ -172,19 +172,26 @@ def select_auto_fallbacks(models: Sequence[ModelPair], primary: ModelPair, needs
 def manual_fallback_pool(
     models: Sequence[ModelPair], primary: ModelPair, exclude_ids: set[uuid.UUID], needs_vision: bool
 ) -> list[ModelPair]:
-    """Same tier and lower tiers (never higher)."""
-    rank = TIER_ORDER.get(primary[0].tier, 3)
+    """All tiers within the same catalog, ordered same-tier first then tier descending."""
+    p_model, p_provider = primary
     out = [
         (m, p)
         for m, p in models
         if m.id not in exclude_ids
         and m.is_active
         and p.is_active
-        and p.owner_user_id == primary[1].owner_user_id
-        and TIER_ORDER.get(m.tier, 3) <= rank
+        and p.owner_user_id == p_provider.owner_user_id
         and (m.supports_vision or not needs_vision)
     ]
-    return sorted(out, key=lambda mp: (-TIER_ORDER.get(mp[0].tier, 0), mp[0].fallback_priority))
+    return sorted(
+        out,
+        key=lambda mp: (
+            0 if mp[0].tier == p_model.tier else 1,
+            -TIER_ORDER.get(mp[0].tier, 0),
+            mp[0].fallback_priority,
+            mp[0].label,
+        ),
+    )
 
 
 def evaluate_zero_model_probe(
