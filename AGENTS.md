@@ -2,11 +2,11 @@
 
 ## Antigravity Harness Adapter
 - Whenever a loaded skill instructs `Call the Skill tool with "<name>"` (or references sibling skills such as `grilling`, `domain-modeling`, `codebase-design`, `tdd`, or `code-review`), immediately read its `SKILL.md` (from `.agents/skills/<name>/SKILL.md` in the repo if present, otherwise from global `~/.agents/skills/<name>/SKILL.md` or the path listed in your available skills) and follow its instructions in full.
-- If a skill requests parallel sub-agents (e.g., `/code-review` Standards and Spec reviewers) and sub-agent spawning is unavailable, execute each reviewer role sequentially and output all reports clearly.
+- When spawning read-only `research` sub-agents (e.g., `/code-review` Standards and Spec reviewers), include `git log` and `git diff` output in their prompts because they have no shell access; if sub-agent spawning is unavailable, run each reviewer role sequentially.
 
 ## GitHub Issue Delivery Workflow
 - Every GitHub issue implementation (including `/implement #<n>`) must complete the full delivery lifecycle through `/pr`:
-  1. **Feature branch:** Check out a dedicated branch from `main` (e.g., `fix/<slug>-<n>` or `feat/<slug>-<n>`) before making edits or commits.
+  1. **Feature branch:** Sync `main` (`git checkout main; git pull --ff-only`), then check out a dedicated branch (e.g., `fix/<slug>-<n>` or `feat/<slug>-<n>`) before making edits or commits.
   2. **Implement & verify:** Follow `tdd` at pre-agreed seams, run verification commands (`ruff`, `mypy`, `pytest`), and commit to the feature branch.
   3. **Code review:** Run two-axis `/code-review` (Standards + Spec) against the pre-work base commit and commit any fixes on top.
   4. **Pull Request (`/pr`):** Push the feature branch and open a GitHub PR targeting `main` using the `pr` skill template (`Summary`, `Evidence`, `Merge Danger`) with `Closes #<n>`.
@@ -15,7 +15,7 @@
 ## Verification Commands
 - Bootstrap `.venv` (only if `.venv\Scripts\python.exe` is missing): `py -3.14 -m venv .venv` then `.venv\Scripts\python.exe -m pip install -e ".[dev]"`
 - Lint: `.venv\Scripts\ruff.exe check app tests alembic`
-- Typecheck (strict): `.venv\Scripts\mypy.exe app`
+- Typecheck (strict): `.venv\Scripts\mypy.exe app tests`
 - Single Python test: `.venv\Scripts\pytest.exe <path-to-test-file> -v`
 - Full Python test suite: `.venv\Scripts\pytest.exe -v`
 - Frontend JS tests (once `tests/js/` exists): `node --test tests/js/metadata_controllers.test.mjs`

@@ -36,7 +36,7 @@ jobs:
         run: ruff check app tests alembic
 
       - name: Typecheck (mypy)
-        run: mypy app
+        run: mypy app tests
 
       - name: Python tests (pytest)
         run: pytest -v

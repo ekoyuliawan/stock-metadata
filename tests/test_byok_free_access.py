@@ -21,7 +21,11 @@ from tests.conftest import (
     PUBLIC_BYOK_BASE_URL,
     SAMPLE_TEXT_CONCEPT,
     FakeProviderAdapter,
+    activate_plan_by_email,
+    bearer_headers,
+    credit_balance,
     install_fake_adapter,
+    register_contributor,
 )
 
 BYOK_FREE_DENIAL_REASON = (
@@ -29,29 +33,6 @@ BYOK_FREE_DENIAL_REASON = (
     "Platform Catalog models. Use a BYOK Connection in API Connections or "
     "upgrade to a paid plan."
 )
-
-
-def _bearer(token: str) -> dict[str, str]:
-    return {"Authorization": f"Bearer {token}"}
-
-
-async def _activate_plan_by_email(app: FastAPI, email: str, plan_slug: PlanSlug) -> None:
-    async with app.state.container.session_factory() as session:
-        user = await user_repo.get_user_by_email(session, email)
-        assert user is not None
-        await billing_service.activate_plan(session, user, plan_slug)
-        await session.commit()
-
-
-async def _register_contributor(
-    client: httpx.AsyncClient, *, email: str, username: str, password: str = "StrongPassword123!"
-) -> dict[str, str]:
-    res = await client.post(
-        "/api/v1/auth/register",
-        json={"email": email, "username": username, "password": password},
-    )
-    assert res.status_code == 201, res.text
-    return _bearer(res.json()["access_token"])
 
 
 async def _submit_text_batch(
@@ -66,12 +47,6 @@ async def _submit_text_batch(
             "text_input": SAMPLE_TEXT_CONCEPT,
         },
     )
-
-
-async def _credit_balance(client: httpx.AsyncClient, headers: dict[str, str]) -> int:
-    res = await client.get("/api/v1/auth/me", headers=headers)
-    assert res.status_code == 200, res.text
-    return int(res.json()["credit_balance"])
 
 
 async def _add_byok_model_via_api(client: httpx.AsyncClient, headers: dict[str, str]) -> dict[str, Any]:
@@ -210,10 +185,10 @@ async def test_public_config_locks_platform_models_and_keeps_byok_unlocked_for_b
     transport = httpx.ASGITransport(app=test_app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         contributor_email = "catalog_contributor@test.example"
-        headers = await _register_contributor(client, email=contributor_email, username="catalog_contrib")
+        headers = await register_contributor(client, email=contributor_email, username="catalog_contrib")
         byok_model = await _add_byok_model_via_api(client, headers)
 
-        await _activate_plan_by_email(test_app, contributor_email, PlanSlug.BYOK_FREE)
+        await activate_plan_by_email(test_app, contributor_email, PlanSlug.BYOK_FREE)
 
         me_res = await client.get("/api/v1/auth/me", headers=headers)
         assert me_res.status_code == 200
@@ -233,13 +208,15 @@ async def test_public_config_locks_platform_models_and_keeps_byok_unlocked_for_b
         assert byok_entries[0]["locked"] is False
         assert byok_entries[0]["credit_cost"] == 0
 
-        await _activate_plan_by_email(test_app, ADMIN_EMAIL, PlanSlug.BYOK_FREE)
+        await activate_plan_by_email(test_app, ADMIN_EMAIL, PlanSlug.BYOK_FREE)
         admin_login = await client.post(
             "/api/v1/auth/login",
             json={"identifier": ADMIN_EMAIL, "password": ADMIN_PASSWORD},
         )
         assert admin_login.status_code == 200
-        admin_cfg = await client.get("/api/v1/config/public", headers=_bearer(admin_login.json()["access_token"]))
+        admin_cfg = await client.get(
+            "/api/v1/config/public", headers=bearer_headers(admin_login.json()["access_token"])
+        )
         assert admin_cfg.status_code == 200
         admin_platform_models = [m for m in admin_cfg.json()["models"] if m["platform"] is True]
         assert {m["tier"] for m in admin_platform_models} == {"lite", "flash", "pro"}
@@ -257,7 +234,7 @@ async def test_batch_submit_retry_and_regenerate_reject_platform_models_on_byok_
     transport = httpx.ASGITransport(app=test_app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         contributor_email = "batch_contributor@test.example"
-        headers = await _register_contributor(client, email=contributor_email, username="batch_contrib")
+        headers = await register_contributor(client, email=contributor_email, username="batch_contrib")
         byok_model = await _add_byok_model_via_api(client, headers)
 
         cfg_res = await client.get("/api/v1/config/public", headers=headers)
@@ -276,7 +253,7 @@ async def test_batch_submit_retry_and_regenerate_reject_platform_models_on_byok_
         b1_detail = await client.get(f"/api/v1/batches/{batch1_id}", headers=headers)
         assert b1_detail.status_code == 200
         assert b1_detail.json()["status"] == "failed"
-        assert await _credit_balance(client, headers) == 20
+        assert await credit_balance(client, headers) == 20
 
         # Batch 2 on Trial completes and consumes 2 Credits (18 remaining).
         fake_adapter.fail = False
@@ -288,17 +265,17 @@ async def test_batch_submit_retry_and_regenerate_reject_platform_models_on_byok_
         b2_detail = await client.get(f"/api/v1/batches/{batch2_id}", headers=headers)
         assert b2_detail.status_code == 200
         assert b2_detail.json()["status"] == "completed"
-        assert await _credit_balance(client, headers) == 18
+        assert await credit_balance(client, headers) == 18
 
         # Move Contributor to BYOK Free with 18 unused Credits still on balance.
-        await _activate_plan_by_email(test_app, contributor_email, PlanSlug.BYOK_FREE)
+        await activate_plan_by_email(test_app, contributor_email, PlanSlug.BYOK_FREE)
 
         for tier in ("lite", "flash", "pro"):
             submit_res = await _submit_text_batch(client, headers, platform_by_tier[tier]["id"])
             assert submit_res.status_code == 403
             assert "BYOK Free" in submit_res.text
             assert "BYOK Connection" in submit_res.text
-            assert await _credit_balance(client, headers) == 18
+            assert await credit_balance(client, headers) == 18
 
         for retry_payload in ({}, {"model_row_id": platform_by_tier["flash"]["id"]}):
             retry_res = await client.post(
@@ -307,7 +284,7 @@ async def test_batch_submit_retry_and_regenerate_reject_platform_models_on_byok_
                 json=retry_payload,
             )
             assert retry_res.status_code == 403
-            assert await _credit_balance(client, headers) == 18
+            assert await credit_balance(client, headers) == 18
 
         regen_res = await client.post(
             f"/api/v1/batches/{batch2_id}/regenerate",
@@ -315,7 +292,7 @@ async def test_batch_submit_retry_and_regenerate_reject_platform_models_on_byok_
             json={},
         )
         assert regen_res.status_code == 403
-        assert await _credit_balance(client, headers) == 18
+        assert await credit_balance(client, headers) == 18
 
         # Submitting with the Contributor's own BYOK Connection Model still succeeds at 0 Credit cost.
         byok_batch_res = await _submit_text_batch(client, headers, byok_model["id"])
@@ -328,7 +305,7 @@ async def test_batch_submit_retry_and_regenerate_reject_platform_models_on_byok_
         assert byok_detail.json()["status"] == "completed"
         assert byok_detail.json()["key_source"] == "byok"
         assert byok_detail.json()["items"][0]["credits_reserved"] == 0
-        assert await _credit_balance(client, headers) == 18
+        assert await credit_balance(client, headers) == 18
 
 
 async def test_batch_processor_excludes_platform_fallback_offers_on_byok_free(
@@ -342,7 +319,7 @@ async def test_batch_processor_excludes_platform_fallback_offers_on_byok_free(
     transport = httpx.ASGITransport(app=test_app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         contributor_email = "fallback_contributor@test.example"
-        headers = await _register_contributor(client, email=contributor_email, username="fallback_contrib")
+        headers = await register_contributor(client, email=contributor_email, username="fallback_contrib")
 
         cfg_res = await client.get("/api/v1/config/public", headers=headers)
         assert cfg_res.status_code == 200
@@ -370,7 +347,7 @@ async def test_batch_processor_excludes_platform_fallback_offers_on_byok_free(
         byok_free_res = await _submit_text_batch(client, headers, flash_model["id"])
         assert byok_free_res.status_code == 201, byok_free_res.text
         await asyncio.wait_for(fake_adapter.entered.wait(), timeout=20.0)
-        await _activate_plan_by_email(test_app, contributor_email, PlanSlug.BYOK_FREE)
+        await activate_plan_by_email(test_app, contributor_email, PlanSlug.BYOK_FREE)
         fake_adapter.release.set()
         await queue.drain()
 
@@ -379,6 +356,6 @@ async def test_batch_processor_excludes_platform_fallback_offers_on_byok_free(
         byok_free_item = byok_free_detail.json()["items"][0]
         assert byok_free_item["status"] == "failed"
         assert byok_free_item["available_fallbacks"] == []
-        assert await _credit_balance(client, headers) == 20
+        assert await credit_balance(client, headers) == 20
 
 

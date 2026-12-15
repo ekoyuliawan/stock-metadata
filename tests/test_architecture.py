@@ -1,4 +1,4 @@
-"""Deterministic AST checks enforcing CODING_STANDARDS.md ARCH-1 layer boundaries."""
+"""Deterministic AST checks enforcing CODING_STANDARDS.md ARCH-1 & DATA-1 invariants."""
 
 import ast
 from pathlib import Path
@@ -128,3 +128,46 @@ def test_sqlalchemy_statements_confined_to_repositories() -> None:
             )
 
     assert violations == [], "ARCH-1 SQLAlchemy statement confinement violations:\n" + "\n".join(violations)
+
+
+def _iter_assignment_targets(target: ast.expr) -> list[ast.expr]:
+    if isinstance(target, (ast.Tuple, ast.List)):
+        out: list[ast.expr] = []
+        for elt in target.elts:
+            out.extend(_iter_assignment_targets(elt))
+        return out
+    if isinstance(target, ast.Starred):
+        return _iter_assignment_targets(target.value)
+    return [target]
+
+
+def test_credit_balance_not_mutated_via_attribute_assignment() -> None:
+    violations: list[str] = []
+    for root in (APP_ROOT, REPO_ROOT / "tests"):
+        for path in sorted(root.rglob("*.py")):
+            rel = path.relative_to(REPO_ROOT).as_posix()
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=rel)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Assign):
+                    targets = [t for raw in node.targets for t in _iter_assignment_targets(raw)]
+                elif isinstance(node, (ast.AugAssign, ast.AnnAssign)):
+                    targets = _iter_assignment_targets(node.target)
+                else:
+                    targets = []
+                violations.extend(
+                    f"{rel}:{target.lineno} assigns directly to '.credit_balance'"
+                    for target in targets
+                    if isinstance(target, ast.Attribute) and target.attr == "credit_balance"
+                )
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Name)
+                    and node.func.id == "setattr"
+                    and len(node.args) >= 2
+                    and isinstance(node.args[1], ast.Constant)
+                    and node.args[1].value == "credit_balance"
+                ):
+                    violations.append(f"{rel}:{node.lineno} mutates 'credit_balance' via setattr()")
+    assert violations == [], (
+        "DATA-1 credit ledger violations (mutate credit_balance only via credit_repo):\n" + "\n".join(violations)
+    )
