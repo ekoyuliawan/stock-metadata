@@ -69,6 +69,17 @@ async def check_model_access(
     cost = tier_cost(cfg, model.tier)
     if user.role == UserRole.ADMIN:
         return Access(True, "", cost, KeySource.PLATFORM)
+    if slug == PlanSlug.BYOK_FREE:
+        return Access(
+            False,
+            (
+                "The BYOK Free plan is limited to BYOK Connections and does not include "
+                "Platform Catalog models. Use a BYOK Connection in API Connections or "
+                "upgrade to a paid plan."
+            ),
+            cost,
+            KeySource.PLATFORM,
+        )
     if slug == PlanSlug.TRIAL:
         if not trial_active(user):
             return Access(
