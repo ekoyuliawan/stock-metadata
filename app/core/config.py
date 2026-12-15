@@ -1,0 +1,77 @@
+"""Application settings (12-factor, loaded from environment / .env)."""
+
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+DEFAULT_INSECURE_SECRET_KEY = "change-me-in-production-please-use-a-long-random-string"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", case_sensitive=False)
+
+    app_env: str = "development"
+    app_name: str = "AIdoforyou Stock Metadata"
+    app_url: str = "http://localhost:8000"
+    secret_key: str = DEFAULT_INSECURE_SECRET_KEY
+    encryption_key: str = ""
+
+    database_url: str = "sqlite+aiosqlite:///./metadata.db"
+    redis_url: str = "redis://localhost:6379/0"
+    task_queue_backend: str = "inprocess"  # taskiq | inprocess
+    storage_backend: str = "local"  # local | memory
+    transit_storage_dir: str = "/var/tmp/stock-metadata-transit"
+
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = 30
+    refresh_token_expire_days: int = 14
+    session_expire_hours: int = 24 * 7
+
+    cors_origins: str = ""
+    trusted_proxy_ips: str = ""
+    cookie_secure: bool = False
+    allow_private_byok_urls: bool = False
+
+    bootstrap_admin_email: str = "admin@example.com"
+    bootstrap_admin_username: str = "admin"
+    bootstrap_admin_password: str = ""
+
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = "no-reply@example.com"
+
+    log_level: str = "INFO"
+    seed_on_startup: bool = True
+
+    @property
+    def is_sqlite(self) -> bool:
+        return self.database_url.startswith("sqlite")
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def trusted_proxy_set(self) -> set[str]:
+        return {ip.strip() for ip in self.trusted_proxy_ips.split(",") if ip.strip()}
+
+    def validate_production_security(self) -> None:
+        if self.app_env.strip().lower() != "production":
+            return
+        secret = self.secret_key.strip()
+        enc = self.encryption_key.strip()
+        if secret == DEFAULT_INSECURE_SECRET_KEY or len(secret) < 32:
+            raise RuntimeError("Production SECRET_KEY must be replaced with at least 32 random characters.")
+        if len(enc) < 32 or enc == secret:
+            raise RuntimeError("Production ENCRYPTION_KEY must be at least 32 chars and distinct from SECRET_KEY.")
+        if not self.cookie_secure:
+            raise RuntimeError("COOKIE_SECURE must be true in production.")
+        if self.storage_backend.strip().lower() != "local" or not self.transit_storage_dir.strip():
+            raise RuntimeError("Production requires STORAGE_BACKEND=local with a valid TRANSIT_STORAGE_DIR.")
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

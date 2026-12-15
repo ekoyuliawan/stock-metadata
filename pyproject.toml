@@ -1,0 +1,71 @@
+[build-system]
+requires = ["setuptools>=84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aidoforyou-stock-metadata"
+version = "3.0.0"
+description = "SaaS multi-provider Adobe Stock metadata generator (FastAPI + Taskiq worker)."
+requires-python = ">=3.14"
+dependencies = [
+  "fastapi>=0.165.2",
+  "uvicorn[standard]>=0.56.0",
+  "pydantic>=2.14.4",
+  "pydantic-settings>=2.16.4",
+  "email-validator>=2.4.0",
+  "sqlalchemy[asyncio]>=2.1.10",
+  "alembic>=1.20.1",
+  "asyncpg>=0.32.0",
+  "aiosqlite>=0.22.1",
+  "greenlet>=3.5.6",
+  "httpx>=0.29.0",
+  "redis[hiredis]>=8.2.0,<9",
+  "taskiq>=0.13.0",
+  "taskiq-redis>=1.2.4",
+  "pwdlib[argon2]>=0.4.2",
+  "PyJWT>=2.15.1",
+  "cryptography>=51.0.1",
+  "jinja2>=3.1.6",
+  "python-multipart>=0.0.34",
+  "structlog>=26.1.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=9.2.0",
+  "pytest-asyncio>=1.5.0",
+  "ruff>=0.17.6",
+  "mypy>=2.4.1",
+]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.setuptools.package-data]
+app = ["templates/**/*", "static/**/*"]
+
+[tool.ruff]
+target-version = "py314"
+line-length = 120
+extend-exclude = ["alembic/versions"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "ASYNC", "FAST", "PERF", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+"app/core/constants.py" = ["E501"]
+
+[tool.mypy]
+python_version = "3.14"
+strict = true
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["pwdlib.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["."]
+testpaths = ["tests"]

@@ -1,0 +1,317 @@
+{# Shared reusable UI macros (Auth header, Revealable password/secret field, Toggle switch) #}
+
+{% macro auth_header(title, subtitle) %}
+<div class="mb-7 text-center">
+  <div class="w-11 h-11 rounded-xl bg-[var(--accent)] text-white mx-auto mb-4 flex items-center justify-center text-lg font-extrabold" aria-hidden="true">A</div>
+  <h1 class="ds-page-title">{{ title }}</h1>
+  <p class="text-sm ds-muted mt-1.5">{{ subtitle }}</p>
+</div>
+{% endmacro %}
+
+{% macro password_field(id, label, model_expr, placeholder='', required=False, autocomplete='', minlength=None, extra_link_href='', extra_link_text='', input_class='ds-input', placeholder_expr='', label_attr_for='') %}
+<div class="ds-field" x-data="{ revealed: false }">
+  {% if extra_link_href and extra_link_text %}
+  <div class="flex justify-between items-center">
+    <label {% if label_attr_for %}:for="{{ label_attr_for }}"{% else %}for="{{ id }}"{% endif %} class="ds-label">{{ label }}</label>
+    <a href="{{ extra_link_href }}" class="text-[13px] font-semibold text-[var(--accent-text)] hover:underline">{{ extra_link_text }}</a>
+  </div>
+  {% else %}
+  <label {% if label_attr_for %}:for="{{ label_attr_for }}"{% else %}for="{{ id }}"{% endif %} class="ds-label">{{ label }}</label>
+  {% endif %}
+  <div class="relative flex items-center">
+    <input {% if label_attr_for %}:id="{{ label_attr_for }}"{% else %}id="{{ id }}"{% endif %}
+           :type="revealed ? 'text' : 'password'"
+           x-model="{{ model_expr }}"
+           {% if required %}required{% endif %}
+           {% if minlength %}minlength="{{ minlength }}"{% endif %}
+           {% if autocomplete %}autocomplete="{{ autocomplete }}"{% endif %}
+           {% if placeholder_expr %}:placeholder="{{ placeholder_expr }}"{% elif placeholder %}placeholder="{{ placeholder }}"{% endif %}
+           class="{{ input_class }} pr-11" />
+    <button type="button" @click="revealed = !revealed"
+            :aria-pressed="revealed"
+            :aria-label="revealed ? 'Hide secret' : 'Show secret'"
+            class="ds-chip-action absolute right-1.5 ds-muted hover:text-[var(--text-primary)]">
+      <svg x-show="!revealed" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+      </svg>
+      <svg x-show="revealed" x-cloak class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l18 18" />
+      </svg>
+    </button>
+  </div>
+</div>
+{% endmacro %}
+
+{% macro toggle_switch(label, checked_expr, change_expr, disabled_expr='', extra_class='') %}
+<label class="ds-check-label {{ extra_class }}">
+  <input type="checkbox" switch role="switch" class="ds-switch"
+         :checked="{{ checked_expr }}"
+         {% if disabled_expr %}:disabled="{{ disabled_expr }}"{% endif %}
+         @change="{{ change_expr }}" />
+  <span>{{ label }}</span>
+</label>
+{% endmacro %}
+
+{% macro preset_picker(form_expr='provForm') %}
+<div class="ds-field">
+  <span class="ds-label">Quick Presets</span>
+  <div class="flex flex-wrap gap-2">
+    <template x-for="p in presets" :key="p.slug">
+      <button type="button" @click="applyPreset(p)"
+              :class="{{ form_expr }}.slug === p.slug ? 'is-selected' : ''"
+              class="ds-option-card py-2 px-3.5 text-[13px] font-semibold" x-text="p.name"></button>
+    </template>
+  </div>
+</div>
+{% endmacro %}
+
+{% macro key_pool_section(id_prefix='prov-key', form_class='ds-inset p-4 grid grid-cols-1 md:grid-cols-12 gap-3 items-end') %}
+<div class="flex flex-wrap gap-2.5" x-show="prov.keys.length > 0">
+  <template x-for="k in prov.keys" :key="k.id">
+    <div class="ds-badge ds-badge-neutral py-1.5 px-3 gap-2.5">
+      <span class="font-semibold text-[var(--text-primary)]" x-text="k.label || 'Key'"></span>
+      <span class="ds-mono" x-text="k.key_hint"></span>
+      <button x-show="k.cooldown_until" type="button" @click="resetCooldown(prov.id, k.id)"
+              :disabled="isBusy('resetKey:' + k.id)" :aria-busy="isBusy('resetKey:' + k.id)"
+              class="ds-chip-action text-[var(--status-warning-text)] font-semibold hover:underline">
+        <span x-show="isBusy('resetKey:' + k.id)" class="ds-spinner"></span>
+        <span x-text="isBusy('resetKey:' + k.id) ? 'Resetting...' : 'Reset Cooldown'"></span>
+      </button>
+      <button type="button" @click="deleteKey(prov.id, k)" :disabled="isBusy('delKey:' + k.id)"
+              class="ds-chip-action text-[var(--status-danger-text)]" aria-label="Delete key">
+        <span x-show="isBusy('delKey:' + k.id)" class="ds-spinner"></span>
+        <svg x-show="!isBusy('delKey:' + k.id)" class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+      </button>
+    </div>
+  </template>
+</div>
+<div x-show="openKeyForms[prov.id]" x-cloak class="{{ form_class }}">
+  <div class="ds-field lg:col-span-3 md:col-span-3">
+    <label :for="'{{ id_prefix }}-label-' + prov.id" class="ds-label">Key Label</label>
+    <input :id="'{{ id_prefix }}-label-' + prov.id" type="text" x-model="keyDrafts[prov.id + '_label']" placeholder="Optional label" class="ds-input ds-input-sm" />
+  </div>
+  <div class="lg:col-span-7 md:col-span-7">
+    {{ password_field(id_prefix ~ '-val', 'Secret API Key', "keyDrafts[prov.id + '_key']", placeholder='Paste secret API key...', input_class='ds-input ds-input-sm ds-mono', label_attr_for="'" ~ id_prefix ~ "-val-' + prov.id") }}
+  </div>
+  <div class="sm:col-span-2 lg:col-span-2 md:col-span-2">
+    <button type="button" @click="addKey(prov.id)" :disabled="isBusy('addKey:' + prov.id) || !(keyDrafts[prov.id + '_key'] || '').trim()"
+            :aria-busy="isBusy('addKey:' + prov.id)" class="ds-btn ds-btn-secondary ds-btn-sm w-full whitespace-nowrap">
+      <span x-show="isBusy('addKey:' + prov.id)" class="ds-spinner"></span>
+      <span x-text="isBusy('addKey:' + prov.id) ? 'Saving...' : 'Save Key'"></span>
+    </button>
+  </div>
+</div>
+{% endmacro %}
+
+{% macro connection_test_alert() %}
+<div x-show="testResults[prov.id]" x-cloak class="ds-alert" :class="window.Metadata.alertClassForTest(testResults[prov.id])">
+  <div class="space-y-2 ds-mono text-[13px] w-full">
+    <div class="font-semibold font-sans"
+         x-text="window.Metadata.formatTestHeadline(testResults[prov.id])"></div>
+    <div x-show="testResults[prov.id]?.discovered_models?.length" class="space-y-2 pt-1">
+      <div class="text-xs font-sans font-semibold ds-muted">Discovered models (click chip to prefill Add Model):</div>
+      <div class="flex flex-wrap gap-1.5">
+        <template x-for="mid in (testResults[prov.id]?.discovered_models || []).slice(0, 16)" :key="mid">
+          <button type="button" @click="prefillDiscoveredModel(prov.id, mid)"
+                  :disabled="isModelRegistered(prov.id, mid)"
+                  :class="isModelRegistered(prov.id, mid) ? 'is-registered' : ''"
+                  class="ds-model-chip"
+                  :title="isModelRegistered(prov.id, mid) ? (mid + ' is already added') : ('Prefill ' + mid)">
+            <span x-text="mid"></span>
+            <span x-show="isModelRegistered(prov.id, mid)" class="ds-model-chip-tag">Added</span>
+          </button>
+        </template>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 pt-1">
+        <select x-model="testModelPick[prov.id]" aria-label="Ping specific discovered model" class="ds-select ds-select-sm w-auto max-w-[240px] ds-mono">
+          <option value="">Auto-select model...</option>
+          <template x-for="mid in (testResults[prov.id]?.discovered_models || [])" :key="'opt-' + mid">
+            <option :value="mid" x-text="mid"></option>
+          </template>
+        </select>
+        <button type="button" @click="testConnection(prov, testModelPick[prov.id] || '')"
+                :disabled="isBusy('test:' + prov.id)" :aria-busy="isBusy('test:' + prov.id)"
+                class="ds-btn ds-btn-secondary ds-btn-sm whitespace-nowrap">
+          <span x-show="isBusy('test:' + prov.id)" class="ds-spinner"></span>
+          <span x-text="isBusy('test:' + prov.id) ? 'Pinging...' : 'Ping Model'"></span>
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endmacro %}
+
+{% macro model_form_error_alert() %}
+<div x-show="modelFormError" x-cloak class="ds-alert ds-alert-danger justify-between items-center text-[13px]" role="alert">
+  <span x-text="modelFormError"></span>
+  <div class="flex items-center gap-2 shrink-0">
+    <button x-show="conflictModel" type="button" @click="editConflictModel()"
+            class="ds-btn ds-btn-secondary ds-btn-sm whitespace-nowrap">Edit Existing Model</button>
+    <button type="button" @click="modelFormError = ''; conflictModel = null" class="ds-chip-action" aria-label="Dismiss model error">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+    </button>
+  </div>
+</div>
+{% endmacro %}
+
+{% macro edit_provider_dialog() %}
+<dialog x-ref="editProvDialog" closedby="any" class="ds-dialog" aria-labelledby="edit-prov-title">
+  <form @submit.prevent="saveProviderEdit" class="p-6 space-y-4">
+    <div class="flex items-start justify-between gap-3">
+      <h3 id="edit-prov-title" class="ds-section-title" x-text="isAdmin ? 'Edit Provider' : 'Edit Connection'"></h3>
+      <button type="button" @click="closeEditProvider()" class="ds-icon-btn" aria-label="Close">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div x-show="editProvError" x-cloak class="ds-alert ds-alert-danger text-[13px]" role="alert" x-text="editProvError"></div>
+    <div class="ds-field">
+      <label for="edit-prov-name" class="ds-label" x-text="isAdmin ? 'Provider Name' : 'Connection Name'"></label>
+      <input id="edit-prov-name" type="text" x-model="editProvForm.name" required class="ds-input" />
+    </div>
+    <div class="ds-field">
+      <label for="edit-prov-url" class="ds-label">Base URL</label>
+      <input id="edit-prov-url" type="text" x-model="editProvForm.base_url" class="ds-input ds-mono" />
+    </div>
+    <div class="ds-field">
+      <label for="edit-prov-rpm" class="ds-label">Peak RPM</label>
+      <input id="edit-prov-rpm" type="number" x-model.number="editProvForm.peak_rpm" min="1" max="600" required class="ds-input ds-mono" />
+    </div>
+    <div class="flex items-center justify-between gap-2.5 pt-2">
+      <span x-show="editProvDirty()" class="ds-badge ds-badge-warning">Unsaved changes</span>
+      <span x-show="!editProvDirty()"></span>
+      <div class="flex gap-2">
+        <button type="button" @click="closeEditProvider()" autofocus class="ds-btn ds-btn-secondary ds-btn-md">Cancel</button>
+        <button type="submit" :disabled="savingProvider" :aria-busy="savingProvider" class="ds-btn ds-btn-primary ds-btn-md">
+          <span x-show="savingProvider" class="ds-spinner"></span>
+          <span x-text="savingProvider ? 'Saving...' : 'Save Changes'"></span>
+        </button>
+      </div>
+    </div>
+  </form>
+</dialog>
+{% endmacro %}
+
+{% macro edit_model_dialog() %}
+<dialog x-ref="editModelDialog" closedby="any" class="ds-dialog" aria-labelledby="edit-model-title">
+  <form @submit.prevent="saveModelEdit" class="p-6 space-y-4">
+    <div class="flex items-start justify-between gap-3">
+      <div>
+        <h3 id="edit-model-title" class="ds-section-title">Edit Model</h3>
+        <p class="ds-mono text-xs ds-muted mt-0.5" x-text="editModelForm.model_id"></p>
+      </div>
+      <button type="button" @click="closeEditModel()" class="ds-icon-btn" aria-label="Close">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div x-show="editModelError" x-cloak class="ds-alert ds-alert-danger text-[13px]" role="alert" x-text="editModelError"></div>
+    <div class="ds-field">
+      <label for="edit-m-id" class="ds-label">Model ID</label>
+      <input id="edit-m-id" type="text" x-model="editModelForm.model_id" required class="ds-input ds-mono" />
+    </div>
+    <div class="ds-field">
+      <label for="edit-m-label" class="ds-label">Display Label</label>
+      <input id="edit-m-label" type="text" x-model="editModelForm.label" required class="ds-input" />
+    </div>
+    <div class="grid grid-cols-2 gap-3">
+      <div class="ds-field">
+        <label for="edit-m-tier" class="ds-label">Tier</label>
+        <select id="edit-m-tier" x-model="editModelForm.tier" class="ds-select">
+          <option value="lite">Lite</option><option value="flash">Flash</option><option value="pro">Pro</option>
+        </select>
+      </div>
+      <div class="ds-field">
+        <label for="edit-m-think" class="ds-label">Thinking</label>
+        <select id="edit-m-think" x-model="editModelForm.thinking_level" class="ds-select">
+          <option value="high">High</option><option value="low">Low</option><option value="none">Off</option>
+        </select>
+      </div>
+    </div>
+    <div class="grid grid-cols-2 gap-3 items-center">
+      <div class="ds-field">
+        <label for="edit-m-prio" class="ds-label">Fallback Priority</label>
+        <input id="edit-m-prio" type="number" x-model.number="editModelForm.fallback_priority" min="1" max="1000" required class="ds-input ds-mono" />
+      </div>
+      <label class="ds-check-label text-sm font-medium pt-5">
+        <input type="checkbox" x-model="editModelForm.allow_auto_fallback" class="w-4 h-4 rounded" />
+        <span>Auto-Fallback</span>
+      </label>
+    </div>
+    <div class="flex flex-wrap gap-5 pt-1 text-sm">
+      <label class="ds-check-label font-medium">
+        <input type="checkbox" x-model="editModelForm.supports_vision" class="w-4 h-4 rounded" />
+        <span>Supports Vision</span>
+      </label>
+      <label class="ds-check-label font-medium">
+        <input type="checkbox" x-model="editModelForm.is_active" class="w-4 h-4 rounded" />
+        <span>Active</span>
+      </label>
+    </div>
+    <div class="flex items-center justify-between gap-2.5 pt-2">
+      <span x-show="editModelDirty()" class="ds-badge ds-badge-warning">Unsaved changes</span>
+      <span x-show="!editModelDirty()"></span>
+      <div class="flex gap-2">
+        <button type="button" @click="closeEditModel()" autofocus class="ds-btn ds-btn-secondary ds-btn-md">Cancel</button>
+        <button type="submit" :disabled="savingModel" :aria-busy="savingModel" class="ds-btn ds-btn-primary ds-btn-md">
+          <span x-show="savingModel" class="ds-spinner"></span>
+          <span x-text="savingModel ? 'Saving...' : 'Save Changes'"></span>
+        </button>
+      </div>
+    </div>
+  </form>
+</dialog>
+{% endmacro %}
+
+{% macro add_model_form(id_prefix, is_admin=False, collapsible=False) %}
+<form {% if collapsible %}x-show="showAddModel" x-cloak class="ds-inset p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4 items-end"{% else %}class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4 items-end"{% endif %}
+      @submit.prevent="createModel">
+  <div class="ds-field lg:col-span-2">
+    <label for="{{ id_prefix }}-prov" class="ds-label">{{ 'Provider' if is_admin else 'Connection' }}</label>
+    <select id="{{ id_prefix }}-prov" x-model="modelForm.provider_id" required class="ds-select">
+      <option value="">{{ 'Select provider...' if is_admin else 'Select connection...' }}</option>
+      <template x-for="p in providers" :key="p.id"><option :value="p.id" x-text="p.name"></option></template>
+    </select>
+  </div>
+  <div class="ds-field lg:col-span-2">
+    <label for="{{ id_prefix }}-id" class="ds-label">Model ID</label>
+    <input id="{{ id_prefix }}-id" x-ref="modelIdInput" type="text" x-model="modelForm.model_id" required placeholder="e.g. gemini-4-hydrogen" class="ds-input ds-mono" />
+  </div>
+  <div class="ds-field lg:col-span-2">
+    <label for="{{ id_prefix }}-label" class="ds-label">Display Label</label>
+    <input id="{{ id_prefix }}-label" x-ref="modelLabelInput" type="text" x-model="modelForm.label" required placeholder="e.g. Gemini 4 Hydrogen" class="ds-input" />
+  </div>
+  <div class="ds-field lg:col-span-1">
+    <label for="{{ id_prefix }}-tier" class="ds-label">Tier</label>
+    <select id="{{ id_prefix }}-tier" x-model="modelForm.tier" class="ds-select">
+      <option value="lite">Tier: Lite</option>
+      <option value="flash">Tier: Flash</option>
+      <option value="pro">Tier: Pro</option>
+    </select>
+  </div>
+  <div class="ds-field lg:col-span-1">
+    <label for="{{ id_prefix }}-think" class="ds-label">Thinking</label>
+    <select id="{{ id_prefix }}-think" x-model="modelForm.thinking_level" class="ds-select">
+      <option value="high">High</option>
+      <option value="low">Low</option>
+      <option value="none">Off</option>
+    </select>
+  </div>
+  <div class="ds-field lg:col-span-1">
+    <label for="{{ id_prefix }}-prio" class="ds-label">Priority</label>
+    <input id="{{ id_prefix }}-prio" type="number" x-model.number="modelForm.fallback_priority" min="1" max="1000" required class="ds-input ds-mono" />
+  </div>
+  <div class="ds-field lg:col-span-2 flex justify-start pb-1">
+    <label class="ds-check-label text-sm font-medium">
+      <input type="checkbox" x-model="modelForm.supports_vision" class="w-4 h-4 rounded" />
+      <span>Supports Vision (Images)</span>
+    </label>
+  </div>
+  <div class="sm:col-span-2 lg:col-span-1 flex justify-end">
+    <button type="submit" :disabled="creatingModel" :aria-busy="creatingModel"
+            class="ds-btn {{ 'ds-btn-primary' if is_admin else 'ds-btn-secondary' }} ds-btn-md w-full lg:w-auto whitespace-nowrap">
+      <span x-show="creatingModel" class="ds-spinner"></span>
+      <span x-text="creatingModel ? 'Adding...' : {{ '\'Create Model\'' if is_admin else '\'+ Add Model\'' }}"></span>
+    </button>
+  </div>
+</form>
+{% endmacro %}

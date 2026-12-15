@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}Users &amp; Credits — Admin{% endblock %}
+{% block header_title %}Admin · Users &amp; Credits{% endblock %}
+{% block content %}
+<div x-data="adminUsers()" class="ds-card overflow-hidden">
+  <div class="px-6 py-4 border-b border-[var(--border-subtle)]">
+    <h2 class="ds-section-title">Registered Accounts</h2>
+    <p class="text-[13px] ds-muted mt-0.5">Manage subscription plans and adjust credit balances via the ledger</p>
+  </div>
+  <div class="ds-table-wrap border-0 rounded-none ds-scroll" tabindex="0" role="region" aria-label="Registered users">
+    <table class="ds-table ds-table-responsive">
+      <thead>
+        <tr>
+          <th>User</th>
+          <th>Plan</th>
+          <th>Credits</th>
+          <th>Adjust Credits</th>
+        </tr>
+      </thead>
+      <tbody>
+        <template x-for="u in users" :key="u.id">
+          <tr>
+            <td data-label="User">
+              <div class="font-semibold" x-text="u.username"></div>
+              <div class="text-[13px] ds-muted" x-text="u.email"></div>
+            </td>
+            <td data-label="Plan">
+              <select :value="u.plan_slug" :disabled="!!updatingPlan[u.id]" :aria-busy="!!updatingPlan[u.id]"
+                      aria-label="User plan" @change="changePlan(u, $event)"
+                      class="ds-select ds-select-sm w-36">
+                <option value="trial">Trial</option>
+                <option value="byok_free">BYOK Free</option>
+                <option value="pro">Pro</option>
+                <option value="agency">Agency</option>
+              </select>
+            </td>
+            <td data-label="Credits" class="ds-mono font-bold text-base" x-text="u.credit_balance"></td>
+            <td data-label="Adjust Credits" class="ds-td-stack">
+              <div class="flex flex-wrap items-center gap-2">
+                <input type="number" x-model.number="deltas[u.id]" aria-label="Credit delta" placeholder="+50 or -10" class="ds-input ds-input-sm ds-mono w-28" />
+                <input type="text" x-model="notes[u.id]" aria-label="Adjustment reason" placeholder="Reason (optional)" class="ds-input ds-input-sm w-44" />
+                <button type="button" @click="applyCredits(u)"
+                        :disabled="!!adjusting[u.id] || !deltas[u.id] || Number(deltas[u.id]) === 0"
+                        :aria-busy="!!adjusting[u.id]"
+                        class="ds-btn ds-btn-secondary ds-btn-sm">
+                  <span x-show="adjusting[u.id]" class="ds-spinner"></span>
+                  <span x-text="adjusting[u.id] ? 'Applying...' : 'Apply'"></span>
+                </button>
+              </div>
+            </td>
+          </tr>
+        </template>
+        <tr x-show="users.length === 0">
+          <td colspan="4" class="ds-empty-state">No registered accounts found.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script id="admin-users-boot" type="application/json">{{ boot_data|tojson }}</script>
+<script src="/static/js/pages/admin-users.js?v={{ ASSET_VERSION }}"></script>
+{% endblock %}

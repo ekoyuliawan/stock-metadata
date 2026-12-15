@@ -1,0 +1,147 @@
+"""Assets, batches and items persistence."""
+
+import uuid
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import EphemeralAsset, GenerationBatch, GenerationItem
+from app.models.enums import AssetStatus, BatchStatus, ItemStatus
+
+
+async def get_asset(session: AsyncSession, asset_id: uuid.UUID) -> EphemeralAsset | None:
+    return await session.get(EphemeralAsset, asset_id)
+
+
+async def get_asset_for_user(session: AsyncSession, asset_id: uuid.UUID, user_id: uuid.UUID) -> EphemeralAsset | None:
+    return await session.scalar(
+        select(EphemeralAsset).where(EphemeralAsset.id == asset_id, EphemeralAsset.user_id == user_id)
+    )
+
+
+async def list_assets_for_user(
+    session: AsyncSession, asset_ids: list[uuid.UUID], user_id: uuid.UUID
+) -> list[EphemeralAsset]:
+    result = await session.scalars(
+        select(EphemeralAsset).where(EphemeralAsset.id.in_(asset_ids), EphemeralAsset.user_id == user_id)
+    )
+    return list(result.all())
+
+
+async def expired_assets(session: AsyncSession, now: datetime, limit: int = 500) -> list[EphemeralAsset]:
+    result = await session.scalars(
+        select(EphemeralAsset)
+        .where(
+            EphemeralAsset.expires_at <= now,
+            EphemeralAsset.status.in_([AssetStatus.PENDING, AssetStatus.UPLOADED]),
+        )
+        .limit(limit)
+    )
+    return list(result.all())
+
+
+async def get_batch(session: AsyncSession, batch_id: uuid.UUID) -> GenerationBatch | None:
+    return await session.get(GenerationBatch, batch_id)
+
+
+async def get_batch_for_user(session: AsyncSession, batch_id: uuid.UUID, user_id: uuid.UUID) -> GenerationBatch | None:
+    return await session.scalar(
+        select(GenerationBatch).where(GenerationBatch.id == batch_id, GenerationBatch.user_id == user_id)
+    )
+
+
+async def list_batches(
+    session: AsyncSession, user_id: uuid.UUID, limit: int = 50, offset: int = 0
+) -> list[GenerationBatch]:
+    result = await session.scalars(
+        select(GenerationBatch)
+        .where(GenerationBatch.user_id == user_id)
+        .order_by(GenerationBatch.created_at.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    return list(result.all())
+
+
+async def list_inflight_batches(session: AsyncSession, limit: int = 200) -> list[GenerationBatch]:
+    result = await session.scalars(
+        select(GenerationBatch)
+        .where(GenerationBatch.status.in_([BatchStatus.PENDING, BatchStatus.PROCESSING]))
+        .order_by(GenerationBatch.created_at)
+        .limit(limit)
+    )
+    return list(result.all())
+
+
+async def list_items(session: AsyncSession, batch_id: uuid.UUID) -> list[GenerationItem]:
+    result = await session.scalars(
+        select(GenerationItem)
+        .where(GenerationItem.batch_id == batch_id)
+        .order_by(GenerationItem.created_at, GenerationItem.id)
+    )
+    return list(result.all())
+
+
+async def get_item(session: AsyncSession, item_id: uuid.UUID) -> GenerationItem | None:
+    return await session.get(GenerationItem, item_id)
+
+
+async def claim_pending_item(session: AsyncSession, item_id: uuid.UUID, now: datetime) -> bool:
+    """Atomically transition one item from pending -> processing; returns False if already claimed."""
+    result = await session.execute(
+        update(GenerationItem)
+        .where(GenerationItem.id == item_id, GenerationItem.status == ItemStatus.PENDING)
+        .values(status=ItemStatus.PROCESSING, updated_at=now)
+    )
+    return bool(result.rowcount)  # type: ignore[attr-defined]
+
+
+async def transition_item_cas(
+    session: AsyncSession,
+    item_id: uuid.UUID,
+    *,
+    allowed_statuses: tuple[str, ...],
+    values: dict[str, Any],
+    require_unrefunded: bool = False,
+) -> bool:
+    """Atomically update a GenerationItem only if DB status still matches allowed_statuses."""
+    stmt = update(GenerationItem).where(
+        GenerationItem.id == item_id,
+        GenerationItem.status.in_(allowed_statuses),
+    )
+    if require_unrefunded:
+        stmt = stmt.where(GenerationItem.credits_refunded.is_(False))
+    result = await session.execute(stmt.values(**values))
+    return bool(result.rowcount)  # type: ignore[attr-defined]
+
+
+async def items_by_status(session: AsyncSession, batch_id: uuid.UUID, statuses: list[str]) -> list[GenerationItem]:
+    result = await session.scalars(
+        select(GenerationItem)
+        .where(GenerationItem.batch_id == batch_id, GenerationItem.status.in_(statuses))
+        .order_by(GenerationItem.created_at, GenerationItem.id)
+    )
+    return list(result.all())
+
+
+async def recount_batch(session: AsyncSession, batch_id: uuid.UUID) -> dict[str, int]:
+    rows = (
+        await session.execute(
+            select(GenerationItem.status, func.count())
+            .where(GenerationItem.batch_id == batch_id)
+            .group_by(GenerationItem.status)
+        )
+    ).all()
+    counts = {status: int(n) for status, n in rows}
+    await session.execute(
+        update(GenerationBatch)
+        .where(GenerationBatch.id == batch_id)
+        .values(
+            completed_items=counts.get(ItemStatus.COMPLETED, 0),
+            failed_items=counts.get(ItemStatus.FAILED, 0),
+            canceled_items=counts.get(ItemStatus.CANCELED, 0),
+        )
+    )
+    return counts

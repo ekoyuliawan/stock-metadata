@@ -1,0 +1,147 @@
+"""View-model context builders for server-driven HTML routes (zero direct repository imports)."""
+
+import json
+from typing import Any
+
+from fastapi import Request
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.domain.catalog_scope import PLATFORM_SCOPE, ByokUserScope
+from app.domain.media_proxy import clamp_proxy_limit_mb
+from app.models import User
+from app.services import (
+    admin_service,
+    batch_service,
+    billing_service,
+    catalog_service,
+    preset_service,
+)
+from app.services.catalog_service import ScopedCatalog
+
+
+async def base_ctx(
+    request: Request,
+    session: AsyncSession,
+    user: User | None,
+    active_nav: str,
+) -> dict[str, Any]:
+    plan_slug, trial_active = ("", False) if user is None else await billing_service.user_nav_summary(session, user)
+    return {
+        "request": request,
+        "user": user,
+        "plan_slug": plan_slug,
+        "trial_active": trial_active,
+        "active_nav": active_nav,
+    }
+
+
+async def auth_page_ctx(
+    request: Request, session: AsyncSession, active_nav: str, *, include_trial: bool = False
+) -> dict[str, Any]:
+    cfg = await admin_service.get_settings(session)
+    ctx = await base_ctx(request, session, None, active_nav)
+    ctx["turnstile_enabled"] = cfg.turnstile_enabled
+    ctx["turnstile_site_key"] = cfg.turnstile_site_key if cfg.turnstile_enabled else ""
+    if include_trial:
+        ctx["trial_credits"] = cfg.trial_credits
+        ctx["trial_days"] = cfg.trial_days
+    return ctx
+
+
+async def metadata_ctx(request: Request, session: AsyncSession, user: User) -> dict[str, Any]:
+    cfg = await admin_service.get_settings(session)
+    models = await catalog_service.models_for_user(session, user)
+    presets = await preset_service.list_presets(session, user.id)
+    initial_batch_id = await batch_service.active_batch_id_for_user(session, user.id)
+    ctx = await base_ctx(request, session, user, "metadata")
+    max_proxy_mb = clamp_proxy_limit_mb(cfg.max_upload_mb)
+    ctx.update(
+        {
+            "cfg": cfg,
+            "max_proxy_mb": max_proxy_mb,
+            "turnstile_site_key": cfg.turnstile_site_key if cfg.turnstile_enabled else "",
+            "boot_data": {
+                "models": [m.model_dump(mode="json") for m in models],
+                "presets": [p.model_dump(mode="json") for p in presets],
+                "initialBatchId": initial_batch_id,
+                "userCredits": user.credit_balance,
+                "maxBulk": cfg.max_bulk_files,
+                "maxMb": max_proxy_mb,
+            },
+        }
+    )
+    return ctx
+
+
+async def history_ctx(request: Request, session: AsyncSession, user: User) -> dict[str, Any]:
+    batches = await batch_service.list_batches_out(session, user.id, limit=50)
+    txs = await billing_service.list_credit_transactions(session, user.id, limit=50)
+    ctx = await base_ctx(request, session, user, "history")
+    ctx.update({"batches": batches, "transactions": txs})
+    return ctx
+
+
+async def connections_ctx(request: Request, session: AsyncSession, user: User) -> dict[str, Any]:
+    ctx = await base_ctx(request, session, user, "connections")
+    ctx.update(await ScopedCatalog(session, ByokUserScope(user.id)).boot_context(include_default_proxy=True))
+    return ctx
+
+
+async def admin_settings_ctx(request: Request, session: AsyncSession, user: User) -> dict[str, Any]:
+    settings_out = await admin_service.get_settings(session)
+    modules = await admin_service.list_prompt_modules(session)
+    ctx = await base_ctx(request, session, user, "admin_settings")
+    ctx["boot_data"] = {
+        "settings": settings_out.model_dump(mode="json"),
+        "modules": [
+            {
+                "id": str(m.id),
+                "slug": m.slug,
+                "title": m.title,
+                "trigger_condition": m.trigger_condition,
+                "content": m.content,
+                "is_active": m.is_active,
+                "sort_order": m.sort_order,
+            }
+            for m in modules
+        ],
+    }
+    return ctx
+
+
+async def admin_providers_ctx(request: Request, session: AsyncSession, user: User) -> dict[str, Any]:
+    ctx = await base_ctx(request, session, user, "admin_providers")
+    ctx.update(await ScopedCatalog(session, PLATFORM_SCOPE).boot_context())
+    return ctx
+
+
+async def admin_users_ctx(request: Request, session: AsyncSession, user: User) -> dict[str, Any]:
+    users = await admin_service.list_users(session, limit=200)
+    ctx = await base_ctx(request, session, user, "admin_users")
+    ctx["boot_data"] = {
+        "users": [u.model_dump(mode="json") for u in users],
+        "currentUserId": str(user.id),
+    }
+    return ctx
+
+
+async def admin_logs_ctx(
+    request: Request, session: AsyncSession, user: User, category: str | None
+) -> dict[str, Any]:
+    logs, total = await admin_service.list_logs_out(session, category=category or None, limit=100)
+    formatted_logs = [
+        {
+            "id": row.id,
+            "category": row.category,
+            "http_status": row.http_status,
+            "message": row.message,
+            "request_id": row.request_id,
+            "created_at": row.created_at,
+            "details": row.details,
+            "details_json": json.dumps(row.details, indent=2, ensure_ascii=False),
+        }
+        for row in logs
+    ]
+    ctx = await base_ctx(request, session, user, "admin_logs")
+    ctx.update({"logs": formatted_logs, "total": total, "category": category or ""})
+    return ctx

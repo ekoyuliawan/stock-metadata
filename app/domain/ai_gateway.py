@@ -1,0 +1,223 @@
+"""Pure AI gateway value objects, topology classification, fallback & probe policies."""
+
+import uuid
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Any
+
+from app.core.constants import PROVIDER_PRESETS, TIER_ORDER
+from app.models import AIModel, AIProvider
+from app.models.enums import HealthProbeStatus, ThinkingLevel
+from app.schemas.ai import GeneratedMetadata
+
+type ModelPair = tuple[AIModel, AIProvider]
+
+
+class ProviderTopology(StrEnum):
+    DIRECT = "direct"
+    AGGREGATOR = "aggregator"
+
+
+def topology_for_slug(slug: str) -> ProviderTopology:
+    preset = PROVIDER_PRESETS.get(slug.lower())
+    if preset is not None and preset.is_aggregator:
+        return ProviderTopology.AGGREGATOR
+    return ProviderTopology.DIRECT
+
+
+@dataclass(frozen=True, slots=True)
+class VerifiedEndpoint:
+    """Adapter endpoint minted with explicit egress enforcement & resolved proxy."""
+
+    protocol: str
+    base_url: str
+    api_key: str
+    proxy_url: str = ""
+    timeout: float = 85.0
+    enforce_public_ip: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class DiscoveryResult:
+    model_ids: tuple[str, ...]
+    vision_map: Mapping[str, bool] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class PingSpec:
+    model_id: str
+    prompt: str
+    max_output_tokens: int = 32
+
+
+@dataclass(frozen=True, slots=True)
+class InferenceSpec:
+    model_id: str
+    system_prompt: str
+    user_text: str
+    json_schema: dict[str, Any] | None = None
+    images: tuple[tuple[str, bytes], ...] = ()
+    thinking_level: str = ThinkingLevel.HIGH
+    media_resolution: str = "default"
+    google_search: bool = False
+    max_output_tokens: int = 8192
+
+
+@dataclass
+class AssetInput:
+    images: list[tuple[str, bytes]] = field(default_factory=list)
+    text_input: str = ""
+    user_context: str = ""
+    original_filename: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class UsedModelSnapshot:
+    id: uuid.UUID
+    model_id: str
+    label: str
+    tier: str
+    provider_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class UsedProviderSnapshot:
+    id: uuid.UUID
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class GenerationSuccess:
+    metadata: GeneratedMetadata
+    model: UsedModelSnapshot
+    provider: UsedProviderSnapshot
+    fallback_chain: list[str]
+    elapsed_ms: int
+
+
+@dataclass(frozen=True, slots=True)
+class GenerationFailure:
+    error_code: str
+    message: str
+    fallback_chain: list[str]
+    available_fallbacks: list[dict[str, Any]] = field(default_factory=list)
+
+
+@dataclass(frozen=True, slots=True)
+class FaultDecision:
+    apply_cooldown: bool
+    cooldown_seconds: int
+    should_retry: bool
+    sleep_seconds: float
+
+
+@dataclass(frozen=True, slots=True)
+class ProbeOutcome:
+    status: HealthProbeStatus
+    success: bool
+    response_text: str
+    error: str
+    poison_key_error: bool
+
+
+def decide_key_fault(
+    *,
+    kind: str,
+    base_cooldown_seconds: int,
+    retry_after_seconds: float | None,
+    topology: ProviderTopology,
+    key_count: int,
+    attempt: int,
+    max_attempts: int,
+) -> FaultDecision:
+    """Compute cooldown and retry policy without I/O side effects."""
+    is_single_key = key_count <= 1
+    is_aggregator = topology == ProviderTopology.AGGREGATOR
+    apply_cooldown = kind == "auth" or (
+        base_cooldown_seconds > 0
+        and not (is_single_key and is_aggregator)
+        and not (is_single_key and kind == "transient")
+    )
+    cooldown_s = base_cooldown_seconds if apply_cooldown else 0
+    if attempt >= max_attempts - 1 or kind == "bad_request":
+        return FaultDecision(apply_cooldown, cooldown_s, False, 0.0)
+    if kind == "bad_output":
+        return FaultDecision(apply_cooldown, cooldown_s, True, 0.0)
+    if kind == "transient" and is_aggregator:
+        wait_s = min(retry_after_seconds + 0.5, 6.0) if retry_after_seconds is not None else 1.0
+        return FaultDecision(apply_cooldown, cooldown_s, True, wait_s)
+    if kind in ("transient", "rate_limit") and retry_after_seconds is not None and retry_after_seconds <= 8.0:
+        return FaultDecision(apply_cooldown, cooldown_s, True, min(retry_after_seconds + 0.5, 6.0))
+    return FaultDecision(apply_cooldown, cooldown_s, False, 0.0)
+
+
+def select_auto_fallbacks(models: Sequence[ModelPair], primary: ModelPair, needs_vision: bool) -> list[ModelPair]:
+    """Same tier only, cross-provider, same scope, honoring allow_auto_fallback and priority."""
+    p_model, p_provider = primary
+    out = [
+        (m, p)
+        for m, p in models
+        if m.id != p_model.id
+        and m.tier == p_model.tier
+        and m.is_active
+        and p.is_active
+        and m.allow_auto_fallback
+        and p.owner_user_id == p_provider.owner_user_id
+        and (m.supports_vision or not needs_vision)
+    ]
+    return sorted(out, key=lambda mp: (mp[0].fallback_priority, mp[0].label))
+
+
+def manual_fallback_pool(
+    models: Sequence[ModelPair], primary: ModelPair, exclude_ids: set[uuid.UUID], needs_vision: bool
+) -> list[ModelPair]:
+    """Same tier and lower tiers (never higher)."""
+    rank = TIER_ORDER.get(primary[0].tier, 3)
+    out = [
+        (m, p)
+        for m, p in models
+        if m.id not in exclude_ids
+        and m.is_active
+        and p.is_active
+        and p.owner_user_id == primary[1].owner_user_id
+        and TIER_ORDER.get(m.tier, 3) <= rank
+        and (m.supports_vision or not needs_vision)
+    ]
+    return sorted(out, key=lambda mp: (-TIER_ORDER.get(mp[0].tier, 0), mp[0].fallback_priority))
+
+
+def evaluate_zero_model_probe(
+    *, discovery_ok: bool, discovered_count: int, discovery_err_msg: str | None
+) -> ProbeOutcome:
+    if discovery_ok:
+        msg = (
+            f"Connected ({discovered_count} models available). Click a model chip below to register it."
+            if discovered_count
+            else "Connected — endpoint reachable. Register a model ID below."
+        )
+        return ProbeOutcome(HealthProbeStatus.HEALTHY, True, msg, "", False)
+    err_msg = (discovery_err_msg or "Add a model ID or check your endpoint URL.")[:500]
+    return ProbeOutcome(HealthProbeStatus.FAILED, False, "", err_msg, True)
+
+
+def evaluate_ping_probe(
+    *,
+    discovery_ok: bool,
+    discovered_count: int,
+    chosen_model: str,
+    response_text: str | None,
+    ping_err_kind: str | None,
+    ping_err_msg: str | None,
+) -> ProbeOutcome:
+    if ping_err_kind is None and response_text is not None:
+        return ProbeOutcome(HealthProbeStatus.HEALTHY, True, response_text[:500], "", False)
+    human_err = (ping_err_msg or "Upstream provider request failed.")[:500]
+    if discovery_ok and ping_err_kind != "auth":
+        degraded_msg = (
+            f"Gateway & API key are valid ({discovered_count} models discovered), "
+            f"but test ping to '{chosen_model}' failed: {human_err} "
+            "Try pinging or selecting another model."
+        )[:500]
+        return ProbeOutcome(HealthProbeStatus.DEGRADED, False, "", degraded_msg, False)
+    return ProbeOutcome(HealthProbeStatus.FAILED, False, "", human_err, True)

@@ -1,0 +1,251 @@
+{% extends "base.html" %}
+{% from "components/_macros.html" import password_field %}
+{% block title %}Admin Settings — AIdoforyou Stock Metadata{% endblock %}
+{% block header_title %}Admin · Settings &amp; Prompts{% endblock %}
+{% block content %}
+<div x-data="adminSettings()" :class="hasAnyUnsaved() ? 'pb-24' : ''" class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+  <div class="lg:col-span-8 space-y-6">
+    <!-- Sub-tab navigation + Dirty state indicator -->
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="ds-segmented" role="tablist" aria-label="Settings sections">
+        <button type="button" role="tab" :aria-selected="activeTab === 'general'" @click="activeTab = 'general'"
+                :class="activeTab === 'general' ? 'is-active' : ''" class="ds-segmented-btn">General &amp; Quotas</button>
+        <button type="button" role="tab" :aria-selected="activeTab === 'security'" @click="activeTab = 'security'"
+                :class="activeTab === 'security' ? 'is-active' : ''" class="ds-segmented-btn">Bot Protection</button>
+        <button type="button" role="tab" :aria-selected="activeTab === 'prompts'" @click="activeTab = 'prompts'"
+                :class="activeTab === 'prompts' ? 'is-active' : ''" class="ds-segmented-btn">Prompts &amp; Rules</button>
+      </div>
+      <span x-show="settingsDirty()" x-cloak class="ds-badge ds-badge-warning">
+        <span class="ds-badge-dot"></span>
+        <span>Unsaved settings</span>
+      </span>
+    </div>
+
+    <form @submit.prevent="saveSettings" class="ds-card p-6 space-y-6">
+      <!-- Tab 1: General & Quotas -->
+      <div x-show="activeTab === 'general'" class="space-y-5">
+        <div>
+          <h2 class="ds-section-title">Platform Configuration</h2>
+          <p class="text-[13px] ds-muted mt-0.5">Configure global proxy, trial quotas, tier pricing, and upload limits</p>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="ds-field md:col-span-2">
+            <label for="adm-proxy-url" class="ds-label">Default Gemini Proxy URL (Cloudflare Worker — empty = disabled)</label>
+            <input id="adm-proxy-url" type="text" x-model="cfg.gemini_proxy_url" class="ds-input ds-mono" placeholder="https://old-dawn-d91c.ekoyuliawan26.workers.dev" />
+          </div>
+          <div class="ds-field">
+            <label for="adm-media-res" class="ds-label">Media Resolution</label>
+            <select id="adm-media-res" x-model="cfg.media_resolution" class="ds-select">
+              <option value="default">Default</option>
+              <option value="MEDIA_RESOLUTION_LOW">Low</option>
+              <option value="MEDIA_RESOLUTION_MEDIUM">Medium</option>
+              <option value="MEDIA_RESOLUTION_HIGH">High</option>
+            </select>
+          </div>
+          <div class="ds-field">
+            <label for="adm-timeout" class="ds-label">API Timeout (seconds)</label>
+            <input id="adm-timeout" type="number" x-model.number="cfg.api_timeout_seconds" min="10" max="300" class="ds-input ds-mono" />
+          </div>
+          <div class="ds-field">
+            <label for="adm-max-bulk" class="ds-label">Max Bulk Files</label>
+            <input id="adm-max-bulk" type="number" x-model.number="cfg.max_bulk_files" min="1" max="200" class="ds-input ds-mono" />
+          </div>
+          <div class="ds-field">
+            <label for="adm-max-mb" class="ds-label">Max AI Preview Size (MB)</label>
+            <input id="adm-max-mb" type="number" x-model.number="cfg.max_upload_mb" min="1" max="10" class="ds-input ds-mono" />
+          </div>
+          <div class="ds-field">
+            <label for="adm-trial-credits" class="ds-label">Trial Credits</label>
+            <input id="adm-trial-credits" type="number" x-model.number="cfg.trial_credits" min="0" class="ds-input ds-mono" />
+          </div>
+          <div class="ds-field">
+            <label for="adm-trial-days" class="ds-label">Trial Duration (Days)</label>
+            <input id="adm-trial-days" type="number" x-model.number="cfg.trial_days" min="0" class="ds-input ds-mono" />
+          </div>
+          <div class="ds-field md:col-span-2">
+            <span class="ds-label">Credit Cost per Asset · Lite / Flash / Pro</span>
+            <div class="grid grid-cols-3 gap-3">
+              <div class="ds-field">
+                <label for="adm-cost-lite" class="ds-help">Lite</label>
+                <input id="adm-cost-lite" type="number" x-model.number="cfg.tier_cost_lite" min="0" class="ds-input ds-mono" />
+              </div>
+              <div class="ds-field">
+                <label for="adm-cost-flash" class="ds-help">Flash</label>
+                <input id="adm-cost-flash" type="number" x-model.number="cfg.tier_cost_flash" min="0" class="ds-input ds-mono" />
+              </div>
+              <div class="ds-field">
+                <label for="adm-cost-pro" class="ds-help">Pro</label>
+                <input id="adm-cost-pro" type="number" x-model.number="cfg.tier_cost_pro" min="0" class="ds-input ds-mono" />
+              </div>
+            </div>
+          </div>
+          <div class="md:col-span-2 flex flex-wrap gap-6 pt-1 text-sm">
+            <label class="ds-check-label font-medium">
+              <input type="checkbox" x-model="cfg.google_search_enabled" class="w-4 h-4 rounded" />
+              <span>Enable Google Search Grounding (Gemini)</span>
+            </label>
+            <label class="ds-check-label font-medium">
+              <input type="checkbox" x-model="cfg.allow_free_byok" class="w-4 h-4 rounded" />
+              <span>Allow BYOK after Trial expires</span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 2: Bot Protection (Turnstile) -->
+      <div x-show="activeTab === 'security'" x-cloak class="space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="ds-section-title">Bot Protection Settings</h2>
+            <p class="text-[13px] ds-muted mt-0.5">Protect registration, login, and batch submission against automated abuse</p>
+          </div>
+          <label class="ds-check-label text-sm font-medium">
+            <input type="checkbox" x-model="cfg.turnstile_enabled" class="w-4 h-4 rounded" />
+            <span>Enable Challenge Protection</span>
+          </label>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="ds-field">
+            <label for="adm-ts-site" class="ds-label">Protection Site Key</label>
+            <input id="adm-ts-site" type="text" x-model="cfg.turnstile_site_key" placeholder="0x4AAAAAAA..." class="ds-input ds-mono" />
+          </div>
+          {{ password_field('adm-ts-secret', 'Protection Secret Key', 'turnstileSecretInput', placeholder_expr="cfg.turnstile_secret_set ? 'Secret set (enter new value to replace)' : 'Enter Protection Secret Key'", input_class='ds-input ds-mono') }}
+        </div>
+      </div>
+
+      <!-- Tab 3: Base Prompt -->
+      <div x-show="activeTab === 'prompts'" x-cloak class="space-y-3">
+        <div class="flex flex-wrap justify-between items-center gap-3">
+          <div>
+            <h2 class="ds-section-title">Base System Prompt</h2>
+            <p class="text-[13px] ds-muted mt-0.5">Core Adobe Stock extraction instructions used across all providers</p>
+          </div>
+          <button type="button" @click="resetPrompts" :disabled="resettingPrompts" :aria-busy="resettingPrompts"
+                  class="ds-btn ds-btn-danger ds-btn-sm">
+            <span x-show="resettingPrompts" class="ds-spinner"></span>
+            <span x-text="resettingPrompts ? 'Resetting...' : 'Reset Prompts to Default'"></span>
+          </button>
+        </div>
+        <label for="adm-base-prompt" class="sr-only">Base System Prompt</label>
+        <textarea id="adm-base-prompt" x-model="cfg.base_prompt" rows="10" class="ds-textarea ds-mono text-[13px] ds-scroll"></textarea>
+      </div>
+
+      <div class="ds-divider pt-4 flex items-center justify-between gap-3">
+        <span class="text-xs ds-muted" x-text="settingsDirty() ? 'You have unsaved configuration changes.' : 'All settings saved.'"></span>
+        <button type="submit" :disabled="savingSettings" :aria-busy="savingSettings" class="ds-btn ds-btn-primary ds-btn-lg">
+          <span x-show="savingSettings" class="ds-spinner"></span>
+          <span x-text="savingSettings ? 'Saving...' : 'Save Settings'"></span>
+        </button>
+      </div>
+    </form>
+
+    <!-- Modular Rules Accordion (only shown in Prompts tab) -->
+    <div x-show="activeTab === 'prompts'" x-cloak class="ds-card p-6 space-y-4">
+      <div>
+        <h2 class="ds-section-title">Modular Prompt Rules</h2>
+        <p class="text-[13px] ds-muted mt-0.5">Expand a rule to edit trigger conditions and specialized extraction instructions</p>
+      </div>
+      <div class="space-y-2.5">
+        <template x-for="m in modules" :key="m.id">
+          <div class="ds-inset p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="min-w-0 flex flex-wrap items-center gap-2">
+                <span class="font-semibold text-sm" x-text="m.title"></span>
+                <span class="ds-badge ds-badge-neutral ds-mono" x-text="m.slug"></span>
+                <span class="ds-badge" :class="m.is_active ? 'ds-badge-success' : 'ds-badge-neutral'"
+                      x-text="m.is_active ? 'Active' : 'Inactive'"></span>
+                <span x-show="isModuleDirty(m)" class="ds-badge ds-badge-warning">Unsaved</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <button type="button" @click="expandedModules[m.id] = !expandedModules[m.id]"
+                        :aria-expanded="!!expandedModules[m.id]"
+                        class="ds-btn ds-btn-secondary ds-btn-sm">
+                  <span x-text="expandedModules[m.id] ? 'Collapse' : 'Edit Rule'"></span>
+                </button>
+              </div>
+            </div>
+
+            <div x-show="expandedModules[m.id]" x-cloak class="ds-divider pt-3 space-y-3">
+              <div class="flex flex-wrap gap-3 items-end">
+                <div class="ds-field flex-1 min-w-[200px]">
+                  <label :for="'mod-title-' + m.id" class="ds-label">Module Title</label>
+                  <input :id="'mod-title-' + m.id" type="text" x-model="m.title" class="ds-input ds-input-sm font-semibold" />
+                </div>
+                <label class="ds-check-label text-sm font-medium pb-1">
+                  <input type="checkbox" x-model="m.is_active" class="w-4 h-4 rounded" />
+                  <span>Active</span>
+                </label>
+              </div>
+              <div class="ds-field">
+                <label :for="'mod-trig-' + m.id" class="ds-label">Trigger Condition</label>
+                <input :id="'mod-trig-' + m.id" type="text" x-model="m.trigger_condition" placeholder="Trigger condition..." class="ds-input ds-input-sm" />
+              </div>
+              <div class="ds-field">
+                <label :for="'mod-content-' + m.id" class="ds-label">Rule Instructions</label>
+                <textarea :id="'mod-content-' + m.id" x-model="m.content" rows="4" class="ds-textarea ds-mono text-[13px] ds-scroll"></textarea>
+              </div>
+              <div class="flex justify-end">
+                <button type="button" @click="saveModule(m)" :disabled="!!savingModuleIds[m.id]" :aria-busy="!!savingModuleIds[m.id]"
+                        class="ds-btn ds-btn-secondary ds-btn-sm">
+                  <span x-show="savingModuleIds[m.id]" class="ds-spinner"></span>
+                  <span x-text="savingModuleIds[m.id] ? 'Saving...' : 'Save Rule'"></span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </template>
+      </div>
+    </div>
+  </div>
+
+  <!-- Live API Tester -->
+  <div class="lg:col-span-4 space-y-6">
+    <div class="ds-card p-6 space-y-4 lg:sticky lg:top-24">
+      <div>
+        <h2 class="ds-section-title">Live AI API Tester</h2>
+        <p class="text-[13px] ds-muted mt-0.5">Tests the active default platform model with your configured proxy &amp; keys.</p>
+      </div>
+      <div class="ds-field">
+        <label for="adm-test-prompt" class="ds-label">Test Prompt</label>
+        <textarea id="adm-test-prompt" x-model="testPrompt" rows="3" class="ds-textarea text-[13.5px]"></textarea>
+      </div>
+      <button type="button" @click="runTest" :disabled="testing" :aria-busy="testing" class="ds-btn ds-btn-secondary ds-btn-md w-full">
+        <span x-show="testing" class="ds-spinner"></span>
+        <span x-text="testing ? 'Pinging...' : 'Send Test Ping'"></span>
+      </button>
+      <div x-show="testOut" x-cloak class="ds-alert" :class="window.Metadata.alertClassForTest(testOut)">
+        <div class="ds-mono text-[13px] whitespace-pre-wrap break-words w-full"
+             x-text="testOut?.success ? `[${testOut.provider} · ${testOut.model_id || 'gateway'} · ${testOut.latency_ms}ms]\n${testOut.response_text}` : testOut?.error"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Sticky Unsaved Changes Bar -->
+  <div x-show="hasAnyUnsaved()" x-cloak
+       x-transition:enter="transition ease-out duration-150"
+       x-transition:enter-start="opacity-0 translate-y-2"
+       x-transition:enter-end="opacity-100 translate-y-0"
+       x-transition:leave="transition ease-in duration-100"
+       x-transition:leave-start="opacity-100"
+       x-transition:leave-end="opacity-0"
+       class="ds-sticky-bar" role="status" aria-live="polite">
+    <div class="flex items-center gap-2.5 text-sm font-medium min-w-0">
+      <span class="w-2.5 h-2.5 rounded-full bg-[var(--status-warning)] shrink-0" aria-hidden="true"></span>
+      <span class="truncate" x-text="unsavedSummary()"></span>
+    </div>
+    <div class="flex items-center gap-2 shrink-0">
+      <button type="button" @click="discardChanges()" :disabled="savingAll || savingSettings" class="ds-btn ds-btn-secondary ds-btn-sm">
+        Discard
+      </button>
+      <button type="button" @click="saveAllDirty()" :disabled="savingAll || savingSettings" :aria-busy="savingAll" class="ds-btn ds-btn-primary ds-btn-sm">
+        <span x-show="savingAll" class="ds-spinner"></span>
+        <span x-text="savingAll ? 'Saving...' : 'Save Changes'"></span>
+      </button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script id="admin-settings-boot" type="application/json">{{ boot_data|tojson }}</script>
+<script src="/static/js/pages/admin-settings.js?v={{ ASSET_VERSION }}"></script>
+{% endblock %}

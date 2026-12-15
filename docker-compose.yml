@@ -1,0 +1,85 @@
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-metadata}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-metadata_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-metadata}
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-metadata} -d ${POSTGRES_DB:-metadata}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:8-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-metadata}:${POSTGRES_PASSWORD:-metadata_dev_password}@postgres:5432/${POSTGRES_DB:-metadata}
+      REDIS_URL: redis://redis:6379/0
+      TASK_QUEUE_BACKEND: taskiq
+      STORAGE_BACKEND: local
+      TRANSIT_STORAGE_DIR: /var/tmp/stock-metadata-transit
+    volumes:
+      - transit_media:/var/tmp/stock-metadata-transit
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    build: .
+    command: ["taskiq", "worker", "app.worker.main:broker", "--workers", "1", "--max-async-tasks", "20"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-metadata}:${POSTGRES_PASSWORD:-metadata_dev_password}@postgres:5432/${POSTGRES_DB:-metadata}
+      REDIS_URL: redis://redis:6379/0
+      TASK_QUEUE_BACKEND: taskiq
+      STORAGE_BACKEND: local
+      TRANSIT_STORAGE_DIR: /var/tmp/stock-metadata-transit
+    volumes:
+      - transit_media:/var/tmp/stock-metadata-transit
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  scheduler:
+    build: .
+    command: ["taskiq", "scheduler", "app.worker.main:scheduler"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-metadata}:${POSTGRES_PASSWORD:-metadata_dev_password}@postgres:5432/${POSTGRES_DB:-metadata}
+      REDIS_URL: redis://redis:6379/0
+      TASK_QUEUE_BACKEND: taskiq
+      STORAGE_BACKEND: local
+      TRANSIT_STORAGE_DIR: /var/tmp/stock-metadata-transit
+    volumes:
+      - transit_media:/var/tmp/stock-metadata-transit
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  redisdata:
+  transit_media:

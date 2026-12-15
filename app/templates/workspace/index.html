@@ -1,0 +1,412 @@
+{% extends "base.html" %}
+{% block title %}Metadata Studio — AIdoforyou Stock Metadata{% endblock %}
+{% block header_title %}Metadata Studio{% endblock %}
+{% block head %}
+{% if turnstile_site_key %}
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+{% endif %}
+{% endblock %}
+{% block content %}
+<div x-data="workspaceApp()" x-init="init()" class="space-y-6">
+  <!-- Trial banner -->
+  {% if plan_slug == 'trial' %}
+  <div class="ds-alert {{ 'ds-alert-accent' if trial_active else 'ds-alert-warning' }}">
+    <svg class="w-5 h-5 shrink-0 mt-0.5 text-[var(--accent-text)]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+    <div>
+      {% if trial_active %}
+      <span class="font-semibold">Trial Account:</span> Platform Lite (<span class="ds-mono">{{ cfg.tier_cost_lite }} credits</span>) &amp; Flash (<span class="ds-mono">{{ cfg.tier_cost_flash }} credits</span>) enabled. Pro tier &amp; unlimited BYOK are available in <a href="/connections" class="underline font-semibold text-[var(--accent-text)]">API Connections</a>.
+      {% else %}
+      <span class="font-semibold">Trial Ended:</span> Connect your own API keys in <a href="/connections" class="underline font-semibold">API Connections (BYOK)</a> to continue generating with <span class="ds-mono">0</span> platform credits.
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- Error alert -->
+  <div x-show="errorMsg" x-cloak class="ds-alert ds-alert-danger justify-between" role="alert">
+    <div class="flex items-start gap-3">
+      <svg class="w-5 h-5 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M10.29 3.86l-7.5 13A1 1 0 003.65 18.5h16.7a1 1 0 00.86-1.5l-7.5-13a1 1 0 00-1.72 0z"/></svg>
+      <span x-text="errorMsg"></span>
+    </div>
+    <button type="button" @click="errorMsg = ''" class="ds-chip-action" aria-label="Dismiss error">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+    </button>
+  </div>
+
+  <!-- Stage 1: Input Staging -->
+  <div x-show="!activeBatch" class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+    <div class="lg:col-span-7 ds-card p-6 space-y-5">
+      <div class="ds-card-header">
+        <div>
+          <h2 class="ds-section-title">1. Input Assets</h2>
+          <p class="text-[13px] ds-muted mt-0.5">Up to <span class="ds-mono font-semibold">{{ cfg.max_bulk_files }}</span> assets per batch &middot; Original assets stay on your device</p>
+        </div>
+        <div class="ds-segmented shrink-0" role="tablist" aria-label="Input mode">
+          <button type="button" role="tab" :aria-selected="inputMode==='media'" @click="inputMode='media'"
+                  :class="inputMode==='media' ? 'is-active' : ''"
+                  class="ds-segmented-btn">Media Files</button>
+          <button type="button" role="tab" :aria-selected="inputMode==='text'" @click="inputMode='text'"
+                  :class="inputMode==='text' ? 'is-active' : ''"
+                  class="ds-segmented-btn">Text Concept</button>
+        </div>
+      </div>
+
+      <!-- Media dropzone (keyboard accessible + accurate privacy trust copy) -->
+      <div x-show="inputMode==='media'" class="space-y-4">
+        <div role="button" tabindex="0" aria-label="Upload media files by clicking or dropping files"
+             @dragover.prevent="dragging=true" @dragleave.prevent="dragging=false" @drop.prevent="dragging=false; addFiles($event.dataTransfer.files)"
+             @click="$refs.fileInput.click()"
+             @keydown.enter.prevent="$refs.fileInput.click()"
+             @keydown.space.prevent="$refs.fileInput.click()"
+             :class="dragging ? 'border-[var(--accent)] bg-[var(--accent-soft)]' : 'border-[var(--border-default)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)]'"
+             class="ds-dropzone border-2 border-dashed rounded-2xl p-9 text-center cursor-pointer transition">
+          <input type="file" x-ref="fileInput" multiple class="hidden" @change="addFiles($event.target.files); $event.target.value=''"
+                 accept="image/jpeg,image/png,image/webp,image/svg+xml,.svg,video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm" />
+          <div class="w-12 h-12 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] mx-auto mb-3.5 flex items-center justify-center">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
+          </div>
+          <p class="font-semibold text-[15px]">Drop JPG, PNG, WEBP, SVG, MP4, MOV, or WEBM here</p>
+          <p class="text-[13px] ds-muted mt-1 max-w-lg mx-auto leading-relaxed">
+            Drop full-resolution photos, vectors, or video footage directly. Assets are optimized locally in your browser for fast, accurate AI metadata generation.
+          </p>
+        </div>
+
+        <details class="ds-inset px-4 py-2.5 text-[12.5px] ds-muted">
+          <summary class="cursor-pointer font-semibold text-[var(--text-primary)] select-none">How your assets &amp; privacy are handled</summary>
+          <p class="mt-2 leading-relaxed">
+            Instead of uploading heavy source files, your browser optimizes photos, vectors, and chronological video sequences locally for AI inspection. Your original assets never leave your device, and temporary analysis data is removed from our server immediately after processing (or within 30 minutes if a job fails).
+          </p>
+        </details>
+
+        <div x-show="files.length > 0" x-cloak class="space-y-3">
+          <div class="flex justify-between items-center text-[13px]">
+            <span class="ds-muted font-medium"><span class="ds-mono font-semibold text-[var(--text-primary)]" x-text="files.length"></span> file(s) staged</span>
+            <button type="button" @click="clearFiles()" class="ds-btn ds-btn-ghost ds-btn-sm text-rose-500">Clear all</button>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-80 overflow-y-auto pr-1 ds-scroll">
+            <template x-for="(item, idx) in files" :key="item.uid">
+              <div class="ds-inset p-3 flex items-center gap-3">
+                <img x-show="item.preview" :src="item.preview" alt="" class="w-12 h-12 rounded-lg object-cover shrink-0 bg-zinc-900 border border-[var(--border-subtle)]" />
+                <div x-show="!item.preview" class="w-12 h-12 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center text-xs font-bold ds-mono shrink-0" x-text="item.ext"></div>
+                <div class="min-w-0 flex-1">
+                  <p class="text-sm font-semibold truncate" x-text="item.file.name"></p>
+                  <p class="text-xs ds-muted ds-mono mt-0.5" x-text="`${(item.file.size/1048576).toFixed(2)} MB`"></p>
+                </div>
+                <button type="button" @click="removeFile(idx)" class="ds-icon-btn shrink-0" aria-label="Remove file">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                </button>
+              </div>
+            </template>
+          </div>
+        </div>
+      </div>
+
+      <!-- Text concept -->
+      <div x-show="inputMode==='text'" x-cloak class="ds-field">
+        <div class="flex items-center justify-between gap-2">
+          <label for="metadata-text-concept" class="ds-label">Visual Concept Description</label>
+          <span class="text-xs ds-muted hidden sm:inline-flex items-center gap-1"><kbd class="ds-kbd">Ctrl</kbd>+<kbd class="ds-kbd">Enter</kbd> to generate</span>
+        </div>
+        <textarea id="metadata-text-concept" x-model="textInput" rows="7"
+                  @keydown.ctrl.enter.prevent="submitFromShortcut()"
+                  @keydown.meta.enter.prevent="submitFromShortcut()"
+                  class="ds-textarea" placeholder="Describe the visual concept, subject, lighting, and commercial intent in detail (minimum 15 characters)..."></textarea>
+        <div class="flex items-center justify-between gap-2">
+          <p class="ds-help">Use this mode to draft Adobe Stock metadata without uploading a media file.</p>
+          <span class="ds-mono text-xs shrink-0"
+                :class="textInput.trim().length >= 15 ? 'text-[var(--status-success-text)] font-semibold' : 'ds-muted'"
+                x-text="`${textInput.trim().length} / 15 min chars`"></span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Settings & Model picker -->
+    <div class="lg:col-span-5 ds-card p-6 space-y-5">
+      <div>
+        <h2 class="ds-section-title">2. AI Engine &amp; Context</h2>
+        <p class="text-[13px] ds-muted mt-0.5">High-accuracy metadata extraction with automatic same-tier failover</p>
+      </div>
+
+      <div class="ds-field">
+        <label class="ds-label">Select Model</label>
+        <div x-show="models.length > 0" class="grid grid-cols-1 gap-2 max-h-80 overflow-y-auto pr-1 ds-scroll">
+          <template x-for="m in models" :key="m.id">
+            <button type="button" @click="if(!m.locked) selectedModelId = m.id"
+                    :disabled="m.locked"
+                    :class="selectedModelId === m.id ? 'is-selected' : ''"
+                    class="ds-option-card">
+              <div class="flex items-center justify-between gap-3">
+                <span class="text-[13.5px] font-bold" x-text="m.label"></span>
+                <span class="ds-badge ds-mono shrink-0"
+                      :class="m.platform ? 'ds-badge-accent' : 'ds-badge-success'"
+                      x-text="m.platform ? `${m.credit_cost} credits` : 'Free · BYOK'"></span>
+              </div>
+              <div class="text-xs ds-muted mt-1 flex justify-between items-center gap-2">
+                <span class="truncate" x-text="m.provider_name"></span>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <span x-show="m.cooling_down" x-cloak class="ds-badge ds-badge-warning">Cooling down</span>
+                  <span class="font-semibold ds-mono" x-text="m.locked ? 'Locked' : window.Metadata.formatLabel('tier', m.tier)"></span>
+                </div>
+              </div>
+            </button>
+          </template>
+        </div>
+        <div x-show="models.length === 0" x-cloak class="ds-inset p-4 text-[13px] ds-muted space-y-1.5">
+          <p class="font-semibold text-[var(--text-primary)]">No ready AI models available yet.</p>
+          {% if user.role == 'admin' %}
+          <p>Configure an active API key in <a href="/admin/providers" class="underline font-semibold text-[var(--accent-text)]">Admin Providers</a> or connect your own key in <a href="/connections" class="underline font-semibold text-[var(--accent-text)]">API Connections (BYOK)</a>.</p>
+          {% else %}
+          <p>Ask an administrator to configure platform keys, or connect your own key in <a href="/connections" class="underline font-semibold text-[var(--accent-text)]">API Connections (BYOK)</a>.</p>
+          {% endif %}
+        </div>
+      </div>
+
+      <!-- Insufficient credits warning -->
+      <div x-show="insufficientCredits()" x-cloak class="ds-alert ds-alert-warning text-[13px]" role="status">
+        <svg class="w-4 h-4 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M10.29 3.86l-7.5 13A1 1 0 003.65 18.5h16.7a1 1 0 00.86-1.5l-7.5-13a1 1 0 00-1.72 0z"/></svg>
+        <div>
+          Need <span class="ds-mono font-bold" x-text="requiredCredits()"></span> credits, but balance is <span class="ds-mono font-bold" x-text="userCredits"></span>.
+          {% if user.role == 'admin' %}
+          Use a <a href="/connections" class="underline font-semibold">BYOK connection (0 credits)</a> or <a href="/admin/users" class="underline font-semibold">adjust credits</a>.
+          {% else %}
+          Use a <a href="/connections" class="underline font-semibold">BYOK connection (0 credits)</a> or contact an administrator for more credits.
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="space-y-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <label for="metadata-user-context" class="ds-label">Additional Context (Optional)</label>
+          <select x-show="presets.length > 0" aria-label="Insert saved context preset"
+                  @change="if($event.target.value){ userContext = $event.target.value; $event.target.value=''; }"
+                  class="ds-select ds-select-sm w-auto max-w-[180px]">
+            <option value="">Insert preset...</option>
+            <template x-for="p in presets" :key="p.id">
+              <option :value="p.content" x-text="p.name"></option>
+            </template>
+          </select>
+        </div>
+        <textarea id="metadata-user-context" x-model="userContext" rows="3"
+                  @keydown.ctrl.enter.prevent="submitFromShortcut()"
+                  @keydown.meta.enter.prevent="submitFromShortcut()"
+                  class="ds-textarea" placeholder="Optional guidance (e.g. emphasize biodegradable eco packaging)..."></textarea>
+
+        <!-- Saved context presets chips (clickable + editable + deletable) -->
+        <div x-show="presets.length > 0" x-cloak class="flex flex-wrap gap-1.5 pt-0.5">
+          <template x-for="p in presets" :key="p.id">
+            <div class="ds-badge ds-badge-neutral py-1 px-2.5 gap-1.5" :class="editingPresetId === p.id ? 'border-[var(--accent)]' : ''">
+              <button type="button" @click="userContext = p.content" class="text-xs font-semibold hover:underline" :title="p.content" x-text="p.name"></button>
+              <button type="button" @click="startEditPreset(p)" class="ds-chip-action ds-muted hover:text-[var(--text-primary)]" :aria-label="`Edit preset ${p.name}`" title="Edit preset">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
+              </button>
+              <button type="button" @click="deletePreset(p)" :disabled="deletingPresetId === p.id" :aria-busy="deletingPresetId === p.id"
+                      class="ds-chip-action text-[var(--status-danger-text)]" :aria-label="`Delete preset ${p.name}`">
+                <span x-show="deletingPresetId === p.id" class="ds-spinner"></span>
+                <svg x-show="deletingPresetId !== p.id" class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+              </button>
+            </div>
+          </template>
+        </div>
+
+        <div class="flex items-end gap-2 pt-1" x-show="userContext.trim().length > 0 || editingPresetId" x-cloak>
+          <div class="ds-field flex-1">
+            <label for="metadata-preset-name" class="ds-label" x-text="editingPresetId ? 'Edit Preset Name' : 'Save as Preset'"></label>
+            <input id="metadata-preset-name" type="text" x-model="newPresetName" placeholder="Preset name (e.g. Eco Packaging)" class="ds-input ds-input-sm" />
+          </div>
+          <button x-show="editingPresetId" type="button" @click="cancelEditPreset()" class="ds-btn ds-btn-ghost ds-btn-sm shrink-0">Cancel</button>
+          <button type="button" @click="savePreset()" :disabled="savingPreset || !newPresetName.trim() || !userContext.trim()" :aria-busy="savingPreset" class="ds-btn ds-btn-secondary ds-btn-sm shrink-0">
+            <span x-show="savingPreset" class="ds-spinner"></span>
+            <span x-text="savingPreset ? 'Saving...' : (editingPresetId ? 'Update Preset' : 'Save Preset')"></span>
+          </button>
+        </div>
+      </div>
+
+      {% if turnstile_site_key %}
+      <div class="cf-turnstile flex justify-center pt-1" data-sitekey="{{ turnstile_site_key }}"></div>
+      {% endif %}
+
+      <button type="button" @click="startGeneration()" :disabled="submitting || !selectedModelId || insufficientCredits()" :aria-busy="submitting" class="ds-btn ds-btn-primary ds-btn-lg w-full">
+        <span x-show="submitting" class="ds-spinner"></span>
+        <span x-text="submitting ? uploadStatus : generateButtonLabel()"></span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Stage 2: Mission Control & Results (read-only copy cards for single, summary table for bulk) -->
+  <div x-show="activeBatch" x-cloak class="space-y-6">
+    <div class="ds-card p-6 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <div class="flex flex-wrap items-center gap-3">
+            <h2 class="ds-section-title">Batch Mission Control</h2>
+            <span class="ds-badge"
+                  :class="statusBadgeClass(activeBatch?.status)">
+              <span class="ds-badge-dot"></span>
+              <span x-text="window.Metadata.formatLabel('status', activeBatch?.status)"></span>
+            </span>
+            <span x-show="isRunning() && elapsedText" x-cloak class="ds-badge ds-badge-neutral ds-mono" x-text="'Elapsed: ' + elapsedText"></span>
+          </div>
+          <p class="text-[13px] ds-muted ds-mono mt-1.5" x-text="`${activeBatch?.completed_items || 0} completed · ${activeBatch?.failed_items || 0} failed · ${activeBatch?.canceled_items || 0} canceled (of ${activeBatch?.total_items || 0})`"></p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2.5">
+          <template x-if="isRunning()">
+            <button type="button" @click="cancelBatch()" :disabled="cancelingBatch" :aria-busy="cancelingBatch" class="ds-btn ds-btn-danger ds-btn-md">
+              <span x-show="cancelingBatch" class="ds-spinner"></span>
+              <span x-text="cancelingBatch ? 'Canceling...' : 'Cancel Batch'"></span>
+            </button>
+          </template>
+          <template x-if="!isRunning() && (activeBatch?.completed_items || 0) > 0">
+            <div class="flex items-center gap-2">
+              <select x-model="exportFormat" aria-label="CSV export preset" class="ds-select ds-select-sm w-auto">
+                <option value="adobe_stock">Adobe Stock CSV</option>
+                <option value="shutterstock">Shutterstock CSV</option>
+                <option value="freepik">Freepik CSV</option>
+              </select>
+              <a :href="`/api/v1/batches/${activeBatch?.id}/export.csv?format=${exportFormat}`"
+                 :download="`aidoforyou_${exportFormat}_${(activeBatch?.id || '').slice(0, 8)}.csv`"
+                 class="ds-btn ds-btn-primary ds-btn-md whitespace-nowrap">Export CSV</a>
+            </div>
+          </template>
+          <template x-if="!isRunning() && (activeBatch?.failed_items || 0) > 0">
+            <button type="button" @click="openFallbackModal()" class="ds-btn ds-btn-secondary ds-btn-md">Retry Failed</button>
+          </template>
+          <button type="button" @click="resetWorkspace()" class="ds-btn ds-btn-secondary ds-btn-md">New Batch</button>
+        </div>
+      </div>
+      <!-- Semantic multi-segment progress bar -->
+      <div class="w-full h-2.5 rounded-full bg-[var(--bg-subtle)] overflow-hidden flex" role="progressbar"
+           :aria-valuenow="progressPercent()" aria-valuemin="0" aria-valuemax="100">
+        <div class="h-full bg-[var(--status-success)] transition-all duration-300" :style="`width: ${segmentPercent('completed')}%`"></div>
+        <div class="h-full bg-[var(--status-danger)] transition-all duration-300" :style="`width: ${segmentPercent('failed')}%`"></div>
+        <div class="h-full bg-zinc-500 transition-all duration-300" :style="`width: ${segmentPercent('canceled')}%`"></div>
+        <div x-show="isRunning() && progressPercent() < 100" class="h-full bg-[var(--accent)] animate-pulse transition-all duration-300"
+             :style="`width: ${Math.max(8, Math.round((100 - progressPercent()) * 0.35))}%`"></div>
+      </div>
+    </div>
+
+    <!-- Single-item crisp read-only copy cards -->
+    <template x-if="singleItem() && singleItem().status === 'completed'">
+      <div class="space-y-4">
+        <div class="ds-card p-5 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap gap-2">
+              <span class="ds-badge ds-badge-accent ds-mono" x-text="`${singleItem().provider_name_used} · ${singleItem().model_label_used}`"></span>
+              <span class="ds-badge ds-badge-neutral ds-mono" x-text="`${(singleItem().processing_time_ms / 1000).toFixed(2)}s`"></span>
+            </div>
+            <button type="button" @click="copyField('all', window.Metadata.formatMetadataBundle(singleItem()))"
+                    :class="copiedKey === 'all' ? 'text-[var(--status-success-text)] border-[var(--status-success)]' : ''"
+                    class="ds-btn ds-btn-secondary ds-btn-sm whitespace-nowrap">
+              <span x-text="copiedKey === 'all' ? 'Copied \u2713' : 'Copy All'"></span>
+            </button>
+          </div>
+          <div>
+            <div class="ds-label">Baseline Commercial Concept</div>
+            <p class="text-[14.5px] mt-1 leading-relaxed" x-text="singleItem().commercial_concept"></p>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="ds-card p-5 space-y-2">
+            <div class="flex justify-between items-center">
+              <span class="ds-label">Media Type</span>
+              <button type="button" @click="copyField('media_type', window.Metadata.formatLabel('input_mode', singleItem().media_type) || singleItem().media_type)"
+                      :class="copiedKey === 'media_type' ? 'text-[var(--status-success-text)] font-semibold' : ''"
+                      class="ds-btn ds-btn-ghost ds-btn-sm" x-text="copiedKey === 'media_type' ? 'Copied \u2713' : 'Copy'"></button>
+            </div>
+            <p class="ds-code-surface" x-text="window.Metadata.formatLabel('input_mode', singleItem().media_type)"></p>
+          </div>
+          <div class="ds-card p-5 space-y-2">
+            <div class="flex justify-between items-center">
+              <span class="ds-label">Category</span>
+              <button type="button" @click="copyField('category', singleItem().category)"
+                      :class="copiedKey === 'category' ? 'text-[var(--status-success-text)] font-semibold' : ''"
+                      class="ds-btn ds-btn-ghost ds-btn-sm" x-text="copiedKey === 'category' ? 'Copied \u2713' : 'Copy'"></button>
+            </div>
+            <p class="ds-code-surface" x-text="`${singleItem().category} (#${singleItem().category_id})`"></p>
+          </div>
+        </div>
+        <div class="ds-card p-5 space-y-2">
+          <div class="flex justify-between items-center">
+            <span class="ds-label ds-mono" x-text="`Title (${singleItem().title_length} chars)`"></span>
+            <button type="button" @click="copyField('title', singleItem().title)"
+                    :class="copiedKey === 'title' ? 'text-[var(--status-success-text)] font-semibold' : ''"
+                    class="ds-btn ds-btn-ghost ds-btn-sm" x-text="copiedKey === 'title' ? 'Copied \u2713' : 'Copy'"></button>
+          </div>
+          <p class="ds-code-surface" x-text="singleItem().title"></p>
+        </div>
+        <div class="ds-card p-5 space-y-2">
+          <div class="flex justify-between items-center">
+            <span class="ds-label ds-mono" x-text="`Keywords (${singleItem().keyword_count})`"></span>
+            <button type="button" @click="copyField('keywords', singleItem().keywords)"
+                    :class="copiedKey === 'keywords' ? 'text-[var(--status-success-text)] font-semibold' : ''"
+                    class="ds-btn ds-btn-ghost ds-btn-sm" x-text="copiedKey === 'keywords' ? 'Copied \u2713' : 'Copy'"></button>
+          </div>
+          <p class="ds-code-surface" x-text="singleItem().keywords"></p>
+        </div>
+      </div>
+    </template>
+
+    <!-- Multi-item status table -->
+    <template x-if="(activeBatch?.items?.length || 0) > 1 || (singleItem() && singleItem().status !== 'completed')">
+      <div class="ds-table-wrap" tabindex="0" role="region" aria-label="Batch items">
+        <table class="ds-table ds-table-responsive">
+          <thead>
+            <tr>
+              <th>Asset</th>
+              <th>Status</th>
+              <th>Model</th>
+              <th>Notes</th>
+            </tr>
+          </thead>
+          <tbody>
+            <template x-for="it in (activeBatch?.items || [])" :key="it.id">
+              <tr>
+                <td data-label="Asset" class="font-semibold" x-text="it.original_filename"></td>
+                <td data-label="Status">
+                  <span class="ds-badge" :class="statusBadgeClass(it.status)">
+                    <span class="ds-badge-dot"></span>
+                    <span x-text="window.Metadata.formatLabel('status', it.status)"></span>
+                  </span>
+                </td>
+                <td data-label="Model" class="text-[13px] ds-muted ds-mono" x-text="it.model_label_used || '-'"></td>
+                <td data-label="Notes" class="text-[13px]" :class="it.error_message ? 'text-[var(--status-danger-text)]' : 'ds-muted'"
+                    x-text="itemNote(it)"></td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </template>
+  </div>
+
+  <!-- Native Top-Layer Manual Fallback Modal -->
+  <dialog x-ref="fallbackDialog" closedby="any" class="ds-dialog" aria-labelledby="fallback-modal-title">
+    <div class="p-6 space-y-5">
+      <div>
+        <h3 id="fallback-modal-title" class="ds-section-title">Retry Failed Items</h3>
+        <p class="text-[13px] ds-muted mt-1">Select an available same-tier or lower-tier model to retry failed items.</p>
+      </div>
+      <div class="ds-field">
+        <label for="fallback-model-select" class="ds-label">Fallback Model</label>
+        <select id="fallback-model-select" x-model="fallbackModelId" class="ds-select">
+          <template x-for="m in manualFallbackChoices()" :key="m.id">
+            <option :value="m.id" x-text="`${m.label} (${m.provider_name || m.provider}) [${window.Metadata.formatLabel('tier', m.tier)}]`"></option>
+          </template>
+        </select>
+      </div>
+      <div class="flex justify-end gap-2.5 pt-1">
+        <button type="button" @click="closeFallbackModal()" autofocus class="ds-btn ds-btn-secondary ds-btn-md">Close</button>
+        <button type="button" @click="submitRetryFailed()" :disabled="retryingFailed" :aria-busy="retryingFailed" class="ds-btn ds-btn-primary ds-btn-md">
+          <span x-show="retryingFailed" class="ds-spinner"></span>
+          <span x-text="retryingFailed ? 'Retrying...' : 'Retry Now'"></span>
+        </button>
+      </div>
+    </div>
+  </dialog>
+</div>
+{% endblock %}
+{% block scripts %}
+<script id="metadata-boot-data" type="application/json">{{ boot_data|tojson }}</script>
+<script src="/static/js/media-prep.js?v={{ ASSET_VERSION }}"></script>
+<script src="/static/js/batch-tracker.js?v={{ ASSET_VERSION }}"></script>
+<script src="/static/js/pages/metadata.js?v={{ ASSET_VERSION }}"></script>
+{% endblock %}

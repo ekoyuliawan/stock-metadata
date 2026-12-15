@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% from "components/_macros.html" import auth_header, password_field %}
+{% block title %}Sign In — AIdoforyou Stock Metadata{% endblock %}
+{% block head %}
+{% if turnstile_enabled and turnstile_site_key %}
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+{% endif %}
+{% endblock %}
+{% block auth_content %}
+<div class="w-full max-w-[440px] ds-card p-8" x-data="loginForm()">
+  {{ auth_header('Welcome back', 'Sign in to AIdoforyou Stock Metadata') }}
+
+  <div x-show="error" x-cloak class="ds-alert ds-alert-danger mb-5" role="alert">
+    <svg class="w-4 h-4 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M10.29 3.86l-7.5 13A1 1 0 003.65 18.5h16.7a1 1 0 00.86-1.5l-7.5-13a1 1 0 00-1.72 0z"/></svg>
+    <span x-text="error"></span>
+  </div>
+
+  <form @submit.prevent="submit" class="space-y-4">
+    <div class="ds-field">
+      <label for="login-identifier" class="ds-label">Email or Username</label>
+      <input id="login-identifier" type="text" x-model="identifier" required autocomplete="username" class="ds-input" placeholder="you@example.com" />
+    </div>
+    {{ password_field('login-password', 'Password', 'password', placeholder='Enter your password', required=True, autocomplete='current-password', extra_link_href='/forgot-password', extra_link_text='Forgot password?') }}
+    {% if turnstile_enabled and turnstile_site_key %}
+    <div class="cf-turnstile flex justify-center pt-1" data-sitekey="{{ turnstile_site_key }}"></div>
+    {% endif %}
+    <button type="submit" :disabled="loading" class="ds-btn ds-btn-primary ds-btn-lg w-full mt-2">
+      <span x-text="loading ? 'Signing in...' : 'Sign In'"></span>
+    </button>
+  </form>
+
+  <p class="text-center text-sm ds-muted mt-6">
+    New here? <a href="/register" class="text-[var(--accent-text)] font-semibold hover:underline">Create an account</a>
+  </p>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="/static/js/pages/auth.js?v={{ ASSET_VERSION }}"></script>
+{% endblock %}

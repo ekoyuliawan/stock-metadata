@@ -1,0 +1,169 @@
+"""User, plan, session, reset-token and context-preset persistence."""
+
+import uuid
+from datetime import datetime, timedelta
+
+from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.base import utcnow
+from app.models import ContextPreset, PasswordResetToken, Plan, Subscription, User, UserSession
+from app.models.enums import SubscriptionStatus
+
+
+async def get_user(session: AsyncSession, user_id: uuid.UUID) -> User | None:
+    return await session.get(User, user_id)
+
+
+async def get_user_by_email(session: AsyncSession, email: str) -> User | None:
+    return await session.scalar(select(User).where(User.email == email.lower()))
+
+
+async def get_user_by_identifier(session: AsyncSession, identifier: str) -> User | None:
+    ident = identifier.strip()
+    return await session.scalar(
+        select(User).where(or_(User.email == ident.lower(), func.lower(User.username) == ident.lower()))
+    )
+
+
+async def username_taken(session: AsyncSession, username: str) -> bool:
+    found = await session.scalar(select(User.id).where(func.lower(User.username) == username.lower()))
+    return found is not None
+
+
+async def list_users(session: AsyncSession, limit: int = 200, offset: int = 0) -> list[User]:
+    result = await session.scalars(select(User).order_by(User.created_at.desc()).limit(limit).offset(offset))
+    return list(result.all())
+
+
+async def list_users_with_plan_slugs(
+    session: AsyncSession, limit: int = 200, offset: int = 0
+) -> list[tuple[User, str]]:
+    stmt = (
+        select(User, Plan.slug)
+        .outerjoin(Plan, Plan.id == User.plan_id)
+        .order_by(User.created_at.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    rows = await session.execute(stmt)
+    return [(user, str(slug or "")) for user, slug in rows.all()]
+
+
+async def prune_expired_auth_records(session: AsyncSession, now: datetime) -> int:
+    revoked_cutoff = now - timedelta(days=7)
+    used_cutoff = now - timedelta(days=1)
+    sess_res = await session.execute(
+        delete(UserSession).where(
+            or_(UserSession.expires_at < now, UserSession.revoked_at < revoked_cutoff)
+        )
+    )
+    tok_res = await session.execute(
+        delete(PasswordResetToken).where(
+            or_(PasswordResetToken.expires_at < now, PasswordResetToken.used_at < used_cutoff)
+        )
+    )
+    return int(sess_res.rowcount or 0) + int(tok_res.rowcount or 0)  # type: ignore[attr-defined]
+
+
+async def get_plan(session: AsyncSession, plan_id: uuid.UUID | None) -> Plan | None:
+    return None if plan_id is None else await session.get(Plan, plan_id)
+
+
+async def get_plan_by_slug(session: AsyncSession, slug: str) -> Plan | None:
+    return await session.scalar(select(Plan).where(Plan.slug == slug))
+
+
+async def add_subscription(session: AsyncSession, user_id: uuid.UUID, plan_id: uuid.UUID) -> Subscription:
+    sub = Subscription(user_id=user_id, plan_id=plan_id, status=SubscriptionStatus.ACTIVE)
+    session.add(sub)
+    await session.flush()
+    return sub
+
+
+async def create_session(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    token_hash: str,
+    expires_at: datetime,
+    ip: str | None,
+    user_agent: str | None,
+) -> UserSession:
+    row = UserSession(
+        user_id=user_id,
+        token_hash=token_hash,
+        expires_at=expires_at,
+        ip_address=ip,
+        user_agent=(user_agent or "")[:255] or None,
+    )
+    session.add(row)
+    await session.flush()
+    return row
+
+
+async def get_session_by_hash(session: AsyncSession, token_hash: str) -> UserSession | None:
+    return await session.scalar(select(UserSession).where(UserSession.token_hash == token_hash))
+
+
+async def get_session_by_id(session: AsyncSession, session_id: uuid.UUID) -> UserSession | None:
+    return await session.get(UserSession, session_id)
+
+
+async def revoke_session(session: AsyncSession, row: UserSession) -> None:
+    row.revoked_at = utcnow()
+    await session.flush()
+
+
+async def revoke_all_sessions(session: AsyncSession, user_id: uuid.UUID) -> None:
+    await session.execute(
+        update(UserSession)
+        .where(UserSession.user_id == user_id, UserSession.revoked_at.is_(None))
+        .values(revoked_at=utcnow())
+    )
+
+
+async def create_reset_token(
+    session: AsyncSession, user_id: uuid.UUID, token_hash: str, expires_at: datetime
+) -> PasswordResetToken:
+    row = PasswordResetToken(user_id=user_id, token_hash=token_hash, expires_at=expires_at)
+    session.add(row)
+    await session.flush()
+    return row
+
+
+async def get_reset_token(session: AsyncSession, token_hash: str) -> PasswordResetToken | None:
+    return await session.scalar(select(PasswordResetToken).where(PasswordResetToken.token_hash == token_hash))
+
+
+async def list_presets(session: AsyncSession, user_id: uuid.UUID) -> list[ContextPreset]:
+    result = await session.scalars(
+        select(ContextPreset).where(ContextPreset.user_id == user_id).order_by(ContextPreset.name)
+    )
+    return list(result.all())
+
+
+async def get_preset_by_name(
+    session: AsyncSession, user_id: uuid.UUID, name: str, *, exclude_id: uuid.UUID | None = None
+) -> ContextPreset | None:
+    stmt = select(ContextPreset).where(ContextPreset.user_id == user_id, ContextPreset.name == name)
+    if exclude_id is not None:
+        stmt = stmt.where(ContextPreset.id != exclude_id)
+    return await session.scalar(stmt)
+
+
+async def get_preset(session: AsyncSession, user_id: uuid.UUID, preset_id: uuid.UUID) -> ContextPreset | None:
+    return await session.scalar(
+        select(ContextPreset).where(ContextPreset.user_id == user_id, ContextPreset.id == preset_id)
+    )
+
+
+async def create_preset(session: AsyncSession, user_id: uuid.UUID, name: str, content: str) -> ContextPreset:
+    row = ContextPreset(user_id=user_id, name=name, content=content)
+    session.add(row)
+    await session.flush()
+    return row
+
+
+async def delete_preset(session: AsyncSession, row: ContextPreset) -> None:
+    await session.delete(row)
+    await session.flush()

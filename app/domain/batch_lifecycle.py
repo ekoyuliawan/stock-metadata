@@ -1,0 +1,73 @@
+"""Pure batch lifecycle value objects, item settlement union, and status state machine."""
+
+import uuid
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from app.models.enums import BatchStatus, ItemStatus
+from app.schemas.ai import GeneratedMetadata
+
+
+@dataclass(frozen=True, slots=True)
+class ItemTallies:
+    pending: int = 0
+    processing: int = 0
+    completed: int = 0
+    failed: int = 0
+    canceled: int = 0
+
+    @classmethod
+    def from_counts(cls, counts: Mapping[str, int]) -> ItemTallies:
+        return cls(
+            pending=counts.get(ItemStatus.PENDING, 0),
+            processing=counts.get(ItemStatus.PROCESSING, 0),
+            completed=counts.get(ItemStatus.COMPLETED, 0),
+            failed=counts.get(ItemStatus.FAILED, 0),
+            canceled=counts.get(ItemStatus.CANCELED, 0),
+        )
+
+    @property
+    def has_active(self) -> bool:
+        return self.pending > 0 or self.processing > 0
+
+
+@dataclass(frozen=True, slots=True)
+class CompleteItem:
+    metadata: GeneratedMetadata
+    model_id: uuid.UUID
+    model_label: str
+    provider_name: str
+    fallback_chain: tuple[str, ...]
+    elapsed_ms: int
+    refund_due: Literal[False] = False
+
+
+@dataclass(frozen=True, slots=True)
+class FailItem:
+    error_code: str
+    error_message: str
+    fallback_chain: tuple[str, ...] = ()
+    available_fallbacks: tuple[dict[str, Any], ...] = ()
+    refund_note: str = ""
+    refund_due: Literal[True] = True
+
+
+@dataclass(frozen=True, slots=True)
+class CancelItem:
+    refund_note: str = "Batch canceled"
+    refund_due: Literal[True] = True
+
+
+type ItemSettlement = CompleteItem | FailItem | CancelItem
+
+
+def derive_batch_status(tallies: ItemTallies, *, cancel_requested: bool) -> BatchStatus:
+    """Resolve terminal batch status strictly from item counts and cancel intent."""
+    if tallies.failed == 0 and tallies.canceled == 0:
+        return BatchStatus.COMPLETED
+    if tallies.failed == 0 and (cancel_requested or tallies.canceled > 0):
+        return BatchStatus.CANCELED
+    if tallies.completed == 0:
+        return BatchStatus.FAILED
+    return BatchStatus.PARTIAL
