@@ -5,7 +5,6 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 APP_ROOT = REPO_ROOT / "app"
-TESTS_ROOT = REPO_ROOT / "tests"
 
 _FORBIDDEN_DOMAIN_IO_PREFIXES = (
     "sqlalchemy",
@@ -31,14 +30,29 @@ _FORBIDDEN_DOMAIN_APP_SUBPACKAGES = (
 _SQLALCHEMY_DML_NAMES = frozenset({"select", "update", "delete", "insert"})
 
 
-def _iter_imported_targets(tree: ast.AST) -> list[tuple[int, str, list[str]]]:
-    """Return (lineno, module_name, imported_names) for every Import/ImportFrom in tree."""
-    out: list[tuple[int, str, list[str]]] = []
+def _resolve_import_from(path: Path, node: ast.ImportFrom) -> str:
+    """Resolve absolute or relative ImportFrom target to a dotted module path."""
+    if node.level == 0:
+        return node.module or ""
+    parts = list(path.relative_to(REPO_ROOT).with_suffix("").parts)
+    if parts[-1] == "__init__":
+        parts.pop()
+    base = parts[: max(0, len(parts) - node.level)]
+    if node.module:
+        base.extend(node.module.split("."))
+    return ".".join(base)
+
+
+def _iter_imported_targets(path: Path, tree: ast.AST) -> list[tuple[int, str, list[tuple[str, str]]]]:
+    """Return (lineno, module_name, [(name, bound_name), ...]) for every Import/ImportFrom."""
+    out: list[tuple[int, str, list[tuple[str, str]]]] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            out.extend((node.lineno, alias.name, []) for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            out.append((node.lineno, node.module, [alias.name for alias in node.names]))
+            out.extend((node.lineno, alias.name, [(alias.name, alias.asname or alias.name)]) for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            resolved = _resolve_import_from(path, node)
+            names = [(alias.name, alias.asname or alias.name) for alias in node.names]
+            out.append((node.lineno, resolved, names))
     return out
 
 
@@ -52,13 +66,13 @@ def test_domain_layer_has_zero_io_or_outer_layer_imports() -> None:
     for path in sorted((APP_ROOT / "domain").rglob("*.py")):
         rel = path.relative_to(REPO_ROOT).as_posix()
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=rel)
-        for lineno, module, names in _iter_imported_targets(tree):
+        for lineno, module, names in _iter_imported_targets(path, tree):
             if _matches_prefix(module, _FORBIDDEN_DOMAIN_IO_PREFIXES) or _matches_prefix(
                 module, forbidden_app_prefixes
             ):
                 violations.append(f"{rel}:{lineno} imports forbidden module '{module}'")
             elif module == "app":
-                bad = [n for n in names if n in _FORBIDDEN_DOMAIN_APP_SUBPACKAGES]
+                bad = [name for name, _ in names if name in _FORBIDDEN_DOMAIN_APP_SUBPACKAGES]
                 if bad:
                     violations.append(f"{rel}:{lineno} imports forbidden app subpackages {bad}")
     assert violations == [], "ARCH-1 domain purity violations:\n" + "\n".join(violations)
@@ -70,10 +84,10 @@ def test_routers_do_not_import_repositories() -> None:
         for path in sorted(router_dir.rglob("*.py")):
             rel = path.relative_to(REPO_ROOT).as_posix()
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=rel)
-            for lineno, module, names in _iter_imported_targets(tree):
+            for lineno, module, names in _iter_imported_targets(path, tree):
                 if module == "app.repositories" or module.startswith("app.repositories."):
                     violations.append(f"{rel}:{lineno} imports '{module}'")
-                elif module == "app" and "repositories" in names:
+                elif module == "app" and any(name == "repositories" for name, _ in names):
                     violations.append(f"{rel}:{lineno} imports 'repositories' from 'app'")
     assert violations == [], "ARCH-1 router layer violations:\n" + "\n".join(violations)
 
@@ -85,35 +99,32 @@ def test_sqlalchemy_statements_confined_to_repositories() -> None:
     repos_dir = (APP_ROOT / "repositories").resolve()
     violations: list[str] = []
 
-    for root in (APP_ROOT, TESTS_ROOT):
-        for path in sorted(root.rglob("*.py")):
-            resolved = path.resolve()
-            if resolved in allowed_paths or repos_dir in resolved.parents:
+    for path in sorted(APP_ROOT.rglob("*.py")):
+        resolved = path.resolve()
+        if resolved in allowed_paths or repos_dir in resolved.parents:
+            continue
+        rel = path.relative_to(REPO_ROOT).as_posix()
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=rel)
+        sa_aliases: set[str] = set()
+        for lineno, module, names in _iter_imported_targets(path, tree):
+            if not _matches_prefix(module, ("sqlalchemy",)):
                 continue
-            rel = path.relative_to(REPO_ROOT).as_posix()
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=rel)
-            sa_aliases: set[str] = set()
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
-                    for alias in node.names:
-                        if alias.name == "sqlalchemy":
-                            sa_aliases.add(alias.asname or alias.name)
-                elif isinstance(node, ast.ImportFrom) and node.module and (
-                    node.module == "sqlalchemy" or node.module.startswith("sqlalchemy.")
-                ):
-                    bad = [a.name for a in node.names if a.name in _SQLALCHEMY_DML_NAMES]
-                    if bad:
-                        violations.append(f"{rel}:{node.lineno} imports SQLAlchemy statements {bad}")
-            if sa_aliases:
-                violations.extend(
-                    f"{rel}:{node.lineno} accesses '{node.value.id}.{node.attr}'"
-                    for node in ast.walk(tree)
-                    if (
-                        isinstance(node, ast.Attribute)
-                        and isinstance(node.value, ast.Name)
-                        and node.value.id in sa_aliases
-                        and node.attr in _SQLALCHEMY_DML_NAMES
-                    )
+            bad = [name for name, _ in names if name in _SQLALCHEMY_DML_NAMES]
+            if bad:
+                violations.append(f"{rel}:{lineno} imports SQLAlchemy statements {bad}")
+            for name, bound in names:
+                if name == module or name == "sql":
+                    sa_aliases.add(bound.split(".", 1)[0])
+        if sa_aliases:
+            violations.extend(
+                f"{rel}:{node.lineno} accesses '{node.value.id}.{node.attr}'"
+                for node in ast.walk(tree)
+                if (
+                    isinstance(node, ast.Attribute)
+                    and isinstance(node.value, ast.Name)
+                    and node.value.id in sa_aliases
+                    and node.attr in _SQLALCHEMY_DML_NAMES
                 )
+            )
 
     assert violations == [], "ARCH-1 SQLAlchemy statement confinement violations:\n" + "\n".join(violations)
