@@ -292,30 +292,30 @@ async def test_connection_test_routes_dispatch_via_model_dispatcher(test_app: Fa
         assert admin_login.status_code == 200, admin_login.text
         admin_headers = bearer_headers(admin_login.json()["access_token"])
 
-        admin_probe = await client.post(
+        admin_connection_test = await client.post(
             "/api/v1/admin/test-connection",
             headers=admin_headers,
-            json={"prompt": "ping"},
+            json={"prompt": "hello"},
         )
-        assert admin_probe.status_code == 200, admin_probe.text
-        assert admin_probe.json()["status"] == "healthy"
-        assert admin_probe.json()["success"] is True
+        assert admin_connection_test.status_code == 200, admin_connection_test.text
+        assert admin_connection_test.json()["status"] == "healthy"
+        assert admin_connection_test.json()["success"] is True
 
         contrib_headers = await register_contributor(
-            client, email="probe-contrib@test.example", username="probecontrib"
+            client, email="connection-test-contrib@test.example", username="conntestcontrib"
         )
         _user_id, provider_id, _model_id = await _create_byok_provider_and_model(
             test_app,
-            email="probe-contrib@test.example",
+            email="connection-test-contrib@test.example",
             slug="openrouter",
-            name="OpenRouter Probe",
+            name="OpenRouter Connection Test",
             model_id="openai/gpt-4o-mini",
         )
-        byok_probe = await client.post(
+        byok_connection_test = await client.post(
             f"/api/v1/byok/providers/{provider_id}/test",
             headers=contrib_headers,
-            json={"prompt": "ping"},
+            json={"prompt": "hello"},
         )
-        assert byok_probe.status_code == 200, byok_probe.text
-        assert byok_probe.json()["status"] == "healthy"
-        assert byok_probe.json()["success"] is True
+        assert byok_connection_test.status_code == 200, byok_connection_test.text
+        assert byok_connection_test.json()["status"] == "healthy"
+        assert byok_connection_test.json()["success"] is True
