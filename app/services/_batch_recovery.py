@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.logging import get_logger
 from app.db.base import utcnow
-from app.db.session import commit_with_retry as commit_with_retry
+from app.db.session import commit_with_retry
 from app.domain.batch_lifecycle import ItemTallies, derive_batch_status
 from app.models import GenerationBatch
 from app.models.enums import ItemStatus, LogCategory

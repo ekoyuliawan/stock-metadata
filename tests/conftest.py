@@ -151,16 +151,13 @@ def build_test_settings() -> Settings:
 def build_local_file_settings(
     db_path: Path, transit_dir: Path, *, task_queue_backend: str = "inprocess"
 ) -> Settings:
-    return Settings(
-        database_url=f"sqlite+aiosqlite:///{db_path.as_posix()}",
-        storage_backend="local",
-        transit_storage_dir=str(transit_dir),
-        task_queue_backend=task_queue_backend,
-        secret_key="test-secret-key-at-least-32-chars-long!!",
-        encryption_key="test-encrypt-key-at-least-32-chars-long!",
-        bootstrap_admin_email=ADMIN_EMAIL,
-        bootstrap_admin_username="admin",
-        bootstrap_admin_password=ADMIN_PASSWORD,
+    return build_test_settings().model_copy(
+        update={
+            "database_url": f"sqlite+aiosqlite:///{db_path.as_posix()}",
+            "storage_backend": "local",
+            "transit_storage_dir": str(transit_dir),
+            "task_queue_backend": task_queue_backend,
+        }
     )
 
 
