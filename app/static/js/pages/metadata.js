@@ -42,8 +42,8 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
         || this.models.find((m) => m.is_default && !m.locked)
         || this.models.find((m) => !m.locked);
       if (def) this.selectedModelId = def.id;
-      if (this.$refs?.fallbackDialog) window.Metadata.setupDialogBackdropDismiss(this.$refs.fallbackDialog);
-      if (this.$refs?.regenerateDialog) window.Metadata.setupDialogBackdropDismiss(this.$refs.regenerateDialog);
+      if (this.$refs?.fallbackDialog) _workspaceRoot.Metadata.setupDialogBackdropDismiss(this.$refs.fallbackDialog);
+      if (this.$refs?.regenerateDialog) _workspaceRoot.Metadata.setupDialogBackdropDismiss(this.$refs.regenerateDialog);
       if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
         window.addEventListener('pagehide', () => this.clearFiles());
       }
@@ -375,10 +375,7 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
     showPurgedMediaNote() {
       const b = this.activeBatch;
       if (!b || b.input_mode !== 'media' || !this.isTerminalStatus(b.status)) return false;
-      const max = b.max_regenerations ?? 3;
-      const used = b.regen_count ?? 0;
-      const regenerable = b.regenerable_items ?? 0;
-      return regenerable === 0 && used < max;
+      return (b.regenerable_items ?? 0) === 0 && this.remainingRegenerations() > 0;
     },
     isPartialRegenerate() {
       const b = this.activeBatch;
@@ -413,7 +410,7 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
       this.errorMsg = '';
       await this.wakeLock.start();
       try {
-        this.activeBatch = await window.Metadata.apiFetch(`/api/v1/batches/${this.activeBatch.id}/regenerate`, {
+        this.activeBatch = await _workspaceRoot.Metadata.apiFetch(`/api/v1/batches/${this.activeBatch.id}/regenerate`, {
           method: 'POST',
           json: { model_row_id: this.regenerateModelId || null },
         });

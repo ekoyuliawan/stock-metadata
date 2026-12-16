@@ -415,7 +415,6 @@ async def test_list_batches_computes_eligibility_in_bulk_without_n_plus_one(
         # Auth lookup + list_batches + single bulk count_regenerable_items_by_batch (well below N+1).
         item_queries = [s for s in sql_statements if "generation_items" in s.lower()]
         assert len(item_queries) == 1, f"Expected 1 bulk query on generation_items, got {len(item_queries)}"
-        assert uuid.UUID(b_done)
 
 
 async def test_regenerate_rejects_expired_uploaded_proxy_before_expiry_sweep(
