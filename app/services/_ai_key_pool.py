@@ -1,4 +1,4 @@
-"""Internal key rotation, cooldown recording, and upstream attempt execution for AIGateway."""
+"""Internal key rotation, cooldown recording, and upstream attempt execution for ModelDispatcher."""
 
 import asyncio
 import time
@@ -13,14 +13,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.config import Settings
 from app.core.logging import get_logger
 from app.db.base import utcnow
-from app.domain.ai_gateway import (
+from app.domain.catalog_scope import CatalogScope
+from app.domain.model_dispatcher import (
     InferenceSpec,
     ProviderTopology,
     VerifiedEndpoint,
     decide_key_fault,
     topology_for_slug,
 )
-from app.domain.catalog_scope import CatalogScope
 from app.models import AIModel, AIProvider, AppSettings, ProviderApiKey
 from app.models.enums import LogCategory
 from app.repositories import log_repo, provider_repo
@@ -113,7 +113,7 @@ async def _run_key_attempt(
     topo: ProviderTopology,
 ) -> GeneratedMetadata:
     ep = endpoint
-    if topo == ProviderTopology.AGGREGATOR and attempt in (0, 1):
+    if topo == ProviderTopology.AI_GATEWAY and attempt in (0, 1):
         cap = 35.0 if attempt == 0 else 45.0
         if endpoint.timeout > cap:
             ep = replace(endpoint, timeout=cap)
@@ -143,7 +143,7 @@ async def execute_key_pool(
 ) -> GeneratedMetadata | AdapterError:
     last = AdapterError("Provider unavailable.", kind="transient")
     topo = topology_for_slug(provider.slug)
-    max_attempts = 3 if topo == ProviderTopology.AGGREGATOR else 2
+    max_attempts = 3 if topo == ProviderTopology.AI_GATEWAY else 2
     adapter = adapter_for(provider.protocol)
     for key in keys:
         endpoint = await verify_and_mint_endpoint(scope, provider, key, cfg, settings)

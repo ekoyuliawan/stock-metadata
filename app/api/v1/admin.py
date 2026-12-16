@@ -84,7 +84,7 @@ async def test_default_connection(
     session: DbSession,
     container: ContainerDep,
 ) -> ConnectionTestResponse:
-    return await container.ai_gateway.probe_default_platform(session, payload.prompt, payload.model_id)
+    return await container.model_dispatcher.probe_default_platform(session, payload.prompt, payload.model_id)
 
 
 @router.get("/users", response_model=list[AdminUserOut])

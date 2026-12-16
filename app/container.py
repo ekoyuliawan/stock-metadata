@@ -12,9 +12,9 @@ from app.core.config import Settings
 from app.core.logging import get_logger
 from app.core.rate_limit import RateLimiter, RedisSlidingWindowLimiter, SlidingWindowLimiter
 from app.db.session import create_engine, create_session_factory
-from app.services.ai_gateway import AIGateway
 from app.services.batch_state import commit_with_retry
 from app.services.events import EventBus, InMemoryEventBus, RedisEventBus
+from app.services.model_dispatcher import ModelDispatcher
 from app.services.rpm_pacer import InMemoryRpmPacer, RedisRpmPacer, RpmPacer
 from app.services.storage_service import AssetService
 from app.services.transit_storage import TransitStorage, build_storage
@@ -37,7 +37,7 @@ class Container:
     pacer: RpmPacer
     events: EventBus
     queue: TaskQueue
-    ai_gateway: AIGateway
+    model_dispatcher: ModelDispatcher
     processor: BatchProcessor
     turnstile: TurnstileService
     limiter: RateLimiter
@@ -117,8 +117,8 @@ async def build_container(settings: Settings, *, enqueue_via_taskiq: bool | None
         pacer, events, limiter = RedisRpmPacer(redis), RedisEventBus(redis), RedisSlidingWindowLimiter(redis)
     else:
         pacer, events, limiter = InMemoryRpmPacer(), InMemoryEventBus(), SlidingWindowLimiter()
-    ai_gateway = AIGateway(factory, http, pacer, settings)
-    processor = BatchProcessor(factory, storage, ai_gateway, events)
+    model_dispatcher = ModelDispatcher(factory, http, pacer, settings)
+    processor = BatchProcessor(factory, storage, model_dispatcher, events)
     queue: TaskQueue
     if use_redis and (enqueue_via_taskiq is None or enqueue_via_taskiq):
         from app.worker.main import broker, process_batch_job
@@ -143,7 +143,7 @@ async def build_container(settings: Settings, *, enqueue_via_taskiq: bool | None
         pacer=pacer,
         events=events,
         queue=queue,
-        ai_gateway=ai_gateway,
+        model_dispatcher=model_dispatcher,
         processor=processor,
         turnstile=TurnstileService(http, settings),
         limiter=limiter,

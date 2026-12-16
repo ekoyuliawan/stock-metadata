@@ -5,7 +5,7 @@ from typing import Protocol
 
 import httpx
 
-from app.domain.ai_gateway import DiscoveryResult, InferenceSpec, PingSpec, VerifiedEndpoint
+from app.domain.model_dispatcher import DiscoveryResult, InferenceSpec, PingSpec, VerifiedEndpoint
 
 __all__ = [
     "AdapterError",

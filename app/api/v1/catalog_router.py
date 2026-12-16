@@ -131,6 +131,6 @@ def build_scoped_catalog_router(
         session: DbSession,
         container: ContainerDep,
     ) -> ConnectionTestResponse:
-        return await container.ai_gateway.probe(session, scope, provider_id, payload.prompt, payload.model_id)
+        return await container.model_dispatcher.probe(session, scope, provider_id, payload.prompt, payload.model_id)
 
     return router

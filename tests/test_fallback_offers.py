@@ -6,12 +6,12 @@ from typing import Any
 import httpx
 from fastapi import FastAPI
 
-from app.domain.ai_gateway import (
+from app.domain.catalog_scope import PLATFORM_SCOPE
+from app.domain.model_dispatcher import (
     ModelPair,
     manual_fallback_pool,
     select_auto_fallbacks,
 )
-from app.domain.catalog_scope import PLATFORM_SCOPE
 from app.models import AIModel, AIProvider
 from app.models.enums import ModelTier, PlanSlug, ProviderProtocol
 from app.repositories import credit_repo, user_repo

@@ -1,4 +1,4 @@
-"""Pure AI gateway value objects, topology classification, fallback & probe policies."""
+"""Pure model dispatcher value objects, topology classification, fallback & probe policies."""
 
 import uuid
 from collections.abc import Mapping, Sequence
@@ -16,13 +16,13 @@ type ModelPair = tuple[AIModel, AIProvider]
 
 class ProviderTopology(StrEnum):
     DIRECT = "direct"
-    AGGREGATOR = "aggregator"
+    AI_GATEWAY = "ai_gateway"
 
 
 def topology_for_slug(slug: str) -> ProviderTopology:
     preset = PROVIDER_PRESETS.get(slug.lower())
-    if preset is not None and preset.is_aggregator:
-        return ProviderTopology.AGGREGATOR
+    if preset is not None and preset.is_ai_gateway:
+        return ProviderTopology.AI_GATEWAY
     return ProviderTopology.DIRECT
 
 
@@ -133,10 +133,10 @@ def decide_key_fault(
 ) -> FaultDecision:
     """Compute cooldown and retry policy without I/O side effects."""
     is_single_key = key_count <= 1
-    is_aggregator = topology == ProviderTopology.AGGREGATOR
+    is_ai_gateway = topology == ProviderTopology.AI_GATEWAY
     apply_cooldown = kind == "auth" or (
         base_cooldown_seconds > 0
-        and not (is_single_key and is_aggregator)
+        and not (is_single_key and is_ai_gateway)
         and not (is_single_key and kind == "transient")
     )
     cooldown_s = base_cooldown_seconds if apply_cooldown else 0
@@ -144,7 +144,7 @@ def decide_key_fault(
         return FaultDecision(apply_cooldown, cooldown_s, False, 0.0)
     if kind == "bad_output":
         return FaultDecision(apply_cooldown, cooldown_s, True, 0.0)
-    if kind == "transient" and is_aggregator:
+    if kind == "transient" and is_ai_gateway:
         wait_s = min(retry_after_seconds + 0.5, 6.0) if retry_after_seconds is not None else 1.0
         return FaultDecision(apply_cooldown, cooldown_s, True, wait_s)
     if kind in ("transient", "rate_limit") and retry_after_seconds is not None and retry_after_seconds <= 8.0:

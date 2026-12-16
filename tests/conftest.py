@@ -9,16 +9,16 @@ import pytest
 from fastapi import FastAPI
 
 from app.core.config import Settings
-from app.domain.ai_gateway import DiscoveryResult, InferenceSpec, PingSpec, VerifiedEndpoint
 from app.domain.catalog_scope import PLATFORM_SCOPE
+from app.domain.model_dispatcher import DiscoveryResult, InferenceSpec, PingSpec, VerifiedEndpoint
 from app.main import create_app
 from app.models.enums import PlanSlug, ProviderProtocol
 from app.repositories import user_repo
 from app.schemas.provider import ApiKeyIn, ProviderUpdate
 from app.services import billing_service
 from app.services.ai_adapters.base import AdapterError, ProviderAdapter
-from app.services.ai_gateway import AIGateway
 from app.services.catalog_service import ScopedCatalog
+from app.services.model_dispatcher import ModelDispatcher
 from app.worker.processor import BatchProcessor
 from app.worker.queue import InProcessTaskQueue
 
@@ -80,7 +80,7 @@ def _check_fake_adapter_protocol(adapter: FakeProviderAdapter) -> ProviderAdapte
 
 def install_fake_adapter(app: FastAPI, adapter: ProviderAdapter) -> None:
     container = app.state.container
-    container.ai_gateway = AIGateway(
+    container.model_dispatcher = ModelDispatcher(
         container.session_factory,
         container.http,
         container.pacer,
@@ -94,7 +94,7 @@ def install_fake_adapter(app: FastAPI, adapter: ProviderAdapter) -> None:
     container.processor = BatchProcessor(
         container.session_factory,
         container.storage,
-        container.ai_gateway,
+        container.model_dispatcher,
         container.events,
     )
     assert isinstance(container.queue, InProcessTaskQueue)
