@@ -15,7 +15,7 @@ import httpx
 from app.core.config import Settings, get_settings
 from app.core.exceptions import DomainValidationError
 from app.core.security import decrypt_secret
-from app.domain.ai_gateway import VerifiedEndpoint
+from app.domain.model_dispatcher import VerifiedEndpoint
 from app.models.enums import ProviderProtocol
 
 if TYPE_CHECKING:

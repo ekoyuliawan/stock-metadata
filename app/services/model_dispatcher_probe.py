@@ -11,14 +11,14 @@ from app.core.config import Settings
 from app.core.constants import TIER_ORDER
 from app.core.exceptions import DomainValidationError, NotFoundError
 from app.db.base import utcnow
-from app.domain.ai_gateway import (
+from app.domain.catalog_scope import PLATFORM_SCOPE, CatalogScope
+from app.domain.model_dispatcher import (
     PingSpec,
     ProbeOutcome,
     VerifiedEndpoint,
     evaluate_ping_probe,
     evaluate_zero_model_probe,
 )
-from app.domain.catalog_scope import PLATFORM_SCOPE, CatalogScope
 from app.models import AIProvider, ProviderApiKey
 from app.models.enums import HealthProbeStatus
 from app.repositories import provider_repo

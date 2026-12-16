@@ -70,7 +70,7 @@ class ProviderPreset:
     base_url: str
     note: str = ""
     default_rpm: int = 10
-    is_aggregator: bool = False
+    is_ai_gateway: bool = False
 
 
 PROVIDER_PRESETS: Final[dict[str, ProviderPreset]] = {
@@ -84,14 +84,14 @@ PROVIDER_PRESETS: Final[dict[str, ProviderPreset]] = {
     ),
     "9router": ProviderPreset(
         "9router", "9Router", "openai_compatible", "http://localhost:20128/v1",
-        "Self-hosted gateway; use the key from its dashboard.", 30, is_aggregator=True,
+        "Self-hosted gateway; use the key from its dashboard.", 30, is_ai_gateway=True,
     ),
     "openrouter": ProviderPreset(
-        "openrouter", "OpenRouter", "openai_compatible", "https://openrouter.ai/api/v1", "", 20, is_aggregator=True
+        "openrouter", "OpenRouter", "openai_compatible", "https://openrouter.ai/api/v1", "", 20, is_ai_gateway=True
     ),
     "litellm": ProviderPreset(
         "litellm", "LiteLLM", "openai_compatible", "http://localhost:4000/v1",
-        "Unified OpenAI-compatible proxy for 100+ LLMs.", 30, is_aggregator=True,
+        "Unified OpenAI-compatible proxy for 100+ LLMs.", 30, is_ai_gateway=True,
     ),
     "openai": ProviderPreset("openai", "OpenAI", "openai_compatible", "https://api.openai.com/v1", "", 30),
     "deepseek": ProviderPreset("deepseek", "DeepSeek", "openai_compatible", "https://api.deepseek.com/v1", "", 30),

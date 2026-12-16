@@ -8,12 +8,12 @@ from typing import assert_never
 from app.core.exceptions import DomainValidationError, StorageError
 from app.core.logging import get_logger
 from app.db.base import utcnow
-from app.domain.ai_gateway import AssetInput, GenerationFailure, GenerationSuccess
 from app.domain.batch_lifecycle import CompleteItem, FailItem, ItemSettlement
 from app.domain.media_proxy import HEADER_BYTES, MAX_INLINE_MEDIA_BYTES, validate_proxy_magic_bytes
-from app.services.ai_gateway import AIGateway
+from app.domain.model_dispatcher import AssetInput, GenerationFailure, GenerationSuccess
 from app.services.batch_state import STALE_PROCESSING, BatchStateMachine, ClaimedItemData, SessionFactory
 from app.services.events import EventBus
+from app.services.model_dispatcher import ModelDispatcher
 from app.services.storage_service import AssetService
 from app.services.transit_storage import TransitStorage
 
@@ -25,13 +25,13 @@ class BatchProcessor:
         self,
         session_factory: SessionFactory,
         storage: TransitStorage,
-        ai_gateway: AIGateway,
+        model_dispatcher: ModelDispatcher,
         events: EventBus,
         concurrency: int = 4,
         item_timeout_seconds: float | None = None,
     ) -> None:
         self._storage = storage
-        self._ai_gateway = ai_gateway
+        self._model_dispatcher = model_dispatcher
         self._state = BatchStateMachine(session_factory, AssetService(storage), events)
         self._concurrency = concurrency
         self._item_timeout_seconds = item_timeout_seconds
@@ -99,7 +99,7 @@ class BatchProcessor:
             if data.model_id is None:
                 return FailItem("model_missing", "The selected model was removed.")
             async with asyncio.timeout(data.timeout_seconds):
-                res = await self._ai_gateway.generate(
+                res = await self._model_dispatcher.generate(
                     user_id=data.user_id,
                     primary_model_id=data.model_id,
                     asset=AssetInput(

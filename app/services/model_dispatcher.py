@@ -1,4 +1,4 @@
-"""Unified AI execution & health-probe gateway (hides key rotation, SSRF pinning, and adapter dispatch)."""
+"""Unified AI execution & health-probe dispatcher (hides key rotation, SSRF pinning, and adapter dispatch)."""
 
 import time
 import uuid
@@ -10,7 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
 from app.core.exceptions import DomainValidationError, NotFoundError
-from app.domain.ai_gateway import (
+from app.domain.catalog_scope import CatalogScope, scope_from_owner
+from app.domain.model_dispatcher import (
     AssetInput,
     GenerationFailure,
     GenerationSuccess,
@@ -21,7 +22,6 @@ from app.domain.ai_gateway import (
     manual_fallback_pool,
     select_auto_fallbacks,
 )
-from app.domain.catalog_scope import CatalogScope, scope_from_owner
 from app.models import AIProvider, AppSettings, ProviderApiKey
 from app.models.enums import ProviderProtocol
 from app.repositories import provider_repo, user_repo
@@ -30,7 +30,7 @@ from app.schemas.provider import ConnectionTestResponse
 from app.services import _ai_key_pool, billing_service, prompt_service
 from app.services.ai_adapters.base import AdapterError, ProviderAdapter
 from app.services.ai_adapters.registry import get_adapter
-from app.services.ai_gateway_probe import probe_default_platform, probe_provider
+from app.services.model_dispatcher_probe import probe_default_platform, probe_provider
 from app.services.rpm_pacer import RpmPacer
 from app.services.url_guard import enforce_public_egress, verify_and_mint_endpoint
 
@@ -38,8 +38,8 @@ _CAP_CACHE_TTL_SECONDS = 300.0
 _MAX_CAP_CACHE_ENTRIES = 256
 
 
-class AIGateway:
-    """Deep gateway owning AI completion, tier-matched fallback, key rotation, and health probes."""
+class ModelDispatcher:
+    """Deep dispatcher owning AI completion, tier-matched fallback, key rotation, and health probes."""
 
     def __init__(
         self,
