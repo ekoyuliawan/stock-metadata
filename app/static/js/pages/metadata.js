@@ -1,6 +1,7 @@
 /* Metadata Studio workspace controller (staging, browser media prep, SSE Mission Control). */
-window.workspaceApp = function workspaceApp() {
-  const boot = window.Metadata.readJsonScript('metadata-boot-data', {});
+const _workspaceRoot = typeof window !== 'undefined' ? window : globalThis;
+_workspaceRoot.workspaceApp = function workspaceApp() {
+  const boot = _workspaceRoot.Metadata.readJsonScript('metadata-boot-data', {});
   return {
     models: boot.models || [],
     presets: boot.presets || [],
@@ -21,6 +22,7 @@ window.workspaceApp = function workspaceApp() {
     deletingPresetId: '',
     cancelingBatch: false,
     retryingFailed: false,
+    regeneratingBatch: false,
     uploadStatus: 'Preparing...',
     errorMsg: '',
     activeBatch: null,
@@ -29,6 +31,7 @@ window.workspaceApp = function workspaceApp() {
     reloading: false,
     reloadQueued: false,
     fallbackModelId: '',
+    regenerateModelId: '',
     elapsedText: '',
     wakeLock: new window.Metadata.WakeLockGuard(),
     ...window.Metadata.createCopyTracker(),
@@ -39,8 +42,11 @@ window.workspaceApp = function workspaceApp() {
         || this.models.find((m) => m.is_default && !m.locked)
         || this.models.find((m) => !m.locked);
       if (def) this.selectedModelId = def.id;
-      if (this.$refs.fallbackDialog) window.Metadata.setupDialogBackdropDismiss(this.$refs.fallbackDialog);
-      window.addEventListener('pagehide', () => this.clearFiles());
+      if (this.$refs?.fallbackDialog) window.Metadata.setupDialogBackdropDismiss(this.$refs.fallbackDialog);
+      if (this.$refs?.regenerateDialog) window.Metadata.setupDialogBackdropDismiss(this.$refs.regenerateDialog);
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('pagehide', () => this.clearFiles());
+      }
       let storedBatchId = '';
       try { storedBatchId = sessionStorage.getItem('metadata_active_batch_id') || ''; } catch {}
       const resumeId = this.initialBatchId || storedBatchId;
@@ -282,7 +288,7 @@ window.workspaceApp = function workspaceApp() {
       try {
         const me = await window.Metadata.apiFetch('/api/v1/auth/me');
         this.userCredits = me.credit_balance;
-        const el = document.getElementById('header-credit-balance');
+        const el = typeof document !== 'undefined' ? document.getElementById('header-credit-balance') : null;
         if (el) el.textContent = me.credit_balance;
       } catch {}
     },
@@ -355,6 +361,74 @@ window.workspaceApp = function workspaceApp() {
         await this.wakeLock.stop();
       } finally {
         this.retryingFailed = false;
+      }
+    },
+    remainingRegenerations() {
+      if (!this.activeBatch) return 0;
+      const max = this.activeBatch.max_regenerations ?? 3;
+      const used = this.activeBatch.regen_count ?? 0;
+      return Math.max(0, max - used);
+    },
+    canRegenerate() {
+      return Boolean(this.activeBatch && !this.isRunning() && this.activeBatch.can_regenerate);
+    },
+    showPurgedMediaNote() {
+      const b = this.activeBatch;
+      if (!b || b.input_mode !== 'media' || !this.isTerminalStatus(b.status)) return false;
+      const max = b.max_regenerations ?? 3;
+      const used = b.regen_count ?? 0;
+      const regenerable = b.regenerable_items ?? 0;
+      return regenerable === 0 && used < max;
+    },
+    isPartialRegenerate() {
+      const b = this.activeBatch;
+      if (!b) return false;
+      const total = b.total_items || 0;
+      const regenerable = b.regenerable_items || 0;
+      return regenerable > 0 && regenerable < total;
+    },
+    regenerateChoices() {
+      return this.models.filter((m) => !m.locked);
+    },
+    openRegenerateModal() {
+      if (!this.canRegenerate()) return;
+      const choices = this.regenerateChoices();
+      const currentId = this.activeBatch?.model_row_id || '';
+      const hasCurrent = choices.some((m) => m.id === currentId);
+      this.regenerateModelId = hasCurrent
+        ? currentId
+        : (choices.find((m) => m.id === this.selectedModelId)?.id || choices[0]?.id || '');
+      if (this.$refs?.regenerateDialog && !this.$refs.regenerateDialog.open) {
+        this.$refs.regenerateDialog.showModal();
+      }
+    },
+    closeRegenerateModal() {
+      if (this.$refs?.regenerateDialog && this.$refs.regenerateDialog.open) {
+        this.$refs.regenerateDialog.close();
+      }
+    },
+    async submitRegenerate() {
+      if (!this.activeBatch || this.regeneratingBatch) return;
+      this.regeneratingBatch = true;
+      this.errorMsg = '';
+      await this.wakeLock.start();
+      try {
+        this.activeBatch = await window.Metadata.apiFetch(`/api/v1/batches/${this.activeBatch.id}/regenerate`, {
+          method: 'POST',
+          json: { model_row_id: this.regenerateModelId || null },
+        });
+        this.closeRegenerateModal();
+        this.startTracking(this.activeBatch.id);
+        await this.refreshCredits();
+      } catch (e) {
+        this.errorMsg = e.message;
+        this.closeRegenerateModal();
+        await this.wakeLock.stop();
+        if (e.status === 409 && this.activeBatch?.id) {
+          await this.reloadBatch(this.activeBatch.id);
+        }
+      } finally {
+        this.regeneratingBatch = false;
       }
     },
     resetWorkspace() {

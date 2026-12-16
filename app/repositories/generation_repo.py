@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import EphemeralAsset, GenerationBatch, GenerationItem
@@ -145,3 +145,35 @@ async def recount_batch(session: AsyncSession, batch_id: uuid.UUID) -> dict[str,
         )
     )
     return counts
+
+
+async def count_regenerable_items_by_batch(
+    session: AsyncSession,
+    batch_ids: list[uuid.UUID],
+    *,
+    now: datetime,
+) -> dict[uuid.UUID, int]:
+    """Count items per batch with an available source (Text Concept or uploaded, unexpired Inspection Proxy)."""
+    if not batch_ids:
+        return {}
+    stmt = (
+        select(GenerationItem.batch_id, func.count(GenerationItem.id))
+        .outerjoin(EphemeralAsset, GenerationItem.asset_id == EphemeralAsset.id)
+        .where(
+            GenerationItem.batch_id.in_(batch_ids),
+            or_(
+                and_(
+                    GenerationItem.asset_id.is_(None),
+                    GenerationItem.text_input != "",
+                ),
+                and_(
+                    GenerationItem.asset_id.is_not(None),
+                    EphemeralAsset.status == AssetStatus.UPLOADED,
+                    EphemeralAsset.expires_at > now,
+                ),
+            ),
+        )
+        .group_by(GenerationItem.batch_id)
+    )
+    rows = (await session.execute(stmt)).all()
+    return {batch_id: int(count) for batch_id, count in rows}

@@ -247,6 +247,9 @@
             <span x-show="isRunning() && elapsedText" x-cloak class="ds-badge ds-badge-neutral ds-mono" x-text="'Elapsed: ' + elapsedText"></span>
           </div>
           <p class="text-[13px] ds-muted ds-mono mt-1.5" x-text="`${activeBatch?.completed_items || 0} completed · ${activeBatch?.failed_items || 0} failed · ${activeBatch?.canceled_items || 0} canceled (of ${activeBatch?.total_items || 0})`"></p>
+          <p x-show="showPurgedMediaNote()" x-cloak class="text-[12.5px] ds-muted mt-1">
+            Inspection proxies were purged for privacy after processing. Start a <span class="font-semibold text-[var(--text-primary)]">New Batch</span> to re-run these assets.
+          </p>
         </div>
         <div class="flex flex-wrap items-center gap-2.5">
           <template x-if="isRunning()">
@@ -269,6 +272,11 @@
           </template>
           <template x-if="!isRunning() && (activeBatch?.failed_items || 0) > 0">
             <button type="button" @click="openFallbackModal()" class="ds-btn ds-btn-secondary ds-btn-md">Retry Failed</button>
+          </template>
+          <template x-if="canRegenerate()">
+            <button type="button" @click="openRegenerateModal()" class="ds-btn ds-btn-secondary ds-btn-md whitespace-nowrap">
+              <span x-text="`Regenerate (${remainingRegenerations()} left)`"></span>
+            </button>
           </template>
           <button type="button" @click="resetWorkspace()" class="ds-btn ds-btn-secondary ds-btn-md">New Batch</button>
         </div>
@@ -398,6 +406,38 @@
         <button type="button" @click="submitRetryFailed()" :disabled="retryingFailed" :aria-busy="retryingFailed" class="ds-btn ds-btn-primary ds-btn-md">
           <span x-show="retryingFailed" class="ds-spinner"></span>
           <span x-text="retryingFailed ? 'Retrying...' : 'Retry Now'"></span>
+        </button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Native Top-Layer Regenerate Batch Modal -->
+  <dialog x-ref="regenerateDialog" closedby="any" class="ds-dialog" aria-labelledby="regenerate-modal-title">
+    <div class="p-6 space-y-5">
+      <div>
+        <h3 id="regenerate-modal-title" class="ds-section-title">Regenerate Batch</h3>
+        <p class="text-[13px] ds-muted mt-1">
+          Choose a model to regenerate this batch
+          (<span class="ds-mono font-semibold text-[var(--text-primary)]" x-text="`${remainingRegenerations()} of ${activeBatch?.max_regenerations ?? 3}`"></span> regenerations left).
+        </p>
+      </div>
+      <div x-show="isPartialRegenerate()" x-cloak class="ds-inset px-3.5 py-2.5 text-[12.5px] ds-muted" role="status">
+        Only <span class="ds-mono font-semibold text-[var(--text-primary)]" x-text="activeBatch?.regenerable_items || 0"></span> of
+        <span class="ds-mono font-semibold text-[var(--text-primary)]" x-text="activeBatch?.total_items || 0"></span> items still have inspection proxies available; completed or expired items will be skipped.
+      </div>
+      <div class="ds-field">
+        <label for="regenerate-model-select" class="ds-label">Model</label>
+        <select id="regenerate-model-select" x-model="regenerateModelId" autofocus class="ds-select">
+          <template x-for="m in regenerateChoices()" :key="m.id">
+            <option :value="m.id" x-text="`${m.label} (${m.provider_name}) [${window.Metadata.formatLabel('tier', m.tier)} · ${m.platform ? `${m.credit_cost} credits` : 'BYOK'}]`"></option>
+          </template>
+        </select>
+      </div>
+      <div class="flex justify-end gap-2.5 pt-1">
+        <button type="button" @click="closeRegenerateModal()" class="ds-btn ds-btn-secondary ds-btn-md">Close</button>
+        <button type="button" @click="submitRegenerate()" :disabled="regeneratingBatch || !regenerateModelId" :aria-busy="regeneratingBatch" class="ds-btn ds-btn-primary ds-btn-md">
+          <span x-show="regeneratingBatch" class="ds-spinner"></span>
+          <span x-text="regeneratingBatch ? 'Regenerating...' : 'Regenerate Now'"></span>
         </button>
       </div>
     </div>

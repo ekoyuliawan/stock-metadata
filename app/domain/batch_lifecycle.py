@@ -3,9 +3,10 @@
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Literal
 
-from app.models.enums import BatchStatus, ItemStatus
+from app.models.enums import RUNNING_BATCH_STATUSES, AssetStatus, BatchStatus, ItemStatus
 from app.schemas.ai import GeneratedMetadata
 
 
@@ -71,3 +72,23 @@ def derive_batch_status(tallies: ItemTallies, *, cancel_requested: bool) -> Batc
     if tallies.completed == 0:
         return BatchStatus.FAILED
     return BatchStatus.PARTIAL
+
+
+def is_proxy_available(status: str | None, expires_at: datetime | None, *, now: datetime) -> bool:
+    """Return True iff an Inspection Proxy is uploaded and unexpired at `now`."""
+    return status == AssetStatus.UPLOADED and expires_at is not None and expires_at > now
+
+
+def compute_can_regenerate(
+    *,
+    status: str,
+    regen_count: int,
+    regenerable_items: int,
+    max_regenerations: int,
+) -> bool:
+    """Return True iff the Batch is terminal, under the Regenerate cap, and has live item sources."""
+    return (
+        status not in RUNNING_BATCH_STATUSES
+        and regen_count < max_regenerations
+        and regenerable_items > 0
+    )
