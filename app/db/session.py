@@ -1,10 +1,11 @@
 """Async engine and session factory."""
 
+import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
 
 from sqlalchemy import StaticPool, event
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -62,6 +63,25 @@ async def commit_or_conflict(session: AsyncSession, message: str) -> None:
     except IntegrityError as exc:
         await session.rollback()
         raise ConflictError(message) from exc
+
+
+def _is_transient_db_lock(exc: DBAPIError) -> bool:
+    msg = str(exc).lower()
+    return any(tok in msg for tok in ("locked", "busy", "deadlock", "could not serialize"))
+
+
+async def commit_with_retry(session: AsyncSession, attempts: int = 5) -> None:
+    """Commit transaction, retrying transient SQLite lock or serialization errors with backoff."""
+    delay = 0.05
+    for idx in range(attempts):
+        try:
+            await session.commit()
+            return
+        except DBAPIError as exc:
+            if not _is_transient_db_lock(exc) or idx == attempts - 1:
+                raise
+            await asyncio.sleep(delay)
+            delay = min(delay * 2.0, 0.8)
 
 
 async def session_scope(

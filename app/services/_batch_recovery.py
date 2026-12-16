@@ -1,15 +1,14 @@
 """SQLite lock retry helpers and stale inflight batch recovery."""
 
-import asyncio
 import uuid
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.logging import get_logger
 from app.db.base import utcnow
+from app.db.session import commit_with_retry as commit_with_retry
 from app.domain.batch_lifecycle import ItemTallies, derive_batch_status
 from app.models import GenerationBatch
 from app.models.enums import ItemStatus, LogCategory
@@ -19,24 +18,6 @@ from app.services.events import EventBus
 
 log = get_logger("batch_recovery")
 STALE_PROCESSING = timedelta(minutes=10)
-
-
-def _is_transient_db_lock(exc: DBAPIError) -> bool:
-    msg = str(exc).lower()
-    return any(tok in msg for tok in ("locked", "busy", "deadlock", "could not serialize"))
-
-
-async def commit_with_retry(session: AsyncSession, attempts: int = 5) -> None:
-    delay = 0.05
-    for idx in range(attempts):
-        try:
-            await session.commit()
-            return
-        except DBAPIError as exc:
-            if not _is_transient_db_lock(exc) or idx == attempts - 1:
-                raise
-            await asyncio.sleep(delay)
-            delay = min(delay * 2.0, 0.8)
 
 
 async def _recover_batch(

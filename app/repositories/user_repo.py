@@ -74,11 +74,100 @@ async def get_plan_by_slug(session: AsyncSession, slug: str) -> Plan | None:
     return await session.scalar(select(Plan).where(Plan.slug == slug))
 
 
-async def add_subscription(session: AsyncSession, user_id: uuid.UUID, plan_id: uuid.UUID) -> Subscription:
-    sub = Subscription(user_id=user_id, plan_id=plan_id, status=SubscriptionStatus.ACTIVE)
+async def cancel_active_subscriptions(
+    session: AsyncSession, user_id: uuid.UUID, *, now: datetime | None = None
+) -> int:
+    res = await session.execute(
+        update(Subscription)
+        .where(Subscription.user_id == user_id, Subscription.status == SubscriptionStatus.ACTIVE)
+        .values(status=SubscriptionStatus.CANCELED, updated_at=now or utcnow())
+        .execution_options(synchronize_session="fetch")
+    )
+    return int(res.rowcount or 0)  # type: ignore[attr-defined]
+
+
+async def add_subscription(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    plan_id: uuid.UUID,
+    *,
+    current_period_end: datetime | None = None,
+) -> Subscription:
+    sub = Subscription(
+        user_id=user_id,
+        plan_id=plan_id,
+        status=SubscriptionStatus.ACTIVE,
+        current_period_end=current_period_end,
+    )
     session.add(sub)
     await session.flush()
     return sub
+
+
+async def list_subscriptions_for_user(session: AsyncSession, user_id: uuid.UUID) -> list[Subscription]:
+    result = await session.scalars(
+        select(Subscription)
+        .where(Subscription.user_id == user_id)
+        .order_by(Subscription.created_at.asc(), Subscription.id.asc())
+    )
+    return list(result.all())
+
+
+async def list_due_active_subscriptions(
+    session: AsyncSession, now: datetime
+) -> list[tuple[Subscription, User, Plan]]:
+    stmt = (
+        select(Subscription, User, Plan)
+        .join(User, User.id == Subscription.user_id)
+        .join(Plan, Plan.id == Subscription.plan_id)
+        .where(
+            Subscription.status == SubscriptionStatus.ACTIVE,
+            Subscription.current_period_end.is_not(None),
+            Subscription.current_period_end <= now,
+        )
+        .order_by(Subscription.current_period_end.asc(), Subscription.id.asc())
+    )
+    rows = await session.execute(stmt)
+    return [(sub, user, plan) for sub, user, plan in rows.all()]
+
+
+async def advance_subscription_period_cas(
+    session: AsyncSession,
+    subscription_id: uuid.UUID,
+    *,
+    expected_period_end: datetime,
+    next_period_end: datetime,
+    now: datetime | None = None,
+) -> bool:
+    eligible = (
+        select(Plan.id)
+        .select_from(User)
+        .join(Plan, Plan.id == Subscription.plan_id)
+        .where(
+            User.id == Subscription.user_id,
+            User.is_active.is_(True),
+            User.plan_id == Subscription.plan_id,
+            Plan.is_active.is_(True),
+            Plan.monthly_credits > 0,
+        )
+        .exists()
+    )
+    claimed = await session.scalar(
+        update(Subscription)
+        .where(
+            Subscription.id == subscription_id,
+            Subscription.status == SubscriptionStatus.ACTIVE,
+            Subscription.current_period_end == expected_period_end,
+            eligible,
+        )
+        .values(
+            current_period_end=next_period_end,
+            updated_at=now or utcnow(),
+        )
+        .returning(Subscription.id)
+        .execution_options(synchronize_session="fetch")
+    )
+    return claimed is not None
 
 
 async def create_session(

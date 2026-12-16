@@ -11,8 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from app.core.config import Settings
 from app.core.logging import get_logger
 from app.core.rate_limit import RateLimiter, RedisSlidingWindowLimiter, SlidingWindowLimiter
-from app.db.session import create_engine, create_session_factory
-from app.services.batch_state import commit_with_retry
+from app.db.session import commit_with_retry, create_engine, create_session_factory
+from app.services import billing_service
 from app.services.events import EventBus, InMemoryEventBus, RedisEventBus
 from app.services.model_dispatcher import ModelDispatcher
 from app.services.rpm_pacer import InMemoryRpmPacer, RedisRpmPacer, RpmPacer
@@ -54,6 +54,11 @@ class Container:
             log.info("inspection_proxies_expired", count=count)
         return count
 
+    async def renew_due_subscriptions(self) -> int:
+        if self.settings.task_queue_backend == "taskiq":
+            return 0
+        return await billing_service.renew_due_subscriptions(self.session_factory)
+
     def start_watchdog(self, interval_seconds: float = 60.0) -> None:
         if self.watchdog_task is not None and not self.watchdog_task.done():
             return
@@ -66,6 +71,10 @@ class Container:
                         await self.expire_inspection_proxies()
                     except Exception as exc:
                         log.warning("watchdog_expiry_error", error=type(exc).__name__)
+                    try:
+                        await self.renew_due_subscriptions()
+                    except Exception as exc:
+                        log.warning("watchdog_renewal_error", error=type(exc).__name__)
                 try:
                     await self.processor.recover_stale_batches()
                 except Exception as exc:
