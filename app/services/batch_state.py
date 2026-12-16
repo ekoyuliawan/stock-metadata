@@ -11,13 +11,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.logging import get_logger
 from app.db.base import utcnow
+from app.db.session import commit_with_retry as commit_with_retry
 from app.domain import batch_lifecycle as bl
 from app.models import GenerationBatch, GenerationItem
 from app.models.enums import BatchStatus, ItemStatus, LogCategory
 from app.repositories import credit_repo, generation_repo, log_repo, provider_repo
 from app.services import batch_events
 from app.services._batch_recovery import STALE_PROCESSING as STALE_PROCESSING
-from app.services._batch_recovery import commit_with_retry as commit_with_retry
 from app.services._batch_recovery import finalize_batch_state, recover_stale_batches
 from app.services.events import EventBus
 from app.services.storage_service import AssetService

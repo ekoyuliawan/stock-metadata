@@ -14,7 +14,7 @@
 - Typecheck (strict): `.venv\Scripts\mypy.exe app tests`
 - Single Python test: `.venv\Scripts\pytest.exe <path-to-test-file> -v`
 - Full Python test suite: `.venv\Scripts\pytest.exe -v`
-- Frontend JS tests (once `tests/js/` exists): `node --test tests/js/metadata_controllers.test.mjs`
+- Frontend JS tests: `node --test tests/js/metadata_controllers.test.mjs`
 
 ## Coding Standards
 - **Coding standards** (`CODING_STANDARDS.md`): hard invariants for tenant/BYOK security, CAS credit ledger, dual-runtime twins, layer seams, and tests — read before editing `app/`, `alembic/`, or `tests/`, or when reviewing a diff.

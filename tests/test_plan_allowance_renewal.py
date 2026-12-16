@@ -12,14 +12,12 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from alembic.config import Config
+from alembic import command
 from fastapi import FastAPI
 from sqlalchemy import Table
 from sqlalchemy.exc import DBAPIError
 from taskiq import Context
 
-from alembic import command
-from app.core.config import Settings
 from app.core.constants import UI_LABELS, format_ui_label
 from app.db.base import Base, utcnow
 from app.db.seed import seed_database
@@ -47,7 +45,13 @@ from app.repositories import credit_repo, generation_repo, user_repo
 from app.services import billing_service
 from app.services.batch_state import STALE_PROCESSING
 from app.worker.main import renew_due_subscriptions_job
-from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD, register_contributor
+from tests.conftest import (
+    alembic_config_for,
+    bootstrap_sqlite_schema,
+    build_local_file_settings,
+    register_contributor,
+    stop_watchdog,
+)
 
 
 def test_billing_period_policy_and_ledger_labels() -> None:
@@ -181,19 +185,13 @@ def test_billing_period_policy_and_ledger_labels() -> None:
     assert format_ui_label("plan_allowance", "ledger_reason") == "Plan Allowance"
 
 
-def _alembic_config_for(db_path: Path) -> Config:
-    cfg = Config("alembic.ini")
-    cfg.set_main_option("sqlalchemy.url", f"sqlite+aiosqlite:///{db_path.as_posix()}")
-    return cfg
-
-
 def test_alembic_migration_0004_adds_and_drops_subscription_renewal_index(tmp_path: Path) -> None:
     assert isinstance(Subscription.__table__, Table)
     index_names = {idx.name for idx in Subscription.__table__.indexes}
     assert "ix_subscriptions_status_period_end" in index_names
 
     db_path = tmp_path / "mig0004.db"
-    cfg = _alembic_config_for(db_path)
+    cfg = alembic_config_for(db_path)
 
     command.upgrade(cfg, "0003")
     with sqlite3.connect(db_path) as conn:
@@ -309,20 +307,6 @@ async def test_activate_and_switch_plans_manage_subscriptions_and_ledger(test_ap
         assert history_res.status_code == 200, history_res.text
         assert "Plan Allowance" in history_res.text
         assert "Plan Credits" in history_res.text
-
-
-def _build_local_file_settings(db_path: Path, transit_dir: Path, *, task_queue_backend: str = "inprocess") -> Settings:
-    return Settings(
-        database_url=f"sqlite+aiosqlite:///{db_path.as_posix()}",
-        storage_backend="local",
-        transit_storage_dir=str(transit_dir),
-        task_queue_backend=task_queue_backend,
-        secret_key="test-secret-key-at-least-32-chars-long!!",
-        encryption_key="test-encrypt-key-at-least-32-chars-long!",
-        bootstrap_admin_email=ADMIN_EMAIL,
-        bootstrap_admin_username="admin",
-        bootstrap_admin_password=ADMIN_PASSWORD,
-    )
 
 
 async def test_renew_due_subscriptions_grants_once_catches_up_and_skips_ineligible(
@@ -466,7 +450,7 @@ async def test_concurrent_renewal_sweeps_grant_at_most_once_and_retry_sqlite_loc
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     db_path = tmp_path / "concurrent_renew.db"
-    settings = _build_local_file_settings(db_path, tmp_path / "transit")
+    settings = build_local_file_settings(db_path, tmp_path / "transit")
     engine = create_engine(settings)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
@@ -543,22 +527,6 @@ async def test_concurrent_renewal_sweeps_grant_at_most_once_and_retry_sqlite_loc
         await engine.dispose()
 
 
-async def _bootstrap_sqlite_schema(settings: Settings) -> None:
-    engine = create_engine(settings)
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    await engine.dispose()
-
-
-async def _stop_watchdog(app: FastAPI) -> None:
-    container = app.state.container
-    if container.watchdog_task is not None:
-        container.watchdog_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await container.watchdog_task
-        container.watchdog_task = None
-
-
 async def _seed_stale_inflight_item(session: Any, *, user_id: uuid.UUID) -> uuid.UUID:
     ts = utcnow() - (STALE_PROCESSING + timedelta(minutes=2))
     batch = GenerationBatch(
@@ -594,15 +562,15 @@ async def test_local_mode_startup_and_watchdog_renew_due_subscriptions_with_faul
 ) -> None:
     db_path = tmp_path / "local_renewal.db"
     transit_dir = tmp_path / "transit"
-    settings = _build_local_file_settings(db_path, transit_dir, task_queue_backend="inprocess")
-    await _bootstrap_sqlite_schema(settings)
+    settings = build_local_file_settings(db_path, transit_dir, task_queue_backend="inprocess")
+    await bootstrap_sqlite_schema(settings)
 
     email = "local_renewal@test.example"
 
     # Session 1: register Contributor, activate Pro plan with a due period_end in the past.
     app1 = create_app(settings)
     async with app1.router.lifespan_context(app1):
-        await _stop_watchdog(app1)
+        await stop_watchdog(app1)
         transport = httpx.ASGITransport(app=app1)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
             await register_contributor(client, email=email, username="local_renewal_contrib")
@@ -620,7 +588,7 @@ async def test_local_mode_startup_and_watchdog_renew_due_subscriptions_with_faul
     # Session 2: Local Mode startup immediately renews the due subscription.
     app2 = create_app(settings)
     async with app2.router.lifespan_context(app2):
-        await _stop_watchdog(app2)
+        await stop_watchdog(app2)
         async with app2.state.container.session_factory() as session:
             contributor_after_startup = await user_repo.get_user(session, contributor_id)
             assert contributor_after_startup is not None
@@ -645,7 +613,7 @@ async def test_local_mode_startup_and_watchdog_renew_due_subscriptions_with_faul
                         break
                 await asyncio.sleep(0.01)
 
-        await _stop_watchdog(app2)
+        await stop_watchdog(app2)
 
         # Verify fault isolation: renewal error on startup/watchdog does not crash startup or block Recovery.
         async with app2.state.container.session_factory() as session:
@@ -665,7 +633,7 @@ async def test_local_mode_startup_and_watchdog_renew_due_subscriptions_with_faul
     app3 = create_app(settings)
     async with app3.router.lifespan_context(app3):
         assert renewal_attempts == 1
-        await _stop_watchdog(app3)
+        await stop_watchdog(app3)
 
         async with app3.state.container.session_factory() as session:
             recovered = await generation_repo.get_item(session, stale_item_id)
@@ -693,13 +661,13 @@ async def test_production_mode_skips_web_renewal_and_runs_via_taskiq_scheduled_t
 ) -> None:
     db_path = tmp_path / "prod_renewal.db"
     transit_dir = tmp_path / "transit"
-    local_seed_settings = _build_local_file_settings(db_path, transit_dir, task_queue_backend="inprocess")
-    await _bootstrap_sqlite_schema(local_seed_settings)
+    local_seed_settings = build_local_file_settings(db_path, transit_dir, task_queue_backend="inprocess")
+    await bootstrap_sqlite_schema(local_seed_settings)
 
     email = "prod_renewal@test.example"
     seed_app = create_app(local_seed_settings)
     async with seed_app.router.lifespan_context(seed_app):
-        await _stop_watchdog(seed_app)
+        await stop_watchdog(seed_app)
         transport = httpx.ASGITransport(app=seed_app)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
             await register_contributor(client, email=email, username="prod_renewal_contrib")
@@ -718,11 +686,11 @@ async def test_production_mode_skips_web_renewal_and_runs_via_taskiq_scheduled_t
     monkeypatch.setattr("app.worker.main.broker.startup", AsyncMock())
     monkeypatch.setattr("app.worker.main.broker.shutdown", AsyncMock())
 
-    prod_settings = _build_local_file_settings(db_path, transit_dir, task_queue_backend="taskiq")
+    prod_settings = build_local_file_settings(db_path, transit_dir, task_queue_backend="taskiq")
     prod_app = create_app(prod_settings)
     async with prod_app.router.lifespan_context(prod_app):
         container = prod_app.state.container
-        await _stop_watchdog(prod_app)
+        await stop_watchdog(prod_app)
 
         # Web startup in Production Mode must NOT run subscription renewal.
         async with container.session_factory() as session:
@@ -744,7 +712,7 @@ async def test_production_mode_skips_web_renewal_and_runs_via_taskiq_scheduled_t
                         break
                 await asyncio.sleep(0.01)
 
-        await _stop_watchdog(prod_app)
+        await stop_watchdog(prod_app)
 
         # After a full Production Mode watchdog tick, renewal still did NOT run.
         async with container.session_factory() as session:

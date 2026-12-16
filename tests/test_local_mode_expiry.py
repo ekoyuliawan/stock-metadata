@@ -17,10 +17,8 @@ from fastapi import FastAPI
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import Settings
 from app.core.exceptions import StorageError
-from app.db.base import Base, utcnow
-from app.db.session import create_engine
+from app.db.base import utcnow
 from app.domain.catalog_scope import PLATFORM_SCOPE
 from app.domain.media_proxy import PROXY_TTL
 from app.main import create_app
@@ -33,11 +31,12 @@ from app.services.catalog_service import ScopedCatalog
 from app.services.transit_storage import LocalTransitStorage
 from app.worker.queue import InProcessTaskQueue
 from tests.conftest import (
-    ADMIN_EMAIL,
-    ADMIN_PASSWORD,
     FakeProviderAdapter,
+    bootstrap_sqlite_schema,
+    build_local_file_settings,
     install_fake_adapter,
     register_contributor,
+    stop_watchdog,
 )
 
 VALID_PNG_BYTES = (
@@ -45,29 +44,6 @@ VALID_PNG_BYTES = (
     b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0"
     b"\x00\x00\x03\x01\x01\x00\xc9\xfe\x92\xef\x00\x00\x00\x00IEND\xaeB`\x82"
 )
-
-
-def _build_local_file_settings(
-    db_path: Path, transit_dir: Path, *, task_queue_backend: str = "inprocess"
-) -> Settings:
-    return Settings(
-        database_url=f"sqlite+aiosqlite:///{db_path.as_posix()}",
-        storage_backend="local",
-        transit_storage_dir=str(transit_dir),
-        task_queue_backend=task_queue_backend,
-        secret_key="test-secret-key-at-least-32-chars-long!!",
-        encryption_key="test-encrypt-key-at-least-32-chars-long!",
-        bootstrap_admin_email=ADMIN_EMAIL,
-        bootstrap_admin_username="admin",
-        bootstrap_admin_password=ADMIN_PASSWORD,
-    )
-
-
-async def _bootstrap_sqlite_schema(settings: Settings) -> None:
-    engine = create_engine(settings)
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    await engine.dispose()
 
 
 async def _configure_platform_gemini_key(app: FastAPI) -> None:
@@ -94,15 +70,6 @@ async def _upload_inspection_proxy(
     )
     assert res.status_code == 201, res.text
     return dict(res.json())
-
-
-async def _stop_watchdog(app: FastAPI) -> None:
-    container = app.state.container
-    if container.watchdog_task is not None:
-        container.watchdog_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await container.watchdog_task
-        container.watchdog_task = None
 
 
 async def _seed_expired_pending_proxy(
@@ -147,8 +114,8 @@ async def test_local_mode_startup_expires_stale_inspection_proxies_and_preserves
 ) -> None:
     db_path = tmp_path / "startup.db"
     transit_dir = tmp_path / "transit"
-    settings = _build_local_file_settings(db_path, transit_dir, task_queue_backend="inprocess")
-    await _bootstrap_sqlite_schema(settings)
+    settings = build_local_file_settings(db_path, transit_dir, task_queue_backend="inprocess")
+    await bootstrap_sqlite_schema(settings)
 
     contributor_email = "startup_expiry@test.example"
 
@@ -265,13 +232,13 @@ async def test_local_mode_watchdog_periodically_expires_inspection_proxies(
 ) -> None:
     db_path = tmp_path / "watchdog.db"
     transit_dir = tmp_path / "transit"
-    settings = _build_local_file_settings(db_path, transit_dir, task_queue_backend="inprocess")
-    await _bootstrap_sqlite_schema(settings)
+    settings = build_local_file_settings(db_path, transit_dir, task_queue_backend="inprocess")
+    await bootstrap_sqlite_schema(settings)
 
     app = create_app(settings)
     async with app.router.lifespan_context(app):
         container = app.state.container
-        await _stop_watchdog(app)
+        await stop_watchdog(app)
 
         await _configure_platform_gemini_key(app)
         fake_adapter = FakeProviderAdapter(fail=True)
@@ -428,8 +395,8 @@ async def test_local_mode_expiry_uses_commit_with_retry_and_isolates_errors_from
 ) -> None:
     db_path = tmp_path / "resilience.db"
     transit_dir = tmp_path / "transit"
-    settings = _build_local_file_settings(db_path, transit_dir, task_queue_backend="inprocess")
-    await _bootstrap_sqlite_schema(settings)
+    settings = build_local_file_settings(db_path, transit_dir, task_queue_backend="inprocess")
+    await bootstrap_sqlite_schema(settings)
 
     contributor_email = "resilience_expiry@test.example"
 
@@ -437,7 +404,7 @@ async def test_local_mode_expiry_uses_commit_with_retry_and_isolates_errors_from
     app1 = create_app(settings)
     async with app1.router.lifespan_context(app1):
         container1 = app1.state.container
-        await _stop_watchdog(app1)
+        await stop_watchdog(app1)
 
         transport1 = httpx.ASGITransport(app=app1)
         async with httpx.AsyncClient(transport=transport1, base_url="http://testserver") as client1:
@@ -515,7 +482,7 @@ async def test_local_mode_expiry_uses_commit_with_retry_and_isolates_errors_from
     async with app2.router.lifespan_context(app2):
         assert sweep_fault_calls == 1
         container2 = app2.state.container
-        await _stop_watchdog(app2)
+        await stop_watchdog(app2)
 
         transport2 = httpx.ASGITransport(app=app2)
         async with httpx.AsyncClient(transport=transport2, base_url="http://testserver") as client2:
@@ -562,8 +529,8 @@ async def test_production_mode_skips_expiry_on_web_startup_and_watchdog(
 ) -> None:
     db_path = tmp_path / "prod_mode.db"
     transit_dir = tmp_path / "transit"
-    local_seed_settings = _build_local_file_settings(db_path, transit_dir, task_queue_backend="inprocess")
-    await _bootstrap_sqlite_schema(local_seed_settings)
+    local_seed_settings = build_local_file_settings(db_path, transit_dir, task_queue_backend="inprocess")
+    await bootstrap_sqlite_schema(local_seed_settings)
 
     contributor_email = "prod_mode_expiry@test.example"
 
@@ -607,11 +574,11 @@ async def test_production_mode_skips_expiry_on_web_startup_and_watchdog(
     monkeypatch.setattr("app.worker.main.broker.startup", AsyncMock())
     monkeypatch.setattr("app.worker.main.broker.shutdown", AsyncMock())
 
-    prod_settings = _build_local_file_settings(db_path, transit_dir, task_queue_backend="taskiq")
+    prod_settings = build_local_file_settings(db_path, transit_dir, task_queue_backend="taskiq")
     prod_app = create_app(prod_settings)
     async with prod_app.router.lifespan_context(prod_app):
         container = prod_app.state.container
-        await _stop_watchdog(prod_app)
+        await stop_watchdog(prod_app)
 
         # Startup in Production Mode must NOT run Expiry.
         async with container.session_factory() as session:

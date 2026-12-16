@@ -47,13 +47,17 @@ app = ["templates/**/*", "static/**/*"]
 [tool.ruff]
 target-version = "py314"
 line-length = 120
-extend-exclude = ["alembic/versions"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "ASYNC", "FAST", "PERF", "RUF"]
 
+[tool.ruff.lint.isort]
+known-first-party = ["app", "tests"]
+known-third-party = ["alembic"]
+
 [tool.ruff.lint.per-file-ignores]
 "app/core/constants.py" = ["E501"]
+"alembic/versions/*.py" = ["E501"]
 
 [tool.mypy]
 python_version = "3.14"
