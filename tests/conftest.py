@@ -36,7 +36,7 @@ VALID_METADATA_JSON = json.dumps(
             "category_and_title_strategy": "Drinks category",
             "keyword_strategy": "Literal nouns first",
         },
-        "media_type": "Photos",
+        "content_type": "Photos",
         "category": "Drinks",
         "title": "Minimalist ceramic coffee mug resting on oak wooden desk in warm morning sunlight",
         "keywords": "coffee, mug, ceramic, wooden, desk, morning, sunlight, drink, beverage, workspace",

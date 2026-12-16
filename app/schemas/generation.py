@@ -51,7 +51,7 @@ class ItemOut(ORMModel):
     status: str
     commercial_concept: str
     active_modules: list[str]
-    media_type: str
+    content_type: str
     category: str
     category_id: int
     title: str

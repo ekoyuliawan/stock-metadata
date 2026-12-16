@@ -15,7 +15,7 @@ ADOBE_HEADERS = [
     "Keywords",
     "Category",
     "Releases",
-    "Media Type",
+    "Content Type",
     "Additional Context",
     "AI Model",
     "Timestamp",
@@ -50,7 +50,7 @@ def _row_cells(fmt: str, item: GenerationItem, user_context: str, stamp: str) ->
             item.keywords,
             str(ADOBE_STOCK_CATEGORIES.get(item.category, "")),
             "",
-            item.media_type,
+            item.content_type,
             user_context,
             item.model_label_used,
             stamp,
@@ -64,7 +64,7 @@ def _row_cells(fmt: str, item: GenerationItem, user_context: str, stamp: str) ->
             category,
             "no",
             "no",
-            "yes" if item.media_type == "Illustrations" else "no",
+            "yes" if item.content_type in {"Illustrations", "Vectors"} else "no",
         ]
     if fmt == ExportFormat.FREEPIK:
         return [name, item.title, item.keywords, user_context, item.model_label_used]

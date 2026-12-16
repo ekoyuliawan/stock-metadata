@@ -147,6 +147,12 @@ UI_LABELS: Final[dict[str, dict[str, str]]] = {
         "media": "Media",
         "text": "Text Concept",
     },
+    "content_type": {
+        "photos": "Photos",
+        "illustrations": "Illustrations",
+        "vectors": "Vectors",
+        "videos": "Videos",
+    },
     "key_source": {
         "platform": "Platform",
         "byok": "BYOK",
@@ -164,7 +170,12 @@ def format_ui_label(value: str | None, group: str) -> str:
         return mapped
     return raw.replace("_", " ").title()
 
-DEFAULT_BASE_PROMPT: Final[str] = """You are an expert multimodal Adobe Stock metadata architect.
+def normalize_base_prompt(text: str) -> str:
+    """Normalize line endings and surrounding whitespace for default-prompt comparisons."""
+    return text.replace("\r\n", "\n").strip()
+
+
+PREVIOUS_DEFAULT_BASE_PROMPT: Final[str] = """You are an expert multimodal Adobe Stock metadata architect.
 
 Analyze the visual asset (or text concept) and return valid JSON based strictly on visual evidence.
 Never guess or embellish unsupported facts. Prefer visible evidence over inference.
@@ -196,6 +207,41 @@ Prefer universally searched stock terms with maximum visual ground-truth alignme
   * No taxonomic dumping or synonym spam. Singular nouns only. No camera/lens brands or settings.
   * Objective vocabulary only; never 'cute', 'beautiful', 'gorgeous', 'best'.
 - MEDIA TYPE: 'Photos' for photographic assets, 'Illustrations' for vector, drawn or 3D render assets, 'Videos' for video footage and motion clips."""
+
+LEGACY_DEFAULT_BASE_PROMPTS: Final[frozenset[str]] = frozenset({normalize_base_prompt(PREVIOUS_DEFAULT_BASE_PROMPT)})
+
+DEFAULT_BASE_PROMPT: Final[str] = """You are an expert multimodal Adobe Stock metadata architect.
+
+Analyze the visual asset (or text concept) and return valid JSON based strictly on visual evidence.
+Never guess or embellish unsupported facts. Prefer visible evidence over inference.
+
+== DETERMINISM ==
+Produce the single most probable, canonical and accurate description. Avoid poetic flourishes and obscure synonyms.
+Prefer universally searched stock terms with maximum visual ground-truth alignment.
+
+== WORKFLOW (STRICT ORDER) ==
+1. pre_generation_audit: detect which specific modules apply (detected_modules, using module ids), list literal visual
+   evidence, sweep for intellectual property and plan its neutralization, write a commercial_concept sentence (commercial
+   theme first, then literal facts), then plan the category/title strategy and keyword strategy.
+2. Then output content_type, category, title and keywords strictly following that audit and the active modules below.
+   If Additional Context is provided by the user, fuse its intent into the commercial concept.
+
+== ADOBE STOCK RULES ==
+- CATEGORY: choose the ONE most accurate category. Prefer the overarching commercial theme over literal objects
+  (a keto diet flat lay is 'Lifestyle' or 'Science', not just 'Food'; a corporate meeting is 'Business', not 'People').
+- INTELLECTUAL PROPERTY BAN: no company names, brands, products, logos, trademarks, real people, celebrities or
+  fictional characters in title or keywords. Generalize them ('iPhone' -> 'smartphone').
+- TITLE: 45 to 150 characters (hard maximum 200). Commercial concept first, then literal subjects and actions.
+  Natural English phrase in sentence case. No colons, no ALL CAPS, no keyword lists, no file extensions, no camera numbers.
+- KEYWORDS: up to 49 relevant keywords, most important first.
+  * Tier 1: the most important words mirrored from the title (commercial intent + primary literal facts).
+  * Tier 2: secondary objects, visible details, relevant conceptual extensions.
+  * Tier 3: composition, angle, colors, lighting, setting.
+  * Keep words SEPARATE ('red', 'apple', 'fresh'); compound phrases only for standard industry concepts
+    ('flat lay', 'copy space', 'white background', 'no people', 'low carb').
+  * No taxonomic dumping or synonym spam. Singular nouns only. No camera/lens brands or settings.
+  * Objective vocabulary only; never 'cute', 'beautiful', 'gorgeous', 'best'.
+- CONTENT TYPE: 'Photos' for photographic assets, 'Illustrations' for drawn, painted or 3D render assets, 'Vectors' for scalable vector graphics and icons, 'Videos' for video footage and motion clips."""
 
 DEFAULT_PROMPT_MODULES: Final[list[dict[str, str]]] = [
     {

@@ -1,6 +1,11 @@
 /* Shared Metadata helpers: CSRF fetch, toasts, labels, copy/busy trackers. */
-window.Metadata = Object.assign(window.Metadata || {}, (() => {
-  if (typeof HTMLInputElement !== 'undefined' && !('switch' in HTMLInputElement.prototype)) {
+const _metadataRoot = typeof window !== 'undefined' ? window : globalThis;
+_metadataRoot.Metadata = Object.assign(_metadataRoot.Metadata || {}, (() => {
+  if (
+    typeof HTMLInputElement !== 'undefined' &&
+    typeof document !== 'undefined' &&
+    !('switch' in HTMLInputElement.prototype)
+  ) {
     document.documentElement.classList.add('no-native-switch');
   }
 
@@ -68,13 +73,13 @@ window.Metadata = Object.assign(window.Metadata || {}, (() => {
 
   function formatMetadataBundle(item) {
     if (!item) return '';
-    const mediaLabel = formatLabel('input_mode', item.media_type) || item.media_type || '';
+    const contentTypeLabel = formatLabel('content_type', item.content_type) || item.content_type || '';
     const cat = item.category_id ? `${item.category} (#${item.category_id})` : (item.category || '');
     return [
       `Title: ${item.title || ''}`,
       `Keywords: ${item.keywords || ''}`,
       `Category: ${cat}`,
-      `Media Type: ${mediaLabel}`,
+      `Content Type: ${contentTypeLabel}`,
     ].join('\n');
   }
 

@@ -210,7 +210,7 @@ async def regenerate_batch(
         raise ConflictError("Source files were deleted after processing for privacy. Upload them again to regenerate.")
     batch.regen_count += 1
     for item in items:
-        item.title = item.keywords = item.category = item.media_type = item.commercial_concept = ""
+        item.title = item.keywords = item.category = item.content_type = item.commercial_concept = ""
         item.category_id = 0
     await _requeue(session, queue, user, batch, items, model_row_id)
     await session.refresh(batch)

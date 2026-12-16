@@ -315,12 +315,12 @@
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div class="ds-card p-5 space-y-2">
             <div class="flex justify-between items-center">
-              <span class="ds-label">Media Type</span>
-              <button type="button" @click="copyField('media_type', window.Metadata.formatLabel('input_mode', singleItem().media_type) || singleItem().media_type)"
-                      :class="copiedKey === 'media_type' ? 'text-[var(--status-success-text)] font-semibold' : ''"
-                      class="ds-btn ds-btn-ghost ds-btn-sm" x-text="copiedKey === 'media_type' ? 'Copied \u2713' : 'Copy'"></button>
+              <span class="ds-label">Content Type</span>
+              <button type="button" @click="copyField('content_type', window.Metadata.formatLabel('content_type', singleItem().content_type) || singleItem().content_type)"
+                      :class="copiedKey === 'content_type' ? 'text-[var(--status-success-text)] font-semibold' : ''"
+                      class="ds-btn ds-btn-ghost ds-btn-sm" x-text="copiedKey === 'content_type' ? 'Copied \u2713' : 'Copy'"></button>
             </div>
-            <p class="ds-code-surface" x-text="window.Metadata.formatLabel('input_mode', singleItem().media_type)"></p>
+            <p class="ds-code-surface" x-text="window.Metadata.formatLabel('content_type', singleItem().content_type)"></p>
           </div>
           <div class="ds-card p-5 space-y-2">
             <div class="flex justify-between items-center">

@@ -54,15 +54,15 @@ def build_user_text(*, text_input: str, user_context: str, has_image: bool, orig
         lines.append(
             "The attached image is a single chronological 6-frame storyboard (#1 through #6) extracted "
             "from ONE continuous video clip. Analyze temporal progression, subject action, and camera "
-            "movement across frames #1 to #6 as one unified video scene. Set media_type to 'Videos' and "
+            "movement across frames #1 to #6 as one unified video scene. Set content_type to 'Videos' and "
             "reflect video/footage motion accurately. NEVER describe or tag this asset as a collage, "
             "grid, split-screen, contact sheet, storyboard, or montage."
         )
         lines.extend(_source_context_lines(original_filename))
     elif kind == SourceMediaKind.VECTOR:
         lines.append(
-            "The attached preview was rendered from a scalable vector graphic. Classify media_type as "
-            "'Illustrations' and reflect vector/illustration media accurately in the title and keywords."
+            "The attached preview was rendered from a scalable vector graphic. Set content_type to "
+            "'Vectors' and reflect vector graphic media accurately in the title and keywords."
         )
         lines.extend(_source_context_lines(original_filename))
     elif kind == SourceMediaKind.RASTER:
@@ -93,7 +93,7 @@ def build_json_schema() -> dict[str, Any]:
                 "properties": audit_props,
                 "required": list(audit_props),
             },
-            "media_type": {"type": "string", "enum": ["Photos", "Illustrations", "Videos"]},
+            "content_type": {"type": "string", "enum": ["Photos", "Illustrations", "Vectors", "Videos"]},
             "category": {"type": "string", "enum": list(ADOBE_STOCK_CATEGORIES)},
             "title": {"type": "string", "description": "Execute the planned title strategy (45-150 chars)."},
             "keywords": {
@@ -101,7 +101,7 @@ def build_json_schema() -> dict[str, Any]:
                 "description": "Comma-separated keywords (max 49), following the planned keyword strategy.",
             },
         },
-        "required": ["pre_generation_audit", "media_type", "category", "title", "keywords"],
+        "required": ["pre_generation_audit", "content_type", "category", "title", "keywords"],
     }
 
 

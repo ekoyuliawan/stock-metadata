@@ -66,7 +66,7 @@ class GenerationItem(UUIDv7PrimaryKeyMixin, TimestampMixin, Base):
     status: Mapped[str] = mapped_column(String(24), default="pending", nullable=False)
     commercial_concept: Mapped[str] = mapped_column(Text, default="", nullable=False)
     active_modules: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
-    media_type: Mapped[str] = mapped_column(String(24), default="", nullable=False)
+    content_type: Mapped[str] = mapped_column(String(24), default="", nullable=False)
     category: Mapped[str] = mapped_column(String(64), default="", nullable=False)
     category_id: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     title: Mapped[str] = mapped_column(Text, default="", nullable=False)
