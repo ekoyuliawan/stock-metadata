@@ -203,7 +203,7 @@ class BatchStateMachine:
         won = await generation_repo.transition_item_cas(
             session, item.id, allowed_statuses=(ItemStatus.PROCESSING,), require_unrefunded=True,
             values={
-                "status": ItemStatus.COMPLETED, "media_type": meta.media_type, "category": meta.category,
+                "status": ItemStatus.COMPLETED, "content_type": meta.content_type, "category": meta.category,
                 "category_id": meta.category_id, "title": meta.title, "keywords": meta.keywords,
                 "audit": audit.model_dump(), "active_modules": audit.detected_modules,
                 "commercial_concept": audit.commercial_concept, "model_row_id": s.model_id,
