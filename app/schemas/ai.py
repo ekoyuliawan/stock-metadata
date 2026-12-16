@@ -64,20 +64,32 @@ class PreGenerationAudit(BaseModel):
 
 class GeneratedMetadata(BaseModel):
     pre_generation_audit: PreGenerationAudit = Field(default_factory=PreGenerationAudit)
-    media_type: Literal["Photos", "Illustrations", "Videos"]
+    content_type: Literal["Photos", "Illustrations", "Vectors", "Videos"]
     category: str
     title: str = Field(min_length=1, max_length=200)
     keywords: str = Field(min_length=1)
 
-    @field_validator("media_type", mode="before")
+    @model_validator(mode="before")
     @classmethod
-    def _normalize_media_type(cls, value: Any) -> str:
+    def _normalize_aliases(cls, value: Any) -> Any:
+        if not isinstance(value, dict):
+            return value
+        data = dict(value)
+        if ("content_type" not in data or data["content_type"] in (None, "")) and "media_type" in data:
+            data["content_type"] = data.pop("media_type")
+        return data
+
+    @field_validator("content_type", mode="before")
+    @classmethod
+    def _normalize_content_type(cls, value: Any) -> str:
         raw = str(value or "").strip().lower()
         if raw in ("video", "videos", "footage", "clip", "movie"):
             return "Videos"
         if raw in ("photo", "photos", "photograph", "photography"):
             return "Photos"
-        if raw in ("illustration", "illustrations", "vector", "graphic", "graphics", "3d render", "render"):
+        if raw in ("vector", "vectors", "svg"):
+            return "Vectors"
+        if raw in ("illustration", "illustrations", "graphic", "graphics", "3d render", "render"):
             return "Illustrations"
         return str(value or "").strip()
 

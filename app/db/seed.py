@@ -8,7 +8,9 @@ from app.core.constants import (
     DEFAULT_BASE_PROMPT,
     DEFAULT_PROMPT_MODULES,
     DEFAULT_SEED_MODELS,
+    LEGACY_DEFAULT_BASE_PROMPTS,
     PROVIDER_PRESETS,
+    normalize_base_prompt,
 )
 from app.core.security import hash_password
 from app.models import AIModel, AIProvider, AppSettings, Plan, PromptModule, User
@@ -38,8 +40,11 @@ async def seed_database(session: AsyncSession, settings: Settings) -> None:
 
     if (cfg := await session.get(AppSettings, 1)) is None:
         session.add(AppSettings(id=1, base_prompt=DEFAULT_BASE_PROMPT, max_upload_mb=5))
-    elif cfg.max_upload_mb > 10 or cfg.max_upload_mb < 1:
-        cfg.max_upload_mb = 5
+    else:
+        if cfg.max_upload_mb > 10 or cfg.max_upload_mb < 1:
+            cfg.max_upload_mb = 5
+        if normalize_base_prompt(cfg.base_prompt) in LEGACY_DEFAULT_BASE_PROMPTS:
+            cfg.base_prompt = DEFAULT_BASE_PROMPT
 
     existing_modules = set((await session.scalars(select(PromptModule.slug))).all())
     for idx, mod in enumerate(DEFAULT_PROMPT_MODULES):
