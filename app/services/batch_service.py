@@ -1,7 +1,7 @@
 """Create / cancel / retry / regenerate generation batches."""
 
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -9,7 +9,8 @@ from app.core.constants import MAX_REGENERATE
 from app.core.exceptions import ConflictError, DomainValidationError, ForbiddenError, NotFoundError
 from app.db.base import utcnow
 from app.db.session import commit_or_conflict, flush_or_conflict
-from app.models import AIModel, AIProvider, GenerationBatch, GenerationItem, User
+from app.domain.batch_lifecycle import compute_can_regenerate, is_proxy_available
+from app.models import AIModel, AIProvider, EphemeralAsset, GenerationBatch, GenerationItem, User
 from app.models.enums import RUNNING_BATCH_STATUSES, AssetStatus, BatchStatus, InputMode, ItemStatus
 from app.repositories import credit_repo, generation_repo, provider_repo
 from app.schemas.generation import BatchCreate, BatchOut, ItemOut
@@ -154,11 +155,30 @@ async def _requeue(
     await queue.enqueue_batch(batch.id)
 
 
-async def _has_source(session: AsyncSession, item: GenerationItem) -> bool:
+def _has_source(item: GenerationItem, asset: EphemeralAsset | None, *, now: datetime) -> bool:
     if item.asset_id is None:
         return bool(item.text_input)
-    asset = await generation_repo.get_asset(session, item.asset_id)
-    return asset is not None and asset.status == AssetStatus.UPLOADED
+    return asset is not None and is_proxy_available(asset.status, asset.expires_at, now=now)
+
+
+async def _eligible_items_with_source(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    items: list[GenerationItem],
+    *,
+    now: datetime,
+) -> list[GenerationItem]:
+    asset_ids = [i.asset_id for i in items if i.asset_id is not None]
+    assets_by_id = (
+        {a.id: a for a in await generation_repo.list_assets_for_user(session, asset_ids, user_id)}
+        if asset_ids
+        else {}
+    )
+    return [
+        item
+        for item in items
+        if _has_source(item, assets_by_id.get(item.asset_id) if item.asset_id is not None else None, now=now)
+    ]
 
 
 async def retry_failed(
@@ -168,7 +188,7 @@ async def retry_failed(
     if batch.status in RUNNING:
         raise ConflictError("This batch is still running.")
     failed = await generation_repo.items_by_status(session, batch.id, [ItemStatus.FAILED])
-    eligible = [i for i in failed if await _has_source(session, i)]
+    eligible = await _eligible_items_with_source(session, user.id, failed, now=utcnow())
     if not eligible:
         raise ConflictError("No failed items can be retried (source files are deleted after processing; upload again).")
     await _requeue(session, queue, user, batch, eligible, model_row_id)
@@ -184,7 +204,8 @@ async def regenerate_batch(
         raise ConflictError("This batch is still running.")
     if batch.regen_count >= MAX_REGENERATE:
         raise ConflictError(f"Regenerate limit reached ({MAX_REGENERATE}).")
-    items = [i for i in await generation_repo.list_items(session, batch.id) if await _has_source(session, i)]
+    all_items = await generation_repo.list_items(session, batch.id)
+    items = await _eligible_items_with_source(session, user.id, all_items, now=utcnow())
     if not items:
         raise ConflictError("Source files were deleted after processing for privacy. Upload them again to regenerate.")
     batch.regen_count += 1
@@ -203,18 +224,41 @@ def item_to_out(item: GenerationItem) -> ItemOut:
     return out
 
 
+def _build_batch_out(
+    batch: GenerationBatch,
+    *,
+    regenerable_items: int,
+    items: list[ItemOut] | None = None,
+) -> BatchOut:
+    out = BatchOut.model_validate(batch)
+    out.regenerable_items = regenerable_items
+    out.max_regenerations = MAX_REGENERATE
+    out.can_regenerate = compute_can_regenerate(
+        status=batch.status,
+        regen_count=batch.regen_count,
+        regenerable_items=regenerable_items,
+        max_regenerations=MAX_REGENERATE,
+    )
+    if items is not None:
+        out.items = items
+    return out
+
+
 async def batch_detail(session: AsyncSession, user: User, batch_id: uuid.UUID) -> BatchOut:
     batch = await _owned_batch(session, user, batch_id)
-    out = BatchOut.model_validate(batch)
-    out.items = [item_to_out(i) for i in await generation_repo.list_items(session, batch.id)]
-    return out
+    items = [item_to_out(i) for i in await generation_repo.list_items(session, batch.id)]
+    counts = await generation_repo.count_regenerable_items_by_batch(session, [batch.id], now=utcnow())
+    return _build_batch_out(batch, regenerable_items=counts.get(batch.id, 0), items=items)
 
 
 async def list_batches_out(
     session: AsyncSession, user_id: uuid.UUID, limit: int = 30, offset: int = 0
 ) -> list[BatchOut]:
     rows = await generation_repo.list_batches(session, user_id, limit=limit, offset=offset)
-    return [BatchOut.model_validate(b) for b in rows]
+    counts = await generation_repo.count_regenerable_items_by_batch(
+        session, [b.id for b in rows], now=utcnow()
+    )
+    return [_build_batch_out(b, regenerable_items=counts.get(b.id, 0)) for b in rows]
 
 
 async def active_batch_id_for_user(session: AsyncSession, user_id: uuid.UUID) -> str:

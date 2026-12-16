@@ -6,6 +6,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field, model_validator
 
+from app.core.constants import MAX_REGENERATE
 from app.models.enums import InputMode
 from app.schemas.common import ORMModel
 
@@ -79,6 +80,9 @@ class BatchOut(ORMModel):
     failed_items: int
     canceled_items: int
     regen_count: int
+    can_regenerate: bool = False
+    regenerable_items: int = 0
+    max_regenerations: int = MAX_REGENERATE
     created_at: datetime
     completed_at: datetime | None
     items: list[ItemOut] = Field(default_factory=list)
