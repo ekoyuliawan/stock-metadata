@@ -11,9 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from app.core.config import Settings
 from app.core.logging import get_logger
 from app.core.rate_limit import RateLimiter, RedisSlidingWindowLimiter, SlidingWindowLimiter
-from app.db.session import create_engine, create_session_factory
+from app.db.session import commit_with_retry, create_engine, create_session_factory
 from app.services import billing_service
-from app.services.batch_state import commit_with_retry
 from app.services.events import EventBus, InMemoryEventBus, RedisEventBus
 from app.services.model_dispatcher import ModelDispatcher
 from app.services.rpm_pacer import InMemoryRpmPacer, RedisRpmPacer, RpmPacer
@@ -58,10 +57,7 @@ class Container:
     async def renew_due_subscriptions(self) -> int:
         if self.settings.task_queue_backend == "taskiq":
             return 0
-        count = await billing_service.renew_due_subscriptions(self.session_factory)
-        if count:
-            log.info("subscriptions_renewed", count=count)
-        return count
+        return await billing_service.renew_due_subscriptions(self.session_factory)
 
     def start_watchdog(self, interval_seconds: float = 60.0) -> None:
         if self.watchdog_task is not None and not self.watchdog_task.done():

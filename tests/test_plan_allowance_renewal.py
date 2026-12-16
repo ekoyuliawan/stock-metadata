@@ -33,7 +33,16 @@ from app.domain.billing import (
 )
 from app.main import create_app
 from app.models import GenerationBatch, GenerationItem, Plan, Subscription, User
-from app.models.enums import BatchStatus, CreditReason, InputMode, ItemStatus, KeySource, PlanSlug, SubscriptionStatus
+from app.models.enums import (
+    BatchStatus,
+    CreditReason,
+    InputMode,
+    ItemStatus,
+    KeySource,
+    PlanSlug,
+    SubscriptionStatus,
+    UserRole,
+)
 from app.repositories import credit_repo, generation_repo, user_repo
 from app.services import billing_service
 from app.services.batch_state import STALE_PROCESSING
@@ -47,8 +56,8 @@ def test_billing_period_policy_and_ledger_labels() -> None:
     assert BILLING_PERIOD_DAYS == 30
     assert BILLING_PERIOD.days == 30
 
-    assert initial_period_end(now, monthly_credits=500) == datetime(2027, 1, 15, 11, 0, 0, tzinfo=UTC)
-    assert initial_period_end(now, monthly_credits=0) is None
+    assert initial_period_end(now, plan_allowance=500) == datetime(2027, 1, 15, 11, 0, 0, tzinfo=UTC)
+    assert initial_period_end(now, plan_allowance=0) is None
 
     # On-time renewal preserves the 30-day billing anchor.
     assert next_billing_period_end(now, now) == datetime(2027, 1, 15, 11, 0, 0, tzinfo=UTC)
@@ -65,11 +74,11 @@ def test_billing_period_policy_and_ledger_labels() -> None:
         is_subscription_renewal_eligible(
             subscription_status=SubscriptionStatus.ACTIVE,
             current_period_end=due,
-            user_is_active=True,
-            user_plan_id=plan_id,
+            contributor_is_active=True,
+            contributor_plan_id=plan_id,
             subscription_plan_id=plan_id,
             plan_is_active=True,
-            plan_monthly_credits=500,
+            plan_allowance=500,
             now=now,
         )
         is True
@@ -78,11 +87,11 @@ def test_billing_period_policy_and_ledger_labels() -> None:
         is_subscription_renewal_eligible(
             subscription_status=SubscriptionStatus.CANCELED,
             current_period_end=due,
-            user_is_active=True,
-            user_plan_id=plan_id,
+            contributor_is_active=True,
+            contributor_plan_id=plan_id,
             subscription_plan_id=plan_id,
             plan_is_active=True,
-            plan_monthly_credits=500,
+            plan_allowance=500,
             now=now,
         )
         is False
@@ -91,11 +100,11 @@ def test_billing_period_policy_and_ledger_labels() -> None:
         is_subscription_renewal_eligible(
             subscription_status=SubscriptionStatus.ACTIVE,
             current_period_end=None,
-            user_is_active=True,
-            user_plan_id=plan_id,
+            contributor_is_active=True,
+            contributor_plan_id=plan_id,
             subscription_plan_id=plan_id,
             plan_is_active=True,
-            plan_monthly_credits=500,
+            plan_allowance=500,
             now=now,
         )
         is False
@@ -104,11 +113,11 @@ def test_billing_period_policy_and_ledger_labels() -> None:
         is_subscription_renewal_eligible(
             subscription_status=SubscriptionStatus.ACTIVE,
             current_period_end=now + timedelta(seconds=1),
-            user_is_active=True,
-            user_plan_id=plan_id,
+            contributor_is_active=True,
+            contributor_plan_id=plan_id,
             subscription_plan_id=plan_id,
             plan_is_active=True,
-            plan_monthly_credits=500,
+            plan_allowance=500,
             now=now,
         )
         is False
@@ -117,11 +126,11 @@ def test_billing_period_policy_and_ledger_labels() -> None:
         is_subscription_renewal_eligible(
             subscription_status=SubscriptionStatus.ACTIVE,
             current_period_end=due,
-            user_is_active=False,
-            user_plan_id=plan_id,
+            contributor_is_active=False,
+            contributor_plan_id=plan_id,
             subscription_plan_id=plan_id,
             plan_is_active=True,
-            plan_monthly_credits=500,
+            plan_allowance=500,
             now=now,
         )
         is False
@@ -130,11 +139,11 @@ def test_billing_period_policy_and_ledger_labels() -> None:
         is_subscription_renewal_eligible(
             subscription_status=SubscriptionStatus.ACTIVE,
             current_period_end=due,
-            user_is_active=True,
-            user_plan_id=other_plan_id,
+            contributor_is_active=True,
+            contributor_plan_id=other_plan_id,
             subscription_plan_id=plan_id,
             plan_is_active=True,
-            plan_monthly_credits=500,
+            plan_allowance=500,
             now=now,
         )
         is False
@@ -143,11 +152,11 @@ def test_billing_period_policy_and_ledger_labels() -> None:
         is_subscription_renewal_eligible(
             subscription_status=SubscriptionStatus.ACTIVE,
             current_period_end=due,
-            user_is_active=True,
-            user_plan_id=plan_id,
+            contributor_is_active=True,
+            contributor_plan_id=plan_id,
             subscription_plan_id=plan_id,
             plan_is_active=False,
-            plan_monthly_credits=500,
+            plan_allowance=500,
             now=now,
         )
         is False
@@ -156,11 +165,11 @@ def test_billing_period_policy_and_ledger_labels() -> None:
         is_subscription_renewal_eligible(
             subscription_status=SubscriptionStatus.ACTIVE,
             current_period_end=due,
-            user_is_active=True,
-            user_plan_id=plan_id,
+            contributor_is_active=True,
+            contributor_plan_id=plan_id,
             subscription_plan_id=plan_id,
             plan_is_active=True,
-            plan_monthly_credits=0,
+            plan_allowance=0,
             now=now,
         )
         is False
@@ -214,7 +223,7 @@ async def test_activate_and_switch_plans_manage_subscriptions_and_ledger(test_ap
     transport = httpx.ASGITransport(app=test_app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         headers = await register_contributor(
-            client, email="plan_switch@test.example", username="plan_switch_user"
+            client, email="plan_switch@test.example", username="plan_switch_contrib"
         )
 
     t0 = datetime(2026, 12, 16, 12, 0, 0, tzinfo=UTC)
@@ -224,8 +233,8 @@ async def test_activate_and_switch_plans_manage_subscriptions_and_ledger(test_ap
 
     container = test_app.state.container
     async with container.session_factory() as session:
-        user = await user_repo.get_user_by_email(session, "plan_switch@test.example")
-        assert user is not None
+        contributor = await user_repo.get_user_by_email(session, "plan_switch@test.example")
+        assert contributor is not None
         pro_plan = await user_repo.get_plan_by_slug(session, PlanSlug.PRO)
         agency_plan = await user_repo.get_plan_by_slug(session, PlanSlug.AGENCY)
         byok_plan = await user_repo.get_plan_by_slug(session, PlanSlug.BYOK_FREE)
@@ -233,53 +242,53 @@ async def test_activate_and_switch_plans_manage_subscriptions_and_ledger(test_ap
         assert pro_plan is not None and agency_plan is not None and byok_plan is not None and trial_plan is not None
 
         # Activate Pro Plan: sets 30-day period_end and grants 500 under plan_allowance.
-        await billing_service.activate_plan(session, user, PlanSlug.PRO, now=t0)
+        await billing_service.activate_plan(session, contributor, PlanSlug.PRO, now=t0)
         await session.commit()
 
-        subs = await user_repo.list_subscriptions_for_user(session, user.id)
+        subs = await user_repo.list_subscriptions_for_user(session, contributor.id)
         assert len(subs) == 1
         assert subs[0].plan_id == pro_plan.id
         assert subs[0].status == SubscriptionStatus.ACTIVE
         assert subs[0].current_period_end == t0 + timedelta(days=30)
 
-        txs = await credit_repo.list_transactions(session, user.id, limit=20)
+        txs = await credit_repo.list_transactions(session, contributor.id, limit=20)
         assert txs[0].reason == CreditReason.PLAN_ALLOWANCE
         assert txs[0].delta == 500
 
         # Switch Pro -> Agency: prior Pro subscription becomes CANCELED, Agency is ACTIVE with 30-day period_end.
-        await billing_service.activate_plan(session, user, PlanSlug.AGENCY, now=t1)
+        await billing_service.activate_plan(session, contributor, PlanSlug.AGENCY, now=t1)
         await session.commit()
 
-        subs = await user_repo.list_subscriptions_for_user(session, user.id)
+        subs = await user_repo.list_subscriptions_for_user(session, contributor.id)
         assert len(subs) == 2
         assert subs[0].status == SubscriptionStatus.CANCELED
         assert subs[1].plan_id == agency_plan.id
         assert subs[1].status == SubscriptionStatus.ACTIVE
         assert subs[1].current_period_end == t1 + timedelta(days=30)
 
-        txs = await credit_repo.list_transactions(session, user.id, limit=20)
+        txs = await credit_repo.list_transactions(session, contributor.id, limit=20)
         assert txs[0].reason == CreditReason.PLAN_ALLOWANCE
         assert txs[0].delta == 3000
 
         # Switch Agency -> BYOK Free: cancels Agency, creates BYOK Free with current_period_end=None, no grant.
-        balance_before_byok = user.credit_balance
-        await billing_service.activate_plan(session, user, PlanSlug.BYOK_FREE, now=t2)
+        balance_before_byok = contributor.credit_balance
+        await billing_service.activate_plan(session, contributor, PlanSlug.BYOK_FREE, now=t2)
         await session.commit()
 
-        subs = await user_repo.list_subscriptions_for_user(session, user.id)
+        subs = await user_repo.list_subscriptions_for_user(session, contributor.id)
         assert len(subs) == 3
         assert subs[0].status == SubscriptionStatus.CANCELED
         assert subs[1].status == SubscriptionStatus.CANCELED
         assert subs[2].plan_id == byok_plan.id
         assert subs[2].status == SubscriptionStatus.ACTIVE
         assert subs[2].current_period_end is None
-        assert user.credit_balance == balance_before_byok
+        assert contributor.credit_balance == balance_before_byok
 
         # Switch BYOK Free -> Trial: cancels BYOK Free, creates Trial with current_period_end=None, no grant.
-        await billing_service.activate_plan(session, user, PlanSlug.TRIAL, now=t3)
+        await billing_service.activate_plan(session, contributor, PlanSlug.TRIAL, now=t3)
         await session.commit()
 
-        subs = await user_repo.list_subscriptions_for_user(session, user.id)
+        subs = await user_repo.list_subscriptions_for_user(session, contributor.id)
         assert len(subs) == 4
         assert [s.status for s in subs] == [
             SubscriptionStatus.CANCELED,
@@ -289,10 +298,10 @@ async def test_activate_and_switch_plans_manage_subscriptions_and_ledger(test_ap
         ]
         assert subs[3].plan_id == trial_plan.id
         assert subs[3].current_period_end is None
-        assert user.credit_balance == balance_before_byok
+        assert contributor.credit_balance == balance_before_byok
 
         # Historical "purchase" ledger entry still formats as "Plan Credits".
-        await credit_repo.grant(session, user.id, 10, CreditReason.PURCHASE, note="Legacy purchase")
+        await credit_repo.grant(session, contributor.id, 10, CreditReason.PURCHASE, note="Legacy purchase")
         await session.commit()
 
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
@@ -324,7 +333,7 @@ async def test_renew_due_subscriptions_grants_once_catches_up_and_skips_ineligib
         "due_ontime@test.example",
         "overdue_catchup@test.example",
         "legacy_null@test.example",
-        "inactive_user@test.example",
+        "inactive_contributor@test.example",
         "mismatched_plan@test.example",
         "inactive_plan@test.example",
         "zero_credit@test.example",
@@ -332,7 +341,7 @@ async def test_renew_due_subscriptions_grants_once_catches_up_and_skips_ineligib
     ]
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         for idx, email in enumerate(emails):
-            await register_contributor(client, email=email, username=f"renew_user_{idx}")
+            await register_contributor(client, email=email, username=f"renew_contrib_{idx}")
 
     now = datetime(2026, 12, 16, 12, 0, 0, tzinfo=UTC)
     container = test_app.state.container
@@ -353,75 +362,75 @@ async def test_renew_due_subscriptions_grants_once_catches_up_and_skips_ineligib
         session.add(custom_inactive_plan)
         await session.flush()
 
-        users: dict[str, User] = {}
+        contributors: dict[str, User] = {}
         for email in emails:
-            u = await user_repo.get_user_by_email(session, email)
-            assert u is not None
-            users[email] = u
+            contrib = await user_repo.get_user_by_email(session, email)
+            assert contrib is not None
+            contributors[email] = contrib
 
         # 1. On-time due Pro subscription (expired 2 hours ago -> old_end + 30d > now).
         await billing_service.activate_plan(
-            session, users["due_ontime@test.example"], PlanSlug.PRO, now=now - timedelta(days=30, hours=2)
+            session, contributors["due_ontime@test.example"], PlanSlug.PRO, now=now - timedelta(days=30, hours=2)
         )
         due_ontime_sub = (
-            await user_repo.list_subscriptions_for_user(session, users["due_ontime@test.example"].id)
+            await user_repo.list_subscriptions_for_user(session, contributors["due_ontime@test.example"].id)
         )[-1]
         ontime_old_end = due_ontime_sub.current_period_end
         assert ontime_old_end == now - timedelta(hours=2)
 
         # 2. Multi-period overdue Agency subscription (expired 75 days ago -> resets to now + 30d, grants once).
         await billing_service.activate_plan(
-            session, users["overdue_catchup@test.example"], PlanSlug.AGENCY, now=now - timedelta(days=105)
+            session, contributors["overdue_catchup@test.example"], PlanSlug.AGENCY, now=now - timedelta(days=105)
         )
         overdue_sub = (
-            await user_repo.list_subscriptions_for_user(session, users["overdue_catchup@test.example"].id)
+            await user_repo.list_subscriptions_for_user(session, contributors["overdue_catchup@test.example"].id)
         )[-1]
         assert overdue_sub.current_period_end == now - timedelta(days=75)
 
         # 3. Legacy subscription with current_period_end = None.
-        users["legacy_null@test.example"].plan_id = pro_plan.id
+        contributors["legacy_null@test.example"].plan_id = pro_plan.id
         await user_repo.add_subscription(
-            session, users["legacy_null@test.example"].id, pro_plan.id, current_period_end=None
+            session, contributors["legacy_null@test.example"].id, pro_plan.id, current_period_end=None
         )
 
-        # 4. Inactive user with due Pro subscription.
+        # 4. Inactive Contributor with due Pro subscription.
         await billing_service.activate_plan(
-            session, users["inactive_user@test.example"], PlanSlug.PRO, now=now - timedelta(days=31)
+            session, contributors["inactive_contributor@test.example"], PlanSlug.PRO, now=now - timedelta(days=31)
         )
-        users["inactive_user@test.example"].is_active = False
+        contributors["inactive_contributor@test.example"].is_active = False
 
         # 5. Mismatched User.plan_id != Subscription.plan_id.
         await billing_service.activate_plan(
-            session, users["mismatched_plan@test.example"], PlanSlug.PRO, now=now - timedelta(days=31)
+            session, contributors["mismatched_plan@test.example"], PlanSlug.PRO, now=now - timedelta(days=31)
         )
-        users["mismatched_plan@test.example"].plan_id = agency_plan.id
+        contributors["mismatched_plan@test.example"].plan_id = agency_plan.id
 
         # 6. Inactive Plan with due subscription.
-        users["inactive_plan@test.example"].plan_id = custom_inactive_plan.id
+        contributors["inactive_plan@test.example"].plan_id = custom_inactive_plan.id
         await user_repo.add_subscription(
             session,
-            users["inactive_plan@test.example"].id,
+            contributors["inactive_plan@test.example"].id,
             custom_inactive_plan.id,
             current_period_end=now - timedelta(days=1),
         )
 
         # 7. Zero-credit Plan with non-null past current_period_end.
-        users["zero_credit@test.example"].plan_id = byok_plan.id
+        contributors["zero_credit@test.example"].plan_id = byok_plan.id
         await user_repo.add_subscription(
             session,
-            users["zero_credit@test.example"].id,
+            contributors["zero_credit@test.example"].id,
             byok_plan.id,
             current_period_end=now - timedelta(days=1),
         )
 
         # 8. Future due subscription (not yet due).
         await billing_service.activate_plan(
-            session, users["future_due@test.example"], PlanSlug.PRO, now=now - timedelta(days=10)
+            session, contributors["future_due@test.example"], PlanSlug.PRO, now=now - timedelta(days=10)
         )
 
         await session.commit()
 
-        initial_balances = {email: u.credit_balance for email, u in users.items()}
+        initial_balances = {email: c.credit_balance for email, c in contributors.items()}
 
     renewed = await billing_service.renew_due_subscriptions(container.session_factory, now=now)
     assert renewed == 2
@@ -430,26 +439,26 @@ async def test_renew_due_subscriptions_grants_once_catches_up_and_skips_ineligib
     assert await billing_service.renew_due_subscriptions(container.session_factory, now=now) == 0
 
     async with container.session_factory() as session:
-        ontime_user = await user_repo.get_user_by_email(session, "due_ontime@test.example")
-        overdue_user = await user_repo.get_user_by_email(session, "overdue_catchup@test.example")
-        assert ontime_user is not None and overdue_user is not None
-        assert ontime_user.credit_balance == initial_balances["due_ontime@test.example"] + 500
-        assert overdue_user.credit_balance == initial_balances["overdue_catchup@test.example"] + 3000
+        ontime_contributor = await user_repo.get_user_by_email(session, "due_ontime@test.example")
+        overdue_contributor = await user_repo.get_user_by_email(session, "overdue_catchup@test.example")
+        assert ontime_contributor is not None and overdue_contributor is not None
+        assert ontime_contributor.credit_balance == initial_balances["due_ontime@test.example"] + 500
+        assert overdue_contributor.credit_balance == initial_balances["overdue_catchup@test.example"] + 3000
 
-        ontime_sub_after = (await user_repo.list_subscriptions_for_user(session, ontime_user.id))[-1]
-        overdue_sub_after = (await user_repo.list_subscriptions_for_user(session, overdue_user.id))[-1]
+        ontime_sub_after = (await user_repo.list_subscriptions_for_user(session, ontime_contributor.id))[-1]
+        overdue_sub_after = (await user_repo.list_subscriptions_for_user(session, overdue_contributor.id))[-1]
         assert ontime_sub_after.current_period_end == ontime_old_end + timedelta(days=30)
         assert overdue_sub_after.current_period_end == now + timedelta(days=30)
 
-        ontime_txs = await credit_repo.list_transactions(session, ontime_user.id, limit=10)
+        ontime_txs = await credit_repo.list_transactions(session, ontime_contributor.id, limit=10)
         assert ontime_txs[0].reason == CreditReason.PLAN_ALLOWANCE
         assert ontime_txs[0].delta == 500
-        assert ontime_txs[0].balance_after == ontime_user.credit_balance
+        assert ontime_txs[0].balance_after == ontime_contributor.credit_balance
 
         for skipped_email in emails[2:]:
-            skipped_user = await user_repo.get_user_by_email(session, skipped_email)
-            assert skipped_user is not None
-            assert skipped_user.credit_balance == initial_balances[skipped_email]
+            skipped_contributor = await user_repo.get_user_by_email(session, skipped_email)
+            assert skipped_contributor is not None
+            assert skipped_contributor.credit_balance == initial_balances[skipped_email]
 
 
 async def test_concurrent_renewal_sweeps_grant_at_most_once_and_retry_sqlite_lock(
@@ -464,25 +473,25 @@ async def test_concurrent_renewal_sweeps_grant_at_most_once_and_retry_sqlite_loc
     session_factory = create_session_factory(engine)
 
     now = datetime(2026, 12, 16, 12, 0, 0, tzinfo=UTC)
-    user_email = "concurrent_renew@test.example"
+    contributor_email = "concurrent_renew@test.example"
 
     try:
         async with session_factory() as session:
             await seed_database(session, settings)
-            user = User(
-                email=user_email,
-                username="concurrent_renew_user",
+            contributor = User(
+                email=contributor_email,
+                username="concurrent_renew_contrib",
                 password_hash="hashed",
-                role="member",
+                role=UserRole.MEMBER,
                 credit_balance=20,
                 is_active=True,
             )
-            session.add(user)
+            session.add(contributor)
             await session.flush()
-            await billing_service.activate_plan(session, user, PlanSlug.PRO, now=now - timedelta(days=31))
+            await billing_service.activate_plan(session, contributor, PlanSlug.PRO, now=now - timedelta(days=31))
             await session.commit()
-            user_id = user.id
-            balance_after_activation = user.credit_balance
+            contributor_id = contributor.id
+            balance_after_activation = contributor.credit_balance
 
         results = await asyncio.gather(
             billing_service.renew_due_subscriptions(session_factory, now=now),
@@ -493,15 +502,15 @@ async def test_concurrent_renewal_sweeps_grant_at_most_once_and_retry_sqlite_loc
         assert sum(results) == 1
 
         async with session_factory() as session:
-            user_after = await user_repo.get_user(session, user_id)
-            assert user_after is not None
-            assert user_after.credit_balance == balance_after_activation + 500
-            txs = await credit_repo.list_transactions(session, user_id, limit=20)
+            contributor_after = await user_repo.get_user(session, contributor_id)
+            assert contributor_after is not None
+            assert contributor_after.credit_balance == balance_after_activation + 500
+            txs = await credit_repo.list_transactions(session, contributor_id, limit=20)
             allowance_txs = [tx for tx in txs if tx.reason == CreditReason.PLAN_ALLOWANCE]
             assert len(allowance_txs) == 2
 
             # Seed another due period and verify commit_with_retry handles transient SQLite lock.
-            sub = (await user_repo.list_subscriptions_for_user(session, user_id))[-1]
+            sub = (await user_repo.list_subscriptions_for_user(session, contributor_id))[-1]
             sub.current_period_end = now - timedelta(minutes=5)
             await session.commit()
 
@@ -527,9 +536,9 @@ async def test_concurrent_renewal_sweeps_grant_at_most_once_and_retry_sqlite_loc
         assert commit_attempts == 2
 
         async with session_factory() as session:
-            user_final = await user_repo.get_user(session, user_id)
-            assert user_final is not None
-            assert user_final.credit_balance == balance_after_activation + 1000
+            contributor_final = await user_repo.get_user(session, contributor_id)
+            assert contributor_final is not None
+            assert contributor_final.credit_balance == balance_after_activation + 1000
     finally:
         await engine.dispose()
 
@@ -590,33 +599,33 @@ async def test_local_mode_startup_and_watchdog_renew_due_subscriptions_with_faul
 
     email = "local_renewal@test.example"
 
-    # Session 1: register user, activate Pro plan with a due period_end in the past.
+    # Session 1: register Contributor, activate Pro plan with a due period_end in the past.
     app1 = create_app(settings)
     async with app1.router.lifespan_context(app1):
         await _stop_watchdog(app1)
         transport = httpx.ASGITransport(app=app1)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-            await register_contributor(client, email=email, username="local_renewal_user")
+            await register_contributor(client, email=email, username="local_renewal_contrib")
 
         async with app1.state.container.session_factory() as session:
-            user = await user_repo.get_user_by_email(session, email)
-            assert user is not None
+            contributor = await user_repo.get_user_by_email(session, email)
+            assert contributor is not None
             await billing_service.activate_plan(
-                session, user, PlanSlug.PRO, now=utcnow() - timedelta(days=31)
+                session, contributor, PlanSlug.PRO, now=utcnow() - timedelta(days=31)
             )
             await session.commit()
-            user_id = user.id
-            balance_before_startup = user.credit_balance
+            contributor_id = contributor.id
+            balance_before_startup = contributor.credit_balance
 
     # Session 2: Local Mode startup immediately renews the due subscription.
     app2 = create_app(settings)
     async with app2.router.lifespan_context(app2):
         await _stop_watchdog(app2)
         async with app2.state.container.session_factory() as session:
-            user_after_startup = await user_repo.get_user(session, user_id)
-            assert user_after_startup is not None
-            assert user_after_startup.credit_balance == balance_before_startup + 500
-            sub = (await user_repo.list_subscriptions_for_user(session, user_id))[-1]
+            contributor_after_startup = await user_repo.get_user(session, contributor_id)
+            assert contributor_after_startup is not None
+            assert contributor_after_startup.credit_balance == balance_before_startup + 500
+            sub = (await user_repo.list_subscriptions_for_user(session, contributor_id))[-1]
             assert sub.current_period_end is not None
             assert sub.current_period_end > utcnow()
 
@@ -628,8 +637,11 @@ async def test_local_mode_startup_and_watchdog_renew_due_subscriptions_with_faul
         async with asyncio.timeout(3.0):
             while True:
                 async with app2.state.container.session_factory() as session:
-                    user_polled = await user_repo.get_user(session, user_id)
-                    if user_polled is not None and user_polled.credit_balance == balance_before_startup + 1000:
+                    contributor_polled = await user_repo.get_user(session, contributor_id)
+                    if (
+                        contributor_polled is not None
+                        and contributor_polled.credit_balance == balance_before_startup + 1000
+                    ):
                         break
                 await asyncio.sleep(0.01)
 
@@ -637,7 +649,7 @@ async def test_local_mode_startup_and_watchdog_renew_due_subscriptions_with_faul
 
         # Verify fault isolation: renewal error on startup/watchdog does not crash startup or block Recovery.
         async with app2.state.container.session_factory() as session:
-            stale_item_id = await _seed_stale_inflight_item(session, user_id=user_id)
+            stale_item_id = await _seed_stale_inflight_item(session, user_id=contributor_id)
             await session.commit()
 
     renewal_attempts = 0
@@ -660,7 +672,7 @@ async def test_local_mode_startup_and_watchdog_renew_due_subscriptions_with_faul
             assert recovered is not None
             assert recovered.status == ItemStatus.FAILED
 
-            watchdog_stale_item_id = await _seed_stale_inflight_item(session, user_id=user_id)
+            watchdog_stale_item_id = await _seed_stale_inflight_item(session, user_id=contributor_id)
             await session.commit()
 
         app3.state.container.start_watchdog(interval_seconds=0.02)
@@ -690,18 +702,18 @@ async def test_production_mode_skips_web_renewal_and_runs_via_taskiq_scheduled_t
         await _stop_watchdog(seed_app)
         transport = httpx.ASGITransport(app=seed_app)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-            await register_contributor(client, email=email, username="prod_renewal_user")
+            await register_contributor(client, email=email, username="prod_renewal_contrib")
 
         async with seed_app.state.container.session_factory() as session:
-            user = await user_repo.get_user_by_email(session, email)
-            assert user is not None
+            contributor = await user_repo.get_user_by_email(session, email)
+            assert contributor is not None
             await billing_service.activate_plan(
-                session, user, PlanSlug.PRO, now=utcnow() - timedelta(days=31)
+                session, contributor, PlanSlug.PRO, now=utcnow() - timedelta(days=31)
             )
-            stale_item_id = await _seed_stale_inflight_item(session, user_id=user.id)
+            stale_item_id = await _seed_stale_inflight_item(session, user_id=contributor.id)
             await session.commit()
-            user_id = user.id
-            balance_before = user.credit_balance
+            contributor_id = contributor.id
+            balance_before = contributor.credit_balance
 
     monkeypatch.setattr("app.worker.main.broker.startup", AsyncMock())
     monkeypatch.setattr("app.worker.main.broker.shutdown", AsyncMock())
@@ -714,13 +726,13 @@ async def test_production_mode_skips_web_renewal_and_runs_via_taskiq_scheduled_t
 
         # Web startup in Production Mode must NOT run subscription renewal.
         async with container.session_factory() as session:
-            u_after_startup = await user_repo.get_user(session, user_id)
-            assert u_after_startup is not None
-            assert u_after_startup.credit_balance == balance_before
+            contrib_after_startup = await user_repo.get_user(session, contributor_id)
+            assert contrib_after_startup is not None
+            assert contrib_after_startup.credit_balance == balance_before
             # Confirm Recovery ran on startup, then seed another stale item to prove a full watchdog tick runs.
             startup_item = await generation_repo.get_item(session, stale_item_id)
             assert startup_item is not None and startup_item.status == ItemStatus.FAILED
-            watchdog_item_id = await _seed_stale_inflight_item(session, user_id=user_id)
+            watchdog_item_id = await _seed_stale_inflight_item(session, user_id=contributor_id)
             await session.commit()
 
         container.start_watchdog(interval_seconds=0.02)
@@ -736,9 +748,9 @@ async def test_production_mode_skips_web_renewal_and_runs_via_taskiq_scheduled_t
 
         # After a full Production Mode watchdog tick, renewal still did NOT run.
         async with container.session_factory() as session:
-            u_after_watchdog = await user_repo.get_user(session, user_id)
-            assert u_after_watchdog is not None
-            assert u_after_watchdog.credit_balance == balance_before
+            contrib_after_watchdog = await user_repo.get_user(session, contributor_id)
+            assert contrib_after_watchdog is not None
+            assert contrib_after_watchdog.credit_balance == balance_before
         assert await container.renew_due_subscriptions() == 0
 
         # Verify Taskiq task registration & schedule metadata, then run it as Production Mode scheduler/worker.
@@ -750,9 +762,9 @@ async def test_production_mode_skips_web_renewal_and_runs_via_taskiq_scheduled_t
         assert worker_renewed == 1
 
         async with container.session_factory() as session:
-            u_after_worker = await user_repo.get_user(session, user_id)
-            assert u_after_worker is not None
-            assert u_after_worker.credit_balance == balance_before + 500
-            sub_after = (await user_repo.list_subscriptions_for_user(session, user_id))[-1]
+            contrib_after_worker = await user_repo.get_user(session, contributor_id)
+            assert contrib_after_worker is not None
+            assert contrib_after_worker.credit_balance == balance_before + 500
+            sub_after = (await user_repo.list_subscriptions_for_user(session, contributor_id))[-1]
             assert sub_after.current_period_end is not None
             assert sub_after.current_period_end > utcnow()

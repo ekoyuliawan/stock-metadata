@@ -76,10 +76,7 @@ async def prune_expired_records(context: TaskiqContext = _TASKIQ_CONTEXT) -> int
 @broker.task(task_name="renew_due_subscriptions", schedule=[{"cron": "0 * * * *"}])
 async def renew_due_subscriptions_job(context: TaskiqContext = _TASKIQ_CONTEXT) -> int:
     container: Container = context.state.container
-    count = await billing_service.renew_due_subscriptions(container.session_factory)
-    if count:
-        log.info("subscriptions_renewed", count=count)
-    return count
+    return await billing_service.renew_due_subscriptions(container.session_factory)
 
 
 scheduler = TaskiqScheduler(broker=broker, sources=[LabelScheduleSource(broker)])

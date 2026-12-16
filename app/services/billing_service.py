@@ -8,6 +8,7 @@ from typing import Protocol
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.exceptions import ConflictError, DomainValidationError
+from app.core.logging import get_logger
 from app.db.base import utcnow
 from app.db.session import commit_with_retry
 from app.domain.billing import initial_period_end, is_subscription_renewal_eligible, next_billing_period_end
@@ -15,6 +16,7 @@ from app.models import AIModel, AIProvider, AppSettings, CreditTransaction, Plan
 from app.models.enums import CreditReason, KeySource, ModelTier, PlanSlug, UserRole
 from app.repositories import credit_repo, user_repo
 
+log = get_logger("billing")
 PAID_PLANS = {PlanSlug.PRO, PlanSlug.AGENCY}
 _UNSET = object()
 
@@ -111,7 +113,7 @@ async def activate_plan(
     user.plan_id = plan.id
     if plan.slug != PlanSlug.TRIAL:
         user.trial_expires_at = user.trial_expires_at if plan.slug == PlanSlug.BYOK_FREE else None
-    period_end = initial_period_end(ref_now, monthly_credits=plan.monthly_credits)
+    period_end = initial_period_end(ref_now, plan_allowance=plan.monthly_credits)
     await user_repo.add_subscription(session, user.id, plan.id, current_period_end=period_end)
     if plan.monthly_credits > 0:
         await credit_repo.grant(
@@ -152,11 +154,11 @@ async def renew_due_subscriptions(
             and is_subscription_renewal_eligible(
                 subscription_status=sub.status,
                 current_period_end=sub.current_period_end,
-                user_is_active=user.is_active,
-                user_plan_id=user.plan_id,
+                contributor_is_active=user.is_active,
+                contributor_plan_id=user.plan_id,
                 subscription_plan_id=sub.plan_id,
                 plan_is_active=plan.is_active,
-                plan_monthly_credits=plan.monthly_credits,
+                plan_allowance=plan.monthly_credits,
                 now=ref_now,
             )
         ]
@@ -187,6 +189,8 @@ async def renew_due_subscriptions(
             )
             await commit_with_retry(session)
             renewed += 1
+    if renewed:
+        log.info("subscriptions_renewed", count=renewed)
     return renewed
 
 
