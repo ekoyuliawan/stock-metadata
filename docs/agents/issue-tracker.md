@@ -4,15 +4,20 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 
 ## Conventions
 
-- **Create an issue**: `gh issue create --title "..." --body "..."`, or pipe multi-line bodies via `--body-file -` (stdin) / `--body-file <path>` so embedded quotes work reliably across Windows PowerShell 5.1 and POSIX shells (same for `gh pr create` and `gh issue comment`).
-- **Read an issue**: `gh issue view <number> --json number,title,body,labels,comments`.
-- **List issues**: `gh issue list --state open --json number,title,body,labels,comments --jq '[.[] | {number, title, body, labels: [.labels[].name], comments: [.comments[].body]}]'` with appropriate `--label` and `--state` filters.
+- **Create an issue**: `gh issue create --title "..." --body-file <path>` (write multi-line Markdown to a scratch file first; see Windows PowerShell 5.1 notes below).
+- **Read an issue (including spec & blockers)**: `gh issue view <number> --json number,title,body,state,labels,comments,parent,subIssuesSummary,blockedBy | ConvertFrom-Json`.
+- **List issues**: `gh issue list --state open --json number,title,body,labels,comments | ConvertFrom-Json` with appropriate `--label` and `--state` filters.
 - **Make an issue a sub-issue of a parent**: `gh issue create --parent <parent> ...`, or `gh issue edit <parent> --add-sub-issue <child>` afterwards (`gh` 2.94+). Older `gh`: `gh api --method POST repos/<owner>/<repo>/issues/<parent>/sub_issues -F sub_issue_id=<child-db-id>` (database id, as in **Blocking** below). Without sub-issues, put `Part of #<parent>` at the top of the child body.
 - **Blocking**: GitHub's **native issue dependencies**, the canonical, UI-visible representation. Add an edge with `gh issue create --blocked-by <n>,<n> ...` or `gh issue edit <child> --add-blocked-by <blocker>` (`gh` 2.94+). Older `gh`: `gh api --method POST repos/<owner>/<repo>/issues/<child>/dependencies/blocked_by -F issue_id=<blocker-db-id>`, where `<blocker-db-id>` is the blocker's numeric **database id** (`gh api repos/<owner>/<repo>/issues/<n> --jq .id`, _not_ the `#number` or `node_id`). Where dependencies aren't available, fall back to a `Blocked by: #<n>, #<n>` line at the top of the child body. A ticket is unblocked when every blocker is closed.
-- **Count open blockers**: `gh api repos/<owner>/<repo>/issues/<n> --jq .issue_dependencies_summary.blocked_by` (open blockers only; 0 means startable). `gh issue view <n> --json blockedBy` also lists closed blockers, so filter it: `--jq '[.blockedBy.nodes[] | select(.state == "OPEN")] | length'`.
-- **Comment on an issue**: `gh issue comment <number> --body "..."` (or pipe via `--body-file -` for multi-line comments).
+- **Count open blockers**: `gh api repos/<owner>/<repo>/issues/<n> --jq .issue_dependencies_summary.blocked_by` (open blockers only; 0 means startable), or in PowerShell: `((gh issue view <n> --json blockedBy | ConvertFrom-Json).blockedBy.nodes | Where-Object { $_.state -eq "OPEN" }).Count`.
+- **Comment on an issue**: `gh issue comment <number> --body-file <path>` (or `--body "..."` only for plain single-line text without backticks).
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
-- **Close**: post the explanation with `gh issue comment <number> --body "..."`, then `gh issue close <number>`. On an already-closed issue, `gh issue close --comment` drops the comment and still exits 0.
+- **Close**: post the explanation with `gh issue comment <number> --body-file <path>`, then `gh issue close <number>`. On an already-closed issue, `gh issue close --comment` drops the comment and still exits 0.
+
+### Windows PowerShell 5.1 notes
+
+- **Always use `--body-file <scratch-file>`** for multi-line Markdown bodies (anything with backticks, quotes, or newlines) on `gh issue create`, `gh issue comment`, `gh issue edit`, `gh pr create`, and `gh pr edit`. PowerShell 5.1 does not support Bash heredocs (`<<'EOF'`) and treats backticks (`` ` ``) as escape characters inside `"..."`.
+- **Use `| ConvertFrom-Json` instead of `--jq` with nested double quotes.** PowerShell 5.1 strips embedded `"` inside single-quoted native arguments (e.g., `--jq '... "OPEN" ...'`), causing `jq` syntax errors; pipe `gh ... --json ... | ConvertFrom-Json` into PowerShell `Where-Object` / `ForEach-Object` instead.
 
 Infer the repo from `git remote -v`; `gh` does this automatically when run inside a clone.
 

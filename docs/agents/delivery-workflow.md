@@ -4,15 +4,17 @@ Applies to every code change for a GitHub issue, ticket, feature, or bugfix—wh
 
 ## Single-Issue / General Delivery Lifecycle (`/implement`)
 
-1. **Fetch & branch:**
-   - If working on a GitHub issue, fetch its full body, labels, and comments (including any Agent Brief) via `gh issue view <n> --json number,title,body,labels,comments` and state its title before starting.
+1. **Fetch, check task graph & branch:**
+   - If working on a GitHub issue, fetch its full details and graph metadata via `gh issue view <n> --json number,title,body,state,labels,comments,parent,subIssuesSummary,blockedBy | ConvertFrom-Json` and state its title before starting.
+   - **Blocker gate:** if `blockedBy.nodes` contains any `OPEN` issue, stop and warn the user before editing code—recommend working on the first unblocked blocker instead.
+   - **Parent spec inheritance:** if `parent` is present, fetch the parent spec issue (`gh issue view <parent> --json number,title,body,comments | ConvertFrom-Json`) so its `## Implementation Decisions` and `## Testing Decisions` supply the pre-agreed architecture and test seams.
+   - **Parent spec routing:** if `<n>` itself has open sub-issues (`subIssuesSummary.total > subIssuesSummary.completed`), inspect the unblocked frontier (`gh api repos/ekoyuliawan/stock-metadata/issues/<n>/sub_issues | ConvertFrom-Json`) and ask the user whether to orchestrate the full task graph via `/implement-spec` or implement the first unblocked frontier sub-issue via the single-issue lifecycle (highlighting `(Recommended)` based on ticket count and parallelism).
    - Read `GLOSSARY.md`, relevant ADRs in `docs/adr/`, and `CODING_STANDARDS.md`.
    - Sync `main` (`git checkout main; git pull --ff-only`), record the base commit SHA (`git rev-parse HEAD`), and check out a dedicated branch (`fix/<slug>-<n>` or `feat/<slug>-<n>`).
 
-2. **Pre-agreed seams & `tdd` (`red → green`):**
-   - Read `tdd` (`SKILL.md`).
-   - Confirm the public test seams before writing tests whenever the issue/Agent Brief/spec does not already specify them (give a one-line note on what each seam catches and misses, with a `(Recommended)` option).
-   - Build in vertical slices: one failing test at a confirmed seam → minimal code to pass → repeat. Keep refactoring out of the red → green loop (refactoring belongs to step 4).
+2. **Unisolated / hard bug on-ramp (`diagnosing-bugs`) OR pre-agreed seams & `tdd` (`red → green`):**
+   - **Unisolated bug or regression** (root cause not yet isolated in an Agent Brief or spec): read and follow `diagnosing-bugs` (`SKILL.md`) first—build a tight red-capable feedback loop → reproduce & minimise → 3–5 falsifiable hypotheses → write a regression test at the right seam + apply the fix (if no clean seam exists, record that finding for `/improve-codebase-architecture`)—then continue from Step 3.
+   - **Well-scoped issue, Agent Brief, or feature ticket:** read `tdd` (`SKILL.md`). Confirm the public test seams before writing tests whenever the issue/Agent Brief/parent spec does not already specify them (give a one-line note on what each seam catches and misses, with a `(Recommended)` option). Build in vertical slices: one failing test at a confirmed seam → minimal code to pass → repeat. Keep refactoring out of the red → green loop (refactoring belongs to Step 4).
 
 3. **Verify & commit:**
    - Run the Verification Commands from `AGENTS.md` (single test file regularly during slices; full `ruff`, `mypy`, `pytest`, and `node --test` when touching `app/static/js/` at the end).
@@ -25,7 +27,8 @@ Applies to every code change for a GitHub issue, ticket, feature, or bugfix—wh
 
 5. **Pull Request (`/pr`):**
    - Read `pr` (`SKILL.md`).
-   - Push the feature branch (`git push -u origin HEAD`) and open a GitHub PR targeting `main` using the `pr` template (`Summary`, `Evidence`, `Merge Danger`) with `Closes #<n>` (or closing refs for every resolved issue).
+   - Push the feature branch (`git push -u origin HEAD`) and open a GitHub PR targeting `main` via `gh pr create --body-file <scratch-file>` using the `pr` template (`Summary`, `Evidence`, `Merge Danger`).
+   - **Sub-issue closing rule:** when `<n>` is a sub-issue of a parent spec with other sub-issues still open, write `Closes #<n>` and `Part of #<parent>`—do **not** close `#<parent>` until the final open sub-issue is resolved (or when `/implement-spec` lands the full integration PR).
 
 6. **Contextual next-step recommendation:**
    - Always present the default merge command (`gh pr merge <pr> --squash --delete-branch`) as the immediate action to land the PR.
@@ -34,11 +37,16 @@ Applies to every code change for a GitHub issue, ticket, feature, or bugfix—wh
      - **`/improve-codebase-architecture`**: when implementation or review exposed shallow modules, seam leakage, or behavior that lacked a clean public seam to test.
      - **`/handoff`**: only when work is unfinished and must cross a boundary (switching harness, moving directories, passing to a colleague, or forking a mid-phase side task).
      - **Fresh session (`/clear`)**: when the PR was smooth and the next step is picking up an unrelated ticket (each `/implement` starts with clean context).
+   - Whenever recommending a design interview inside this repo, always recommend **`/grill-with-docs`** (never stateless `/grill-me`).
 
-## Multi-Ticket Spec Orchestration (`/implement-spec`) on Antigravity
+## Multi-Ticket Spec Orchestration (`/implement-spec`) & Antigravity Subagent Mapping
 
 When orchestrating a multi-ticket task graph via `/implement-spec`:
 - **Exploration notes:** save shared markdown notes in `<Artifact Directory Path>/scratch/` (outside the repo) and pass file paths as context pointers to implementer subagents.
 - **Parallel implementer worktrees:** map each ticket's isolated worktree to `invoke_subagent` with `TypeName: "self"` and `Workspace: "share"` (or `"branch"` when full clone isolation is needed). Each implementer subagent reads `tdd` (`SKILL.md`), confirms its branch is based on the integration branch, implements its ticket, and merges the integration branch tip before reporting done.
 - **Merging & cleanup:** integrate each completed implementer branch onto the integration branch *before* calling `manage_subagents` (`kill`), because killing a subagent deletes its `share`/`branch` workspace.
-- **Closing review & PR:** once all tickets land on the integration branch, run one two-axis `code-review` over the integration branch, fix any findings in a single fresh subagent, and update/open the PR using `pr` (`SKILL.md`).
+- **Closing review & PR:** once all tickets land on the integration branch, run one two-axis `code-review` over the integration branch, fix any findings in a single fresh subagent, and update/open the PR using `pr` (`SKILL.md`) via `--body-file`.
+
+**Antigravity subagent mapping (`research` vs `self`):**
+- Built-in `TypeName: "research"` runs in a **read-only sandbox with no network access**—use it for read-only codebase walks and parallel `code-review` axes (pasting `git log` / `git diff` into its prompt).
+- Matt Pocock's `research` skill (investigating external primary sources/docs via web/MCP and writing a cited Markdown file) must spawn `invoke_subagent` with **`TypeName: "self"`**.
