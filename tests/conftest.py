@@ -1,14 +1,19 @@
 """Shared Local Mode test fixtures and ProviderAdapter boundary double."""
 
 import asyncio
+import contextlib
 import json
 from collections.abc import AsyncIterator
+from pathlib import Path
 
 import httpx
 import pytest
+from alembic.config import Config
 from fastapi import FastAPI
 
 from app.core.config import Settings
+from app.db.base import Base
+from app.db.session import create_engine
 from app.domain.catalog_scope import PLATFORM_SCOPE
 from app.domain.model_dispatcher import DiscoveryResult, InferenceSpec, PingSpec, VerifiedEndpoint
 from app.main import create_app
@@ -141,6 +146,41 @@ def build_test_settings() -> Settings:
         bootstrap_admin_username="admin",
         bootstrap_admin_password=ADMIN_PASSWORD,
     )
+
+
+def build_local_file_settings(
+    db_path: Path, transit_dir: Path, *, task_queue_backend: str = "inprocess"
+) -> Settings:
+    return build_test_settings().model_copy(
+        update={
+            "database_url": f"sqlite+aiosqlite:///{db_path.as_posix()}",
+            "storage_backend": "local",
+            "transit_storage_dir": str(transit_dir),
+            "task_queue_backend": task_queue_backend,
+        }
+    )
+
+
+async def bootstrap_sqlite_schema(settings: Settings) -> None:
+    engine = create_engine(settings)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    await engine.dispose()
+
+
+async def stop_watchdog(app: FastAPI) -> None:
+    container = app.state.container
+    if container.watchdog_task is not None:
+        container.watchdog_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await container.watchdog_task
+        container.watchdog_task = None
+
+
+def alembic_config_for(db_path: Path) -> Config:
+    cfg = Config("alembic.ini")
+    cfg.set_main_option("sqlalchemy.url", f"sqlite+aiosqlite:///{db_path.as_posix()}")
+    return cfg
 
 
 @pytest.fixture

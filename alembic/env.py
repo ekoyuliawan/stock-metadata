@@ -2,10 +2,10 @@
 
 import asyncio
 
+from alembic import context
 from sqlalchemy.engine import Connection
 
 import app.models  # noqa: F401  (register all tables)
-from alembic import context
 from app.core.config import get_settings
 from app.db.base import Base
 from app.db.session import create_engine

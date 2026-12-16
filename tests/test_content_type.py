@@ -10,10 +10,9 @@ from pathlib import Path
 
 import httpx
 import pytest
-from alembic.config import Config
+from alembic import command
 from fastapi import FastAPI
 
-from alembic import command
 from app.core.constants import DEFAULT_BASE_PROMPT, PREVIOUS_DEFAULT_BASE_PROMPT, UI_LABELS, format_ui_label
 from app.db.seed import seed_database
 from app.domain.model_dispatcher import InferenceSpec, VerifiedEndpoint
@@ -26,6 +25,7 @@ from app.worker.queue import InProcessTaskQueue
 from tests.conftest import (
     SAMPLE_TEXT_CONCEPT,
     FakeProviderAdapter,
+    alembic_config_for,
     install_fake_adapter,
     register_contributor,
 )
@@ -277,12 +277,6 @@ async def test_seed_database_upgrades_untouched_legacy_base_prompt_only(test_app
         assert cfg.base_prompt == custom_prompt
 
 
-def _alembic_config_for(db_path: Path) -> Config:
-    cfg = Config("alembic.ini")
-    cfg.set_main_option("sqlalchemy.url", f"sqlite+aiosqlite:///{db_path.as_posix()}")
-    return cfg
-
-
 def _seed_v0002_rows(db_path: Path, *, base_prompt: str) -> str:
     now = "2026-12-16 00:00:00"
     user_id = uuid.uuid4().hex
@@ -359,7 +353,7 @@ def test_alembic_migration_0003_renames_column_and_safely_upgrades_prompt(
     expected_after_downgrade: str,
 ) -> None:
     db_path = tmp_path / "migration.db"
-    cfg = _alembic_config_for(db_path)
+    cfg = alembic_config_for(db_path)
 
     command.upgrade(cfg, "0002")
     item_id = _seed_v0002_rows(db_path, base_prompt=initial_prompt)
