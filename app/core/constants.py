@@ -132,6 +132,7 @@ UI_LABELS: Final[dict[str, dict[str, str]]] = {
         "refund": "Refund",
         "admin_adjustment": "Admin Adjustment",
         "purchase": "Plan Credits",
+        "plan_allowance": "Plan Allowance",
     },
     "tier": {
         "lite": "Lite",

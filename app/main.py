@@ -53,6 +53,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 await container.expire_inspection_proxies()
             except Exception as exc:
                 log.warning("startup_expiry_skipped", reason=type(exc).__name__)
+            try:
+                await container.renew_due_subscriptions()
+            except Exception as exc:
+                log.warning("startup_renewal_skipped", reason=type(exc).__name__)
         container.start_watchdog()
         yield
         await container.close()

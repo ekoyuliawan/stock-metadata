@@ -10,7 +10,7 @@ from taskiq_redis import RedisStreamBroker
 from app.container import Container, build_container
 from app.core.config import get_settings
 from app.core.logging import configure_logging, get_logger
-from app.services import admin_service
+from app.services import admin_service, billing_service
 
 log = get_logger("worker")
 
@@ -71,6 +71,15 @@ async def prune_expired_records(context: TaskiqContext = _TASKIQ_CONTEXT) -> int
     if total:
         log.info("db_housekeeping_completed", **counts)
     return total
+
+
+@broker.task(task_name="renew_due_subscriptions", schedule=[{"cron": "0 * * * *"}])
+async def renew_due_subscriptions_job(context: TaskiqContext = _TASKIQ_CONTEXT) -> int:
+    container: Container = context.state.container
+    count = await billing_service.renew_due_subscriptions(container.session_factory)
+    if count:
+        log.info("subscriptions_renewed", count=count)
+    return count
 
 
 scheduler = TaskiqScheduler(broker=broker, sources=[LabelScheduleSource(broker)])

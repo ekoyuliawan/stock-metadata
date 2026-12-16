@@ -27,6 +27,7 @@ class CreditReason(StrEnum):
     GENERATION_RESERVE = "generation_reserve"
     GENERATION_REFUND = "generation_refund"
     PURCHASE = "purchase"
+    PLAN_ALLOWANCE = "plan_allowance"
 
 
 class ProviderProtocol(StrEnum):

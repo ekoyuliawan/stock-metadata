@@ -5,10 +5,12 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Protocol
 
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.exceptions import ConflictError, DomainValidationError
 from app.db.base import utcnow
+from app.db.session import commit_with_retry
+from app.domain.billing import initial_period_end, is_subscription_renewal_eligible, next_billing_period_end
 from app.models import AIModel, AIProvider, AppSettings, CreditTransaction, Plan, User
 from app.models.enums import CreditReason, KeySource, ModelTier, PlanSlug, UserRole
 from app.repositories import credit_repo, user_repo
@@ -98,19 +100,94 @@ async def check_model_access(
     return Access(True, "", cost, KeySource.PLATFORM)
 
 
-async def activate_plan(session: AsyncSession, user: User, plan_slug: str) -> Plan:
+async def activate_plan(
+    session: AsyncSession, user: User, plan_slug: str, *, now: datetime | None = None
+) -> Plan:
     plan = await user_repo.get_plan_by_slug(session, plan_slug)
     if plan is None:
         raise DomainValidationError(f"Unknown plan: {plan_slug}")
+    ref_now = now or utcnow()
+    await user_repo.cancel_active_subscriptions(session, user.id, now=ref_now)
     user.plan_id = plan.id
     if plan.slug != PlanSlug.TRIAL:
         user.trial_expires_at = user.trial_expires_at if plan.slug == PlanSlug.BYOK_FREE else None
-    await user_repo.add_subscription(session, user.id, plan.id)
+    period_end = initial_period_end(ref_now, monthly_credits=plan.monthly_credits)
+    await user_repo.add_subscription(session, user.id, plan.id, current_period_end=period_end)
     if plan.monthly_credits > 0:
         await credit_repo.grant(
-            session, user.id, plan.monthly_credits, CreditReason.PURCHASE, note=f"Plan {plan.slug} credits"
+            session,
+            user.id,
+            plan.monthly_credits,
+            CreditReason.PLAN_ALLOWANCE,
+            note=f"Plan {plan.slug} allowance",
         )
     return plan
+
+
+@dataclass(frozen=True, slots=True)
+class _RenewalCandidate:
+    subscription_id: uuid.UUID
+    user_id: uuid.UUID
+    plan_id: uuid.UUID
+    expected_period_end: datetime
+
+
+async def renew_due_subscriptions(
+    session_factory: async_sessionmaker[AsyncSession],
+    *,
+    now: datetime | None = None,
+) -> int:
+    ref_now = now or utcnow()
+    async with session_factory() as session:
+        due_rows = await user_repo.list_due_active_subscriptions(session, ref_now)
+        candidates = [
+            _RenewalCandidate(
+                subscription_id=sub.id,
+                user_id=sub.user_id,
+                plan_id=sub.plan_id,
+                expected_period_end=sub.current_period_end,
+            )
+            for sub, user, plan in due_rows
+            if sub.current_period_end is not None
+            and is_subscription_renewal_eligible(
+                subscription_status=sub.status,
+                current_period_end=sub.current_period_end,
+                user_is_active=user.is_active,
+                user_plan_id=user.plan_id,
+                subscription_plan_id=sub.plan_id,
+                plan_is_active=plan.is_active,
+                plan_monthly_credits=plan.monthly_credits,
+                now=ref_now,
+            )
+        ]
+
+    renewed = 0
+    for cand in candidates:
+        next_end = next_billing_period_end(cand.expected_period_end, ref_now)
+        async with session_factory() as session:
+            claimed = await user_repo.advance_subscription_period_cas(
+                session,
+                cand.subscription_id,
+                expected_period_end=cand.expected_period_end,
+                next_period_end=next_end,
+                now=ref_now,
+            )
+            if not claimed:
+                continue
+            plan = await user_repo.get_plan(session, cand.plan_id)
+            if plan is None or not plan.is_active or plan.monthly_credits <= 0:
+                await session.rollback()
+                continue
+            await credit_repo.grant(
+                session,
+                cand.user_id,
+                plan.monthly_credits,
+                CreditReason.PLAN_ALLOWANCE,
+                note=f"Plan {plan.slug} allowance renewal",
+            )
+            await commit_with_retry(session)
+            renewed += 1
+    return renewed
 
 
 def trial_expiry(cfg: AppSettings, now: datetime | None = None) -> datetime:
