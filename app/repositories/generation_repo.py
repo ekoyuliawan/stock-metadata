@@ -8,7 +8,7 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import EphemeralAsset, GenerationBatch, GenerationItem
-from app.models.enums import AssetStatus, BatchStatus, ItemStatus
+from app.models.enums import TERMINAL_BATCH_STATUSES, AssetStatus, BatchStatus, ItemStatus
 
 
 async def get_asset(session: AsyncSession, asset_id: uuid.UUID) -> EphemeralAsset | None:
@@ -94,6 +94,7 @@ async def claim_pending_item(session: AsyncSession, item_id: uuid.UUID, now: dat
         update(GenerationItem)
         .where(GenerationItem.id == item_id, GenerationItem.status == ItemStatus.PENDING)
         .values(status=ItemStatus.PROCESSING, updated_at=now)
+        .execution_options(synchronize_session="fetch")
     )
     return bool(result.rowcount)  # type: ignore[attr-defined]
 
@@ -113,7 +114,38 @@ async def transition_item_cas(
     )
     if require_unrefunded:
         stmt = stmt.where(GenerationItem.credits_refunded.is_(False))
-    result = await session.execute(stmt.values(**values))
+    result = await session.execute(stmt.values(**values).execution_options(synchronize_session="fetch"))
+    return bool(result.rowcount)  # type: ignore[attr-defined]
+
+
+async def claim_batch_for_requeue(
+    session: AsyncSession,
+    batch_id: uuid.UUID,
+    *,
+    user_id: uuid.UUID,
+    model_row_id: uuid.UUID,
+    key_source: str,
+    increment_regen: bool = False,
+    max_regenerations: int | None = None,
+) -> bool:
+    """Atomically transition a terminal Batch back to PENDING for Retry or Regenerate."""
+    stmt = update(GenerationBatch).where(
+        GenerationBatch.id == batch_id,
+        GenerationBatch.user_id == user_id,
+        GenerationBatch.status.in_(TERMINAL_BATCH_STATUSES),
+    )
+    values: dict[str, Any] = {
+        "model_row_id": model_row_id,
+        "key_source": key_source,
+        "status": BatchStatus.PENDING,
+        "cancel_requested": False,
+        "completed_at": None,
+    }
+    if increment_regen:
+        if max_regenerations is not None:
+            stmt = stmt.where(GenerationBatch.regen_count < max_regenerations)
+        values["regen_count"] = GenerationBatch.regen_count + 1
+    result = await session.execute(stmt.values(**values).execution_options(synchronize_session="fetch"))
     return bool(result.rowcount)  # type: ignore[attr-defined]
 
 
@@ -143,6 +175,7 @@ async def recount_batch(session: AsyncSession, batch_id: uuid.UUID) -> dict[str,
             failed_items=counts.get(ItemStatus.FAILED, 0),
             canceled_items=counts.get(ItemStatus.CANCELED, 0),
         )
+        .execution_options(synchronize_session="fetch")
     )
     return counts
 

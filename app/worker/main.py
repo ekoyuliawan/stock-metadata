@@ -26,7 +26,7 @@ async def startup(state: TaskiqState) -> None:
     configure_logging(settings.log_level)
     container = await build_container(settings, enqueue_via_taskiq=False)
     state.container = container
-    await container.processor.recover_stale_batches()
+    await container.batches.recover_stale()
     log.info("worker_started")
 
 
@@ -57,7 +57,7 @@ async def cleanup_expired_assets(context: TaskiqContext = _TASKIQ_CONTEXT) -> in
 @broker.task(task_name="recover_stale_jobs", schedule=[{"cron": "*/5 * * * *"}])
 async def recover_stale_jobs(context: TaskiqContext = _TASKIQ_CONTEXT) -> int:
     container: Container = context.state.container
-    count: int = await container.processor.recover_stale_batches()
+    count: int = await container.batches.recover_stale()
     return count
 
 

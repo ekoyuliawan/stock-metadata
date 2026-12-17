@@ -3,11 +3,18 @@
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
-from typing import Any, Literal
+from datetime import datetime, timedelta
+from typing import Any, Final, Literal
 
 from app.models.enums import RUNNING_BATCH_STATUSES, AssetStatus, BatchStatus, ItemStatus
 from app.schemas.ai import GeneratedMetadata
+
+STALE_PROCESSING: Final[timedelta] = timedelta(minutes=10)
+TERMINAL_ITEM_STATUSES: Final[tuple[ItemStatus, ...]] = (
+    ItemStatus.COMPLETED,
+    ItemStatus.FAILED,
+    ItemStatus.CANCELED,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +41,21 @@ class ItemTallies:
 
 
 @dataclass(frozen=True, slots=True)
+class ClaimedItem:
+    batch_id: uuid.UUID
+    item_id: uuid.UUID
+    user_id: uuid.UUID
+    model_id: uuid.UUID | None
+    asset_id: uuid.UUID | None
+    storage_key: str | None
+    mime_type: str
+    text_input: str
+    user_context: str
+    filename: str
+    timeout_seconds: float
+
+
+@dataclass(frozen=True, slots=True)
 class CompleteItem:
     metadata: GeneratedMetadata
     model_id: uuid.UUID
@@ -54,13 +76,7 @@ class FailItem:
     refund_due: Literal[True] = True
 
 
-@dataclass(frozen=True, slots=True)
-class CancelItem:
-    refund_note: str = "Batch canceled"
-    refund_due: Literal[True] = True
-
-
-type ItemSettlement = CompleteItem | FailItem | CancelItem
+type ItemSettlement = CompleteItem | FailItem
 
 
 def derive_batch_status(tallies: ItemTallies, *, cancel_requested: bool) -> BatchStatus:
