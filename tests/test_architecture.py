@@ -27,6 +27,8 @@ _FORBIDDEN_DOMAIN_APP_SUBPACKAGES = (
     "container",
     "main",
 )
+_ALLOWED_DOMAIN_MODEL_MODULES = frozenset({"app.models.enums"})
+_LEGACY_DOMAIN_ORM_ALLOWLIST = frozenset({"app/domain/model_dispatcher.py"})
 _SQLALCHEMY_DML_NAMES = frozenset({"select", "update", "delete", "insert"})
 
 
@@ -35,9 +37,11 @@ def _resolve_import_from(path: Path, node: ast.ImportFrom) -> str:
     if node.level == 0:
         return node.module or ""
     parts = list(path.relative_to(REPO_ROOT).with_suffix("").parts)
-    if parts[-1] == "__init__":
+    is_init = parts[-1] == "__init__"
+    if is_init:
         parts.pop()
-    base = parts[: max(0, len(parts) - node.level)]
+    up = max(0, node.level - 1) if is_init else node.level
+    base = parts[: max(0, len(parts) - up)]
     if node.module:
         base.extend(node.module.split("."))
     return ".".join(base)
@@ -60,22 +64,71 @@ def _matches_prefix(module: str, prefixes: tuple[str, ...]) -> bool:
     return any(module == prefix or module.startswith(f"{prefix}.") for prefix in prefixes)
 
 
-def test_domain_layer_has_zero_io_or_outer_layer_imports() -> None:
+def _find_domain_import_violations(path: Path, tree: ast.AST) -> tuple[list[str], bool]:
+    """Return (violations, saw_orm_model_import) for an app/domain module."""
+    rel = path.relative_to(REPO_ROOT).as_posix()
     forbidden_app_prefixes = tuple(f"app.{pkg}" for pkg in _FORBIDDEN_DOMAIN_APP_SUBPACKAGES)
     violations: list[str] = []
+    saw_orm_import = False
+    for lineno, module, names in _iter_imported_targets(path, tree):
+        if _matches_prefix(module, _FORBIDDEN_DOMAIN_IO_PREFIXES) or _matches_prefix(
+            module, forbidden_app_prefixes
+        ):
+            violations.append(f"{rel}:{lineno} imports forbidden module '{module}'")
+            continue
+        orm_violation: str | None = None
+        if module == "app":
+            bad = [name for name, _ in names if name in _FORBIDDEN_DOMAIN_APP_SUBPACKAGES]
+            if bad:
+                violations.append(f"{rel}:{lineno} imports forbidden app subpackages {bad}")
+            if any(name == "models" for name, _ in names):
+                orm_violation = f"{rel}:{lineno} imports ORM 'models' from 'app'"
+        elif module == "app.models" or (
+            module.startswith("app.models.") and module not in _ALLOWED_DOMAIN_MODEL_MODULES
+        ):
+            orm_violation = f"{rel}:{lineno} imports ORM module '{module}'"
+        if orm_violation is not None:
+            saw_orm_import = True
+            if rel not in _LEGACY_DOMAIN_ORM_ALLOWLIST:
+                violations.append(orm_violation)
+    return violations, saw_orm_import
+
+
+def test_domain_layer_has_zero_io_or_outer_layer_imports() -> None:
+    violations: list[str] = []
+    seen_legacy_orm: set[str] = set()
     for path in sorted((APP_ROOT / "domain").rglob("*.py")):
         rel = path.relative_to(REPO_ROOT).as_posix()
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=rel)
-        for lineno, module, names in _iter_imported_targets(path, tree):
-            if _matches_prefix(module, _FORBIDDEN_DOMAIN_IO_PREFIXES) or _matches_prefix(
-                module, forbidden_app_prefixes
-            ):
-                violations.append(f"{rel}:{lineno} imports forbidden module '{module}'")
-            elif module == "app":
-                bad = [name for name, _ in names if name in _FORBIDDEN_DOMAIN_APP_SUBPACKAGES]
-                if bad:
-                    violations.append(f"{rel}:{lineno} imports forbidden app subpackages {bad}")
+        file_violations, saw_orm = _find_domain_import_violations(path, tree)
+        violations.extend(file_violations)
+        if saw_orm and rel in _LEGACY_DOMAIN_ORM_ALLOWLIST:
+            seen_legacy_orm.add(rel)
+    stale_allowlist = sorted(_LEGACY_DOMAIN_ORM_ALLOWLIST - seen_legacy_orm)
+    assert stale_allowlist == [], (
+        "Remove obsolete _LEGACY_DOMAIN_ORM_ALLOWLIST entries no longer importing app.models:\n"
+        + "\n".join(stale_allowlist)
+    )
     assert violations == [], "ARCH-1 domain purity violations:\n" + "\n".join(violations)
+
+
+def test_domain_import_guard_blocks_orm_models_and_allows_enums() -> None:
+    sample_path = APP_ROOT / "domain" / "synthetic_sample.py"
+    bad_tree = ast.parse("from app.models import GenerationBatch\n", filename="synthetic_sample.py")
+    bad_violations, saw_orm = _find_domain_import_violations(sample_path, bad_tree)
+    assert saw_orm is True
+    assert bad_violations == ["app/domain/synthetic_sample.py:1 imports ORM module 'app.models'"]
+
+    init_path = APP_ROOT / "domain" / "__init__.py"
+    rel_bad_tree = ast.parse("from .. import models as m\n", filename="__init__.py")
+    rel_violations, rel_saw_orm = _find_domain_import_violations(init_path, rel_bad_tree)
+    assert rel_saw_orm is True
+    assert rel_violations == ["app/domain/__init__.py:1 imports ORM 'models' from 'app'"]
+
+    ok_tree = ast.parse("from app.models.enums import BatchStatus\n", filename="synthetic_sample.py")
+    ok_violations, saw_ok_orm = _find_domain_import_violations(sample_path, ok_tree)
+    assert saw_ok_orm is False
+    assert ok_violations == []
 
 
 def test_routers_do_not_import_repositories() -> None:
