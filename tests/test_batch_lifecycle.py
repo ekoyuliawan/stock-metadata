@@ -1,0 +1,803 @@
+"""Behavioral tests for the deepened BatchLifecycle module and domain rules."""
+
+import asyncio
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+
+from app.core.config import Settings
+from app.core.exceptions import ConflictError, NotFoundError, TurnstileError
+from app.db.base import Base, utcnow
+from app.db.seed import seed_database
+from app.db.session import create_engine, create_session_factory
+from app.domain import batch_lifecycle as bl
+from app.domain.batch_lifecycle import (
+    STALE_PROCESSING,
+    TERMINAL_ITEM_STATUSES,
+    ClaimedItem,
+    CompleteItem,
+    FailItem,
+)
+from app.domain.catalog_scope import PLATFORM_SCOPE
+from app.models import EphemeralAsset, GenerationItem, User
+from app.models.enums import (
+    AssetStatus,
+    BatchStatus,
+    CreditReason,
+    ExportFormat,
+    InputMode,
+    ItemStatus,
+    LogCategory,
+    PlanSlug,
+    UserRole,
+)
+from app.repositories import credit_repo, generation_repo, log_repo, provider_repo, user_repo
+from app.schemas.ai import GeneratedMetadata, PreGenerationAudit
+from app.schemas.generation import BatchCreate
+from app.schemas.provider import ApiKeyIn
+from app.services.batch_lifecycle import BatchCsvExport, BatchLifecycle
+from app.services.catalog_service import ScopedCatalog
+from app.services.events import InMemoryEventBus
+from app.services.storage_service import AssetService
+from app.services.transit_storage import MemoryTransitStorage
+from app.services.turnstile_service import TurnstileService
+from app.worker.queue import InProcessTaskQueue
+from tests.conftest import (
+    SAMPLE_TEXT_CONCEPT,
+    FakeProviderAdapter,
+    install_fake_adapter,
+    register_contributor,
+)
+
+
+class _RecordingQueue:
+    def __init__(self, sf: async_sessionmaker[AsyncSession]) -> None:
+        self._sf = sf
+        self.enqueued: list[uuid.UUID] = []
+        self.committed_at_enqueue: list[bool] = []
+
+    async def enqueue_batch(self, batch_id: uuid.UUID) -> None:
+        self.enqueued.append(batch_id)
+        async with self._sf() as session:
+            batch = await generation_repo.get_batch(session, batch_id)
+            self.committed_at_enqueue.append(batch is not None)
+
+    async def close(self) -> None:
+        return None
+
+
+class _FakeClock:
+    def __init__(self, initial: datetime | None = None) -> None:
+        self.now = initial or datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC)
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def advance(self, delta: timedelta) -> datetime:
+        self.now = self.now + delta
+        return self.now
+
+
+@asynccontextmanager
+async def _lifecycle_harness(
+    *, clock: _FakeClock | None = None, db_path: Path | None = None
+) -> AsyncIterator[
+    tuple[
+        async_sessionmaker[AsyncSession],
+        MemoryTransitStorage,
+        InMemoryEventBus,
+        _RecordingQueue,
+        _FakeClock,
+        BatchLifecycle,
+    ]
+]:
+    db_url = f"sqlite+aiosqlite:///{db_path.as_posix()}" if db_path is not None else "sqlite+aiosqlite:///:memory:"
+    settings = Settings(database_url=db_url)
+    engine: AsyncEngine = create_engine(settings)
+    sf = create_session_factory(engine)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    async with sf() as session:
+        await seed_database(session, settings)
+        catalog = ScopedCatalog(session, PLATFORM_SCOPE, settings)
+        providers = await catalog.list_providers()
+        gemini = next(p for p in providers if p.slug == "gemini")
+        await catalog.add_key(gemini.id, ApiKeyIn(label="Primary", raw_key="test-key-1234567890"))
+        await session.commit()
+
+    storage = MemoryTransitStorage()
+    events = InMemoryEventBus()
+    queue = _RecordingQueue(sf)
+    http = httpx.AsyncClient()
+    fake_clock = clock or _FakeClock()
+    lifecycle = BatchLifecycle(
+        sf,
+        AssetService(storage),
+        events,
+        queue,
+        TurnstileService(http, settings),
+        clock=fake_clock,
+    )
+    try:
+        yield sf, storage, events, queue, fake_clock, lifecycle
+    finally:
+        await http.aclose()
+        await engine.dispose()
+
+
+async def _create_contributor(
+    sf: async_sessionmaker[AsyncSession], *, email: str, username: str, credits: int = 20
+) -> tuple[uuid.UUID, uuid.UUID]:
+    async with sf() as session:
+        plan = await user_repo.get_plan_by_slug(session, PlanSlug.PRO)
+        assert plan is not None
+        user = User(
+            email=email,
+            username=username,
+            password_hash="hashed",
+            role=UserRole.MEMBER,
+            plan_id=plan.id,
+            credit_balance=0,
+        )
+        session.add(user)
+        await session.flush()
+        if credits > 0:
+            await credit_repo.grant(session, user.id, credits, CreditReason.ADMIN_ADJUSTMENT, note="seed")
+        models = await provider_repo.list_models(session, PLATFORM_SCOPE, active_only=True)
+        flash_model = next(m for m, _ in models if m.tier == "flash")
+        await session.commit()
+        return user.id, flash_model.id
+
+
+async def _seed_uploaded_proxies(
+    sf: async_sessionmaker[AsyncSession],
+    storage: MemoryTransitStorage,
+    user_id: uuid.UUID,
+    filenames: list[str],
+    *,
+    now: datetime,
+) -> list[tuple[uuid.UUID, str]]:
+    seeded: list[tuple[uuid.UUID, str]] = []
+    async with sf() as session:
+        for name in filenames:
+            aid = uuid.uuid7()
+            key = f"u/{user_id}/{aid}"
+            await storage.put(key, b"\xff\xd8\xff\xe0", "image/jpeg")
+            session.add(
+                EphemeralAsset(
+                    id=aid,
+                    user_id=user_id,
+                    original_filename=name,
+                    storage_key=key,
+                    mime_type="image/jpeg",
+                    size_bytes=4,
+                    status=AssetStatus.UPLOADED,
+                    expires_at=now + timedelta(minutes=30),
+                )
+            )
+            seeded.append((aid, key))
+        await session.commit()
+    return seeded
+
+
+async def _seed_media_batch_with_item_statuses(
+    sf: async_sessionmaker[AsyncSession],
+    lifecycle: BatchLifecycle,
+    user_id: uuid.UUID,
+    model_id: uuid.UUID,
+    storage: MemoryTransitStorage,
+    statuses: list[ItemStatus],
+    *,
+    now: datetime,
+) -> uuid.UUID:
+    proxies = await _seed_uploaded_proxies(
+        sf, storage, user_id, [f"img_{i}.jpg" for i in range(len(statuses))], now=now
+    )
+    batch = await lifecycle.submit(
+        user_id,
+        BatchCreate(input_mode=InputMode.MEDIA, model_row_id=model_id, asset_ids=[aid for aid, _ in proxies]),
+    )
+    async with sf() as session:
+        for item_out, target_status in zip(batch.items, statuses, strict=True):
+            row = await session.get(GenerationItem, item_out.id)
+            assert row is not None
+            row.status = target_status
+            if target_status == ItemStatus.FAILED:
+                row.credits_refunded = True
+        await session.commit()
+    return batch.id
+
+
+def _sample_metadata(title: str = "Minimalist ceramic mug on oak desk in morning light") -> GeneratedMetadata:
+    return GeneratedMetadata(
+        pre_generation_audit=PreGenerationAudit(
+            detected_modules=["food"],
+            literal_visual_evidence="Ceramic mug on oak desk",
+            ip_neutralization_check="No logos",
+            commercial_concept="Morning coffee",
+            category_and_title_strategy="Drinks",
+            keyword_strategy="Literal nouns",
+        ),
+        content_type="Photos",
+        category="Drinks",
+        title=title,
+        keywords="coffee, mug, ceramic, oak, desk, morning, sunlight, drink",
+    )
+
+
+def test_domain_surface_and_lifecycle_scaffolding() -> None:
+    assert timedelta(minutes=10) == STALE_PROCESSING
+    assert not hasattr(bl, "CancelItem")
+    assert set(TERMINAL_ITEM_STATUSES) == {"completed", "failed", "canceled"}
+    assert ClaimedItem.__dataclass_params__.frozen is True  # type: ignore[attr-defined]
+
+    assert bl.derive_batch_status(bl.ItemTallies(completed=2), cancel_requested=False) == BatchStatus.COMPLETED
+    assert (
+        bl.derive_batch_status(bl.ItemTallies(completed=1, canceled=1), cancel_requested=True)
+        == BatchStatus.CANCELED
+    )
+    assert (
+        bl.derive_batch_status(bl.ItemTallies(completed=1, failed=1, canceled=1), cancel_requested=True)
+        == BatchStatus.PARTIAL
+    )
+    assert (
+        bl.derive_batch_status(bl.ItemTallies(failed=1, canceled=1), cancel_requested=True)
+        == BatchStatus.FAILED
+    )
+
+    settings = Settings(database_url="sqlite+aiosqlite:///:memory:")
+    engine = create_engine(settings)
+    sf = create_session_factory(engine)
+    storage = MemoryTransitStorage()
+    client = httpx.AsyncClient()
+    lifecycle = BatchLifecycle(
+        sf,
+        AssetService(storage),
+        InMemoryEventBus(),
+        InProcessTaskQueue(),
+        TurnstileService(client, settings),
+        clock=utcnow,
+    )
+    assert lifecycle is not None
+
+
+async def test_submit_reads_isolation_and_export_csv() -> None:
+    async with _lifecycle_harness() as (sf, _storage, _events, queue, clock, lifecycle):
+        alice_id, model_id = await _create_contributor(sf, email="alice@example.com", username="alice", credits=10)
+        bob_id, _ = await _create_contributor(sf, email="bob@example.com", username="bob", credits=10)
+
+        submitted = await lifecycle.submit(
+            alice_id,
+            BatchCreate(
+                input_mode=InputMode.TEXT,
+                model_row_id=model_id,
+                text_input="Minimalist ceramic mug on oak desk in sunlight",
+                user_context="Commercial coffee concept",
+            ),
+            client_ip="203.0.113.5",
+        )
+        assert submitted.status == BatchStatus.PENDING
+        assert submitted.total_items == 1
+        assert len(submitted.items) == 1
+        assert submitted.items[0].credits_reserved == 5
+        assert queue.enqueued == [submitted.id]
+        assert queue.committed_at_enqueue == [True]
+
+        assert await lifecycle.active_batch_id(alice_id) == str(submitted.id)
+        assert await lifecycle.active_batch_id(bob_id) == ""
+        assert (await lifecycle.detail(alice_id, submitted.id)).id == submitted.id
+        assert [b.id for b in await lifecycle.list_for_contributor(alice_id)] == [submitted.id]
+        assert await lifecycle.list_for_contributor(bob_id) == []
+
+        with pytest.raises(NotFoundError):
+            await lifecycle.detail(bob_id, submitted.id)
+
+        async with sf() as session:
+            item = await session.get(GenerationItem, submitted.items[0].id)
+            assert item is not None
+            item.status = ItemStatus.COMPLETED
+            item.title = '=HYPERLINK("http://evil")'
+            item.keywords = "coffee, mug"
+            item.category = "Drinks"
+            item.content_type = "Photos"
+            item.model_label_used = "Gemini Flash"
+            item.completed_at = clock()
+            await session.commit()
+
+        exported = await lifecycle.export_csv(alice_id, submitted.id, ExportFormat.ADOBE_STOCK)
+        assert isinstance(exported, BatchCsvExport)
+        assert exported.filename == f"aidoforyou_adobe_stock_{str(submitted.id)[:8]}.csv"
+        assert "\"'=HYPERLINK" in exported.content
+
+
+async def test_submit_turnstile_misconfigured_persists_audit_log() -> None:
+    async with _lifecycle_harness() as (sf, _storage, _events, queue, _clock, lifecycle):
+        alice_id, model_id = await _create_contributor(sf, email="alice2@example.com", username="alice2", credits=10)
+        async with sf() as session:
+            cfg = await provider_repo.get_settings_row(session)
+            cfg.turnstile_enabled = True
+            cfg.turnstile_site_key = ""
+            cfg.turnstile_secret_encrypted = ""
+            await session.commit()
+
+        with pytest.raises(TurnstileError):
+            await lifecycle.submit(
+                alice_id,
+                BatchCreate(
+                    input_mode=InputMode.TEXT,
+                    model_row_id=model_id,
+                    text_input="Minimalist ceramic mug on oak desk in sunlight",
+                ),
+            )
+        assert queue.enqueued == []
+        async with sf() as session:
+            logs, total = await log_repo.list_logs(session, category="turnstile")
+            assert total == 1
+            assert "missing" in logs[0].message.lower()
+
+
+@pytest.mark.parametrize(
+    ("item_statuses", "expected_batch_status"),
+    [
+        ([ItemStatus.FAILED, ItemStatus.PENDING], BatchStatus.FAILED),
+        ([ItemStatus.COMPLETED, ItemStatus.FAILED, ItemStatus.PENDING], BatchStatus.PARTIAL),
+        ([ItemStatus.COMPLETED, ItemStatus.PENDING], BatchStatus.CANCELED),
+    ],
+)
+async def test_immediate_cancel_uses_derive_batch_status(
+    item_statuses: list[ItemStatus],
+    expected_batch_status: BatchStatus,
+) -> None:
+    async with _lifecycle_harness() as (sf, storage, events, _queue, clock, lifecycle):
+        alice_id, model_id = await _create_contributor(sf, email="cancel@example.com", username="cancel_u", credits=20)
+        batch_id = await _seed_media_batch_with_item_statuses(
+            sf, lifecycle, alice_id, model_id, storage, item_statuses, now=clock()
+        )
+        async with sf() as session:
+            u = await user_repo.get_user(session, alice_id)
+            assert u is not None
+            pre_balance = u.credit_balance
+
+        async with events.subscribe(str(batch_id)) as sub:
+            out = await lifecycle.cancel(alice_id, batch_id)
+            ev = await sub.get(wait_seconds=1.0)
+
+        assert out.status == expected_batch_status
+        assert out.completed_items == sum(1 for s in item_statuses if s == ItemStatus.COMPLETED)
+        assert out.failed_items == sum(1 for s in item_statuses if s == ItemStatus.FAILED)
+        assert out.canceled_items == sum(1 for s in item_statuses if s == ItemStatus.PENDING)
+        assert ev is not None
+        assert ev["type"] == "batch"
+        assert ev["status"] == expected_batch_status
+
+        async with sf() as session:
+            u = await user_repo.get_user(session, alice_id)
+            assert u is not None
+            assert u.credit_balance == pre_balance + 5
+
+        # Calling run_batch on an already-canceled Batch is a clean no-op (does not overwrite CANCELED).
+        ran = False
+
+        async def _should_not_run(_item: ClaimedItem) -> CompleteItem:
+            nonlocal ran
+            ran = True
+            return CompleteItem(_sample_metadata(), model_id, "G", "P", (), 1)
+
+        await lifecycle.run_batch(batch_id, _should_not_run)
+        assert ran is False
+        assert (await lifecycle.detail(alice_id, batch_id)).status == expected_batch_status
+
+
+async def test_concurrent_retry_failed_uses_atomic_cas_without_double_reservation(tmp_path: Path) -> None:
+    async with _lifecycle_harness(db_path=tmp_path / "retry.db") as (
+        sf,
+        storage,
+        _events,
+        queue,
+        clock,
+        lifecycle,
+    ):
+        alice_id, model_id = await _create_contributor(sf, email="retry@example.com", username="retry_u", credits=20)
+        batch_id = await _seed_media_batch_with_item_statuses(
+            sf, lifecycle, alice_id, model_id, storage, [ItemStatus.FAILED], now=clock()
+        )
+        async with sf() as session:
+            await credit_repo.grant(session, alice_id, 5, CreditReason.GENERATION_REFUND, note="sim refund")
+            b = await generation_repo.get_batch(session, batch_id)
+            assert b is not None
+            b.status = BatchStatus.FAILED
+            b.failed_items = 1
+            b.started_at = clock() - timedelta(minutes=20)  # Old started_at must be cleared by retry_failed
+            await session.commit()
+        queue.enqueued.clear()
+
+        r1, r2 = await asyncio.gather(
+            lifecycle.retry_failed(alice_id, batch_id),
+            lifecycle.retry_failed(alice_id, batch_id),
+            return_exceptions=True,
+        )
+        successes = [r for r in (r1, r2) if not isinstance(r, BaseException)]
+        conflicts = [r for r in (r1, r2) if isinstance(r, ConflictError)]
+        assert len(successes) == 1
+        assert len(conflicts) == 1
+        assert successes[0].status == BatchStatus.PENDING
+        assert len(queue.enqueued) == 1
+
+        # Freshly retried Batch must NOT be prematurely killed by recover_stale() despite old prior started_at.
+        assert await lifecycle.recover_stale(fail_all_inflight=False) == 0
+        assert (await lifecycle.detail(alice_id, batch_id)).status == BatchStatus.PENDING
+
+        async with sf() as session:
+            u = await user_repo.get_user(session, alice_id)
+            assert u is not None
+            assert u.credit_balance == 15
+
+
+async def test_concurrent_regenerate_uses_atomic_cas_and_never_refunds_completed_item(tmp_path: Path) -> None:
+    async with _lifecycle_harness(db_path=tmp_path / "regen.db") as (
+        sf,
+        _storage,
+        _events,
+        queue,
+        _clock,
+        lifecycle,
+    ):
+        alice_id, model_id = await _create_contributor(sf, email="regen@example.com", username="regen_u", credits=20)
+        submitted = await lifecycle.submit(
+            alice_id,
+            BatchCreate(
+                input_mode=InputMode.TEXT,
+                model_row_id=model_id,
+                text_input="Minimalist ceramic mug on oak desk in sunlight",
+            ),
+        )
+        async with sf() as session:
+            b = await generation_repo.get_batch(session, submitted.id)
+            assert b is not None
+            b.status = BatchStatus.COMPLETED
+            b.completed_items = 1
+            item = (await generation_repo.list_items(session, submitted.id))[0]
+            item.status = ItemStatus.COMPLETED
+            item.title = "Old title"
+            await session.commit()
+        queue.enqueued.clear()
+
+        r1, r2 = await asyncio.gather(
+            lifecycle.regenerate(alice_id, submitted.id),
+            lifecycle.regenerate(alice_id, submitted.id),
+            return_exceptions=True,
+        )
+        successes = [r for r in (r1, r2) if not isinstance(r, BaseException)]
+        conflicts = [r for r in (r1, r2) if isinstance(r, ConflictError)]
+        assert len(successes) == 1
+        assert len(conflicts) == 1
+        assert successes[0].status == BatchStatus.PENDING
+        assert successes[0].regen_count == 1
+        assert successes[0].items[0].title == ""
+        assert len(queue.enqueued) == 1
+
+        async with sf() as session:
+            u = await user_repo.get_user(session, alice_id)
+            assert u is not None
+            assert u.credit_balance == 10
+            txs = await credit_repo.list_transactions(session, alice_id)
+            assert all(tx.reason != CreditReason.GENERATION_REFUND for tx in txs)
+
+
+async def test_retry_and_regenerate_respect_injected_clock_for_proxy_expiry() -> None:
+    fake_clock = _FakeClock()
+    async with _lifecycle_harness(clock=fake_clock) as (sf, storage, _events, _queue, _c, lifecycle):
+        alice_id, model_id = await _create_contributor(sf, email="exp@example.com", username="exp_u", credits=20)
+        batch_id = await _seed_media_batch_with_item_statuses(
+            sf, lifecycle, alice_id, model_id, storage, [ItemStatus.FAILED], now=fake_clock()
+        )
+        async with sf() as session:
+            b = await generation_repo.get_batch(session, batch_id)
+            assert b is not None
+            b.status = BatchStatus.FAILED
+            b.failed_items = 1
+            await session.commit()
+
+        fake_clock.advance(timedelta(minutes=31))
+        with pytest.raises(ConflictError):
+            await lifecycle.retry_failed(alice_id, batch_id)
+        with pytest.raises(ConflictError):
+            await lifecycle.regenerate(alice_id, batch_id)
+
+
+async def test_run_batch_completes_purges_proxy_and_emits_post_commit_sse() -> None:
+    async with _lifecycle_harness() as (sf, storage, events, _queue, clock, lifecycle):
+        alice_id, model_id = await _create_contributor(sf, email="run_ok@example.com", username="run_ok", credits=10)
+        [(aid, key)] = await _seed_uploaded_proxies(sf, storage, alice_id, ["mug.jpg"], now=clock())
+
+        submitted = await lifecycle.submit(
+            alice_id,
+            BatchCreate(input_mode=InputMode.MEDIA, model_row_id=model_id, asset_ids=[aid]),
+        )
+
+        observed_claims: list[ClaimedItem] = []
+
+        async def _exec(item: ClaimedItem) -> CompleteItem:
+            observed_claims.append(item)
+            return CompleteItem(
+                metadata=_sample_metadata(),
+                model_id=model_id,
+                model_label="Gemini Flash",
+                provider_name="Gemini",
+                fallback_chain=("Gemini/gemini-2.5-flash: ok",),
+                elapsed_ms=42,
+            )
+
+        collected: list[dict[str, object]] = []
+        async with events.subscribe(str(submitted.id)) as sub:
+            await lifecycle.run_batch(submitted.id, _exec)
+            while True:
+                ev = await sub.get(wait_seconds=0.2)
+                if ev is None:
+                    break
+                collected.append(ev)
+
+        assert len(observed_claims) == 1
+        assert observed_claims[0].storage_key == key
+        assert await storage.get(key) is None
+
+        detail = await lifecycle.detail(alice_id, submitted.id)
+        assert detail.status == BatchStatus.COMPLETED
+        assert detail.completed_items == 1
+        assert detail.items[0].status == ItemStatus.COMPLETED
+        assert detail.items[0].title == "Minimalist ceramic mug on oak desk in morning light"
+
+        async with sf() as session:
+            asset = await generation_repo.get_asset(session, aid)
+            assert asset is not None
+            assert asset.status == AssetStatus.DELETED
+            u = await user_repo.get_user(session, alice_id)
+            assert u is not None
+            assert u.credit_balance == 5
+
+        event_types = [e["type"] for e in collected]
+        assert "batch" in event_types
+        assert "item" in event_types
+        assert "progress" in event_types
+        assert collected[-1]["type"] == "batch"
+        assert collected[-1]["status"] == BatchStatus.COMPLETED
+
+
+async def test_run_batch_unifies_failures_refunds_and_storage_logs() -> None:
+    async with _lifecycle_harness() as (sf, storage, _events, _queue, clock, lifecycle):
+        alice_id, model_id = await _create_contributor(sf, email="fail4@example.com", username="fail4", credits=30)
+        proxies = await _seed_uploaded_proxies(
+            sf, storage, alice_id, [f"f{idx}.jpg" for idx in range(4)], now=clock()
+        )
+        submitted = await lifecycle.submit(
+            alice_id,
+            BatchCreate(
+                input_mode=InputMode.MEDIA,
+                model_row_id=model_id,
+                asset_ids=[aid for aid, _ in proxies],
+            ),
+        )
+
+        async def _exec(item: ClaimedItem) -> FailItem:
+            if item.filename == "f0.jpg":
+                return FailItem("storage_error", "Transit disk offline")
+            if item.filename == "f1.jpg":
+                return FailItem("all_models_exhausted", "Busy", ("p/m: transient",))
+            if item.filename == "f2.jpg":
+                await asyncio.sleep(0.5)
+                return FailItem("unreachable", "should timeout")
+            raise RuntimeError("secret-db-detail-must-not-leak")
+
+        await lifecycle.run_batch(submitted.id, _exec, concurrency=4, item_timeout_seconds=0.05)
+        detail = await lifecycle.detail(alice_id, submitted.id)
+        assert detail.status == BatchStatus.FAILED
+        assert detail.failed_items == 4
+        by_name = {i.original_filename: i for i in detail.items}
+        assert by_name["f0.jpg"].error_code == "storage_error"
+        assert by_name["f1.jpg"].error_code == "all_models_exhausted"
+        assert by_name["f2.jpg"].error_code == "timeout"
+        assert by_name["f3.jpg"].error_code == "internal_error"
+        # SEC-3: raw exception details are masked from Contributor-facing error_message.
+        assert "secret-db-detail-must-not-leak" not in by_name["f3.jpg"].error_message
+        assert "RuntimeError" in by_name["f3.jpg"].error_message
+
+        async with sf() as session:
+            u = await user_repo.get_user(session, alice_id)
+            assert u is not None
+            assert u.credit_balance == 30
+
+            _batch_logs, batch_total = await log_repo.list_logs(session, category=LogCategory.BATCH)
+            storage_logs, storage_total = await log_repo.list_logs(session, category=LogCategory.STORAGE)
+            assert batch_total == 4
+            assert storage_total == 1
+            assert storage_logs[0].http_status == 503
+            assert str(submitted.items[0].id) in storage_logs[0].message
+
+
+async def test_run_batch_midflight_cancel_race_and_stale_reset_and_recovery(tmp_path: Path) -> None:
+    clock = _FakeClock()
+    async with _lifecycle_harness(clock=clock, db_path=tmp_path / "race.db") as (
+        sf,
+        storage,
+        events,
+        _queue,
+        _clock,
+        lifecycle,
+    ):
+        alice_id, model_id = await _create_contributor(sf, email="race@example.com", username="race_u", credits=35)
+        batch_id = await _seed_media_batch_with_item_statuses(
+            sf, lifecycle, alice_id, model_id, storage, [ItemStatus.PENDING, ItemStatus.PENDING], now=clock()
+        )
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def _exec(item: ClaimedItem) -> CompleteItem:
+            entered.set()
+            await release.wait()
+            return CompleteItem(
+                metadata=_sample_metadata(),
+                model_id=model_id,
+                model_label="Gemini Flash",
+                provider_name="Gemini",
+                fallback_chain=(),
+                elapsed_ms=10,
+            )
+
+        worker_task = asyncio.create_task(lifecycle.run_batch(batch_id, _exec, concurrency=1))
+        await asyncio.wait_for(entered.wait(), timeout=2.0)
+        cancel_out = await lifecycle.cancel(alice_id, batch_id)
+        assert cancel_out.canceled_items == 1
+        assert cancel_out.status == BatchStatus.PROCESSING
+
+        release.set()
+        await asyncio.wait_for(worker_task, timeout=2.0)
+        final_out = await lifecycle.detail(alice_id, batch_id)
+        assert final_out.status == BatchStatus.CANCELED
+        assert final_out.completed_items == 1
+        assert final_out.canceled_items == 1
+
+        # Stale PROCESSING reset in run_batch + stranded teardown ("interrupted")
+        b2_id = await _seed_media_batch_with_item_statuses(
+            sf, lifecycle, alice_id, model_id, storage, [ItemStatus.PROCESSING], now=clock()
+        )
+        async with sf() as session:
+            it = (await generation_repo.list_items(session, b2_id))[0]
+            it.updated_at = clock() - STALE_PROCESSING - timedelta(minutes=1)
+            await session.commit()
+
+        entered2 = asyncio.Event()
+
+        async def _hang(_item: ClaimedItem) -> FailItem:
+            entered2.set()
+            await asyncio.sleep(10)
+            return FailItem("never", "never")
+
+        t2 = asyncio.create_task(lifecycle.run_batch(b2_id, _hang, concurrency=1))
+        await asyncio.wait_for(entered2.wait(), timeout=2.0)
+        t2.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await t2
+
+        b2_detail = await lifecycle.detail(alice_id, b2_id)
+        assert b2_detail.status == BatchStatus.FAILED
+        assert b2_detail.items[0].error_code == "interrupted"
+
+        # Partial recover_stale emits item + progress SSE while preserving fresh PROCESSING item;
+        # full recover_stale emits item + terminal batch SSE.
+        b3_id = await _seed_media_batch_with_item_statuses(
+            sf, lifecycle, alice_id, model_id, storage, [ItemStatus.PROCESSING, ItemStatus.PROCESSING], now=clock()
+        )
+        async with sf() as session:
+            b3 = await generation_repo.get_batch(session, b3_id)
+            assert b3 is not None
+            b3.status = BatchStatus.PROCESSING
+            b3.started_at = clock()
+            items3 = await generation_repo.list_items(session, b3_id)
+            items3[0].updated_at = clock() - STALE_PROCESSING - timedelta(minutes=1)
+            items3[1].updated_at = clock() - timedelta(minutes=1)
+            await session.commit()
+
+        partial_events: list[dict[str, object]] = []
+        async with events.subscribe(str(b3_id)) as sub:
+            assert await lifecycle.recover_stale(fail_all_inflight=False) == 1
+            while True:
+                ev = await sub.get(wait_seconds=0.2)
+                if ev is None:
+                    break
+                partial_events.append(ev)
+        assert [e["type"] for e in partial_events] == ["item", "progress"]
+        assert (await lifecycle.detail(alice_id, b3_id)).status == BatchStatus.PROCESSING
+
+        clock.advance(STALE_PROCESSING + timedelta(minutes=1))
+        final_events: list[dict[str, object]] = []
+        async with events.subscribe(str(b3_id)) as sub:
+            assert await lifecycle.recover_stale(fail_all_inflight=False) == 1
+            while True:
+                ev = await sub.get(wait_seconds=0.2)
+                if ev is None:
+                    break
+                final_events.append(ev)
+        assert [e["type"] for e in final_events] == ["item", "batch"]
+        assert final_events[-1]["status"] == BatchStatus.FAILED
+        b3_detail = await lifecycle.detail(alice_id, b3_id)
+        assert b3_detail.status == BatchStatus.FAILED
+        assert all(i.error_code == "interrupted" for i in b3_detail.items)
+
+        async with sf() as session:
+            _logs, total_batch_logs = await log_repo.list_logs(session, category=LogCategory.BATCH)
+            assert total_batch_logs >= 3
+            u = await user_repo.get_user(session, alice_id)
+            assert u is not None
+            assert u.credit_balance == 30  # 35 - 5 (only completed item in batch 1 kept charge)
+
+
+async def test_asgi_and_ssr_routes_wire_through_container_batches(test_app: FastAPI) -> None:
+    container = test_app.state.container
+    assert hasattr(container, "batches")
+    assert not hasattr(container.processor, "state")
+    assert not hasattr(container.processor, "recover_stale_batches")
+
+    install_fake_adapter(test_app, FakeProviderAdapter(fail=False))
+    async with container.session_factory() as session:
+        models = await ScopedCatalog(session, PLATFORM_SCOPE, container.settings).list_models()
+        model_id = str(next(m.id for m in models if m.tier == "flash" and m.is_active))
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=test_app), base_url="http://test") as client:
+        headers = await register_contributor(client, email="asgi_bl@example.com", username="asgi_bl")
+
+        create_res = await client.post(
+            "/api/v1/batches",
+            headers=headers,
+            json={"input_mode": "text", "model_row_id": model_id, "text_input": SAMPLE_TEXT_CONCEPT},
+        )
+        assert create_res.status_code == 201, create_res.text
+        batch_id = create_res.json()["id"]
+        await container.queue.drain()
+
+        detail_res = await client.get(f"/api/v1/batches/{batch_id}", headers=headers)
+        assert detail_res.status_code == 200
+        assert detail_res.json()["status"] == BatchStatus.COMPLETED
+
+        list_res = await client.get("/api/v1/batches", headers=headers)
+        assert list_res.status_code == 200
+        assert len(list_res.json()) == 1
+
+        csv_res = await client.get(f"/api/v1/batches/{batch_id}/export.csv?format=adobe_stock", headers=headers)
+        assert csv_res.status_code == 200
+        assert "Minimalist ceramic coffee mug" in csv_res.text
+
+        install_fake_adapter(test_app, FakeProviderAdapter(fail=True))
+        regen_res = await client.post(
+            f"/api/v1/batches/{batch_id}/regenerate",
+            headers=headers,
+            json={"model_row_id": model_id},
+        )
+        assert regen_res.status_code == 200, regen_res.text
+        await container.queue.drain()
+
+        failed_res = await client.get(f"/api/v1/batches/{batch_id}", headers=headers)
+        assert failed_res.json()["status"] == BatchStatus.FAILED
+
+        install_fake_adapter(test_app, FakeProviderAdapter(fail=False))
+        retry_res = await client.post(
+            f"/api/v1/batches/{batch_id}/retry-failed",
+            headers=headers,
+            json={"model_row_id": model_id},
+        )
+        assert retry_res.status_code == 200, retry_res.text
+        await container.queue.drain()
+        assert (await client.get(f"/api/v1/batches/{batch_id}", headers=headers)).json()[
+            "status"
+        ] == BatchStatus.COMPLETED
+
+        home_res = await client.get("/", headers=headers)
+        assert home_res.status_code == 200
+        history_res = await client.get("/history", headers=headers)
+        assert history_res.status_code == 200

@@ -22,6 +22,7 @@ from app.core.constants import UI_LABELS, format_ui_label
 from app.db.base import Base, utcnow
 from app.db.seed import seed_database
 from app.db.session import create_engine, create_session_factory
+from app.domain.batch_lifecycle import STALE_PROCESSING
 from app.domain.billing import (
     BILLING_PERIOD,
     BILLING_PERIOD_DAYS,
@@ -43,7 +44,6 @@ from app.models.enums import (
 )
 from app.repositories import credit_repo, generation_repo, user_repo
 from app.services import billing_service
-from app.services.batch_state import STALE_PROCESSING
 from app.worker.main import renew_due_subscriptions_job
 from tests.conftest import (
     alembic_config_for,

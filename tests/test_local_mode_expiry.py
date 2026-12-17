@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import StorageError
 from app.db.base import utcnow
+from app.domain.batch_lifecycle import STALE_PROCESSING
 from app.domain.catalog_scope import PLATFORM_SCOPE
 from app.domain.media_proxy import PROXY_TTL
 from app.main import create_app
@@ -26,7 +27,6 @@ from app.models import EphemeralAsset, GenerationBatch, GenerationItem
 from app.models.enums import AssetStatus, BatchStatus, InputMode, ItemStatus, KeySource
 from app.repositories import credit_repo, generation_repo, user_repo
 from app.schemas.provider import ApiKeyIn, ProviderUpdate
-from app.services.batch_state import STALE_PROCESSING
 from app.services.catalog_service import ScopedCatalog
 from app.services.transit_storage import LocalTransitStorage
 from app.worker.queue import InProcessTaskQueue

@@ -7,8 +7,9 @@ from typing import Any
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db.base import utcnow
 from app.models import EphemeralAsset, GenerationBatch, GenerationItem
-from app.models.enums import AssetStatus, BatchStatus, ItemStatus
+from app.models.enums import RUNNING_BATCH_STATUSES, TERMINAL_BATCH_STATUSES, AssetStatus, BatchStatus, ItemStatus
 
 
 async def get_asset(session: AsyncSession, asset_id: uuid.UUID) -> EphemeralAsset | None:
@@ -94,6 +95,7 @@ async def claim_pending_item(session: AsyncSession, item_id: uuid.UUID, now: dat
         update(GenerationItem)
         .where(GenerationItem.id == item_id, GenerationItem.status == ItemStatus.PENDING)
         .values(status=ItemStatus.PROCESSING, updated_at=now)
+        .execution_options(synchronize_session="fetch")
     )
     return bool(result.rowcount)  # type: ignore[attr-defined]
 
@@ -105,6 +107,7 @@ async def transition_item_cas(
     allowed_statuses: tuple[str, ...],
     values: dict[str, Any],
     require_unrefunded: bool = False,
+    now: datetime | None = None,
 ) -> bool:
     """Atomically update a GenerationItem only if DB status still matches allowed_statuses."""
     stmt = update(GenerationItem).where(
@@ -113,7 +116,65 @@ async def transition_item_cas(
     )
     if require_unrefunded:
         stmt = stmt.where(GenerationItem.credits_refunded.is_(False))
-    result = await session.execute(stmt.values(**values))
+    patch = dict(values)
+    if now is not None and "updated_at" not in patch:
+        patch["updated_at"] = now
+    result = await session.execute(stmt.values(**patch).execution_options(synchronize_session="fetch"))
+    return bool(result.rowcount)  # type: ignore[attr-defined]
+
+
+async def request_batch_cancel_cas(
+    session: AsyncSession,
+    batch_id: uuid.UUID,
+    *,
+    user_id: uuid.UUID,
+    now: datetime | None = None,
+) -> bool:
+    """Atomically flag a running Batch as cancel_requested; returns False if already terminal."""
+    result = await session.execute(
+        update(GenerationBatch)
+        .where(
+            GenerationBatch.id == batch_id,
+            GenerationBatch.user_id == user_id,
+            GenerationBatch.status.in_(RUNNING_BATCH_STATUSES),
+        )
+        .values(cancel_requested=True, updated_at=now or utcnow())
+        .execution_options(synchronize_session="fetch")
+    )
+    return bool(result.rowcount)  # type: ignore[attr-defined]
+
+
+async def claim_batch_for_requeue(
+    session: AsyncSession,
+    batch_id: uuid.UUID,
+    *,
+    user_id: uuid.UUID,
+    model_row_id: uuid.UUID,
+    key_source: str,
+    increment_regen: bool = False,
+    max_regenerations: int | None = None,
+    now: datetime | None = None,
+) -> bool:
+    """Atomically transition a terminal Batch back to PENDING for Retry or Regenerate."""
+    stmt = update(GenerationBatch).where(
+        GenerationBatch.id == batch_id,
+        GenerationBatch.user_id == user_id,
+        GenerationBatch.status.in_(TERMINAL_BATCH_STATUSES),
+    )
+    values: dict[str, Any] = {
+        "model_row_id": model_row_id,
+        "key_source": key_source,
+        "status": BatchStatus.PENDING,
+        "cancel_requested": False,
+        "started_at": None,
+        "completed_at": None,
+        "updated_at": now or utcnow(),
+    }
+    if increment_regen:
+        if max_regenerations is not None:
+            stmt = stmt.where(GenerationBatch.regen_count < max_regenerations)
+        values["regen_count"] = GenerationBatch.regen_count + 1
+    result = await session.execute(stmt.values(**values).execution_options(synchronize_session="fetch"))
     return bool(result.rowcount)  # type: ignore[attr-defined]
 
 
@@ -126,7 +187,9 @@ async def items_by_status(session: AsyncSession, batch_id: uuid.UUID, statuses: 
     return list(result.all())
 
 
-async def recount_batch(session: AsyncSession, batch_id: uuid.UUID) -> dict[str, int]:
+async def recount_batch(
+    session: AsyncSession, batch_id: uuid.UUID, *, now: datetime | None = None
+) -> dict[str, int]:
     rows = (
         await session.execute(
             select(GenerationItem.status, func.count())
@@ -135,14 +198,18 @@ async def recount_batch(session: AsyncSession, batch_id: uuid.UUID) -> dict[str,
         )
     ).all()
     counts = {status: int(n) for status, n in rows}
+    values: dict[str, Any] = {
+        "completed_items": counts.get(ItemStatus.COMPLETED, 0),
+        "failed_items": counts.get(ItemStatus.FAILED, 0),
+        "canceled_items": counts.get(ItemStatus.CANCELED, 0),
+    }
+    if now is not None:
+        values["updated_at"] = now
     await session.execute(
         update(GenerationBatch)
         .where(GenerationBatch.id == batch_id)
-        .values(
-            completed_items=counts.get(ItemStatus.COMPLETED, 0),
-            failed_items=counts.get(ItemStatus.FAILED, 0),
-            canceled_items=counts.get(ItemStatus.CANCELED, 0),
-        )
+        .values(**values)
+        .execution_options(synchronize_session="fetch")
     )
     return counts
 

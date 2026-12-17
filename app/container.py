@@ -13,6 +13,7 @@ from app.core.logging import get_logger
 from app.core.rate_limit import RateLimiter, RedisSlidingWindowLimiter, SlidingWindowLimiter
 from app.db.session import commit_with_retry, create_engine, create_session_factory
 from app.services import billing_service
+from app.services.batch_lifecycle import BatchLifecycle
 from app.services.events import EventBus, InMemoryEventBus, RedisEventBus
 from app.services.model_dispatcher import ModelDispatcher
 from app.services.rpm_pacer import InMemoryRpmPacer, RedisRpmPacer, RpmPacer
@@ -38,6 +39,7 @@ class Container:
     events: EventBus
     queue: TaskQueue
     model_dispatcher: ModelDispatcher
+    batches: BatchLifecycle
     processor: BatchProcessor
     turnstile: TurnstileService
     limiter: RateLimiter
@@ -76,7 +78,7 @@ class Container:
                     except Exception as exc:
                         log.warning("watchdog_renewal_error", error=type(exc).__name__)
                 try:
-                    await self.processor.recover_stale_batches()
+                    await self.batches.recover_stale()
                 except Exception as exc:
                     log.warning("watchdog_recovery_error", error=type(exc).__name__)
 
@@ -127,8 +129,10 @@ async def build_container(settings: Settings, *, enqueue_via_taskiq: bool | None
     else:
         pacer, events, limiter = InMemoryRpmPacer(), InMemoryEventBus(), SlidingWindowLimiter()
     model_dispatcher = ModelDispatcher(factory, http, pacer, settings)
-    processor = BatchProcessor(factory, storage, model_dispatcher, events)
+    assets = AssetService(storage)
+    turnstile = TurnstileService(http, settings)
     queue: TaskQueue
+    inproc: InProcessTaskQueue | None = None
     if use_redis and (enqueue_via_taskiq is None or enqueue_via_taskiq):
         from app.worker.main import broker, process_batch_job
 
@@ -140,21 +144,25 @@ async def build_container(settings: Settings, *, enqueue_via_taskiq: bool | None
         queue = TaskiqTaskQueue(enqueue=_enqueue_batch, close=broker.shutdown)
     else:
         inproc = InProcessTaskQueue()
-        inproc.processor = processor
         queue = inproc
+    batches = BatchLifecycle(factory, assets, events, queue, turnstile)
+    processor = BatchProcessor(batches, storage, model_dispatcher)
+    if inproc is not None:
+        inproc.processor = processor
     return Container(
         settings=settings,
         engine=engine,
         session_factory=factory,
         http=http,
         storage=storage,
-        assets=AssetService(storage),
+        assets=assets,
         pacer=pacer,
         events=events,
         queue=queue,
         model_dispatcher=model_dispatcher,
+        batches=batches,
         processor=processor,
-        turnstile=TurnstileService(http, settings),
+        turnstile=turnstile,
         limiter=limiter,
         redis=redis,
     )

@@ -11,11 +11,11 @@ from app.domain.media_proxy import clamp_proxy_limit_mb
 from app.models import User
 from app.services import (
     admin_service,
-    batch_service,
     billing_service,
     catalog_service,
     preset_service,
 )
+from app.services.batch_lifecycle import BatchLifecycle
 from app.services.catalog_service import ScopedCatalog
 
 
@@ -48,11 +48,13 @@ async def auth_page_ctx(
     return ctx
 
 
-async def metadata_ctx(request: Request, session: AsyncSession, user: User) -> dict[str, Any]:
+async def metadata_ctx(
+    request: Request, session: AsyncSession, user: User, batches: BatchLifecycle
+) -> dict[str, Any]:
     cfg = await admin_service.get_settings(session)
     models = await catalog_service.models_for_user(session, user)
     presets = await preset_service.list_presets(session, user.id)
-    initial_batch_id = await batch_service.active_batch_id_for_user(session, user.id)
+    initial_batch_id = await batches.active_batch_id(user.id)
     ctx = await base_ctx(request, session, user, "metadata")
     max_proxy_mb = clamp_proxy_limit_mb(cfg.max_upload_mb)
     ctx.update(
@@ -73,11 +75,13 @@ async def metadata_ctx(request: Request, session: AsyncSession, user: User) -> d
     return ctx
 
 
-async def history_ctx(request: Request, session: AsyncSession, user: User) -> dict[str, Any]:
-    batches = await batch_service.list_batches_out(session, user.id, limit=50)
+async def history_ctx(
+    request: Request, session: AsyncSession, user: User, batches: BatchLifecycle
+) -> dict[str, Any]:
+    recent_batches = await batches.list_for_contributor(user.id, limit=50)
     txs = await billing_service.list_credit_transactions(session, user.id, limit=50)
     ctx = await base_ctx(request, session, user, "history")
-    ctx.update({"batches": batches, "transactions": txs})
+    ctx.update({"batches": recent_batches, "transactions": txs})
     return ctx
 
 

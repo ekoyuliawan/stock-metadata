@@ -69,7 +69,7 @@ The final state of a **Batch** with at least one completed and at least one fail
 A **Batch** the **Contributor** stopped before all its **Items** ran, with no failed **Item**; it may still hold completed **Items**.
 
 **Interrupted Item**:
-An **Item** that **Recovery** marked failed because its processing stopped or stalled; its **Reservation** is refunded.
+An **Item** marked failed by **Recovery** or worker teardown because its processing stopped or stalled; its **Reservation** is refunded.
 _Avoid_: stuck item, zombie item
 
 **Recovery**:

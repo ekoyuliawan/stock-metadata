@@ -43,7 +43,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             except Exception as exc:
                 log.warning("startup_seed_skipped", reason=type(exc).__name__)
         try:
-            await container.processor.recover_stale_batches(
+            await container.batches.recover_stale(
                 fail_all_inflight=(cfg.task_queue_backend == "inprocess")
             )
         except Exception as exc:

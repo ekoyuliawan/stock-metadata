@@ -10,13 +10,12 @@ from app.api.deps import (
     SESSION_COOKIE,
     ContainerDep,
     CurrentUser,
-    DbSession,
     client_ip,
     rate_limit,
     require_csrf,
 )
 from app.schemas.generation import BatchCreate, BatchOut, RegenerateRequest, RetryRequest
-from app.services import batch_events, batch_service
+from app.services import batch_events
 
 router = APIRouter(prefix="/batches", tags=["batches"], dependencies=[Depends(require_csrf)])
 SSE_HEARTBEAT_SECONDS = batch_events.SSE_HEARTBEAT_SECONDS
@@ -32,32 +31,28 @@ async def create_batch(
     payload: BatchCreate,
     request: Request,
     user: CurrentUser,
-    session: DbSession,
     container: ContainerDep,
 ) -> BatchOut:
-    batch = await batch_service.create_batch(
-        session, container.queue, container.turnstile, user, payload, client_ip(request)
-    )
-    return await batch_service.batch_detail(session, user, batch.id)
+    return await container.batches.submit(user.id, payload, client_ip=client_ip(request))
 
 
 @router.get("", response_model=list[BatchOut])
 async def list_batches(
     user: CurrentUser,
-    session: DbSession,
+    container: ContainerDep,
     limit: Annotated[int, Query(ge=1, le=100)] = 30,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[BatchOut]:
-    return await batch_service.list_batches_out(session, user.id, limit=limit, offset=offset)
+    return await container.batches.list_for_contributor(user.id, limit=limit, offset=offset)
 
 
 @router.get("/{batch_id}", response_model=BatchOut)
 async def get_batch(
     batch_id: uuid.UUID,
     user: CurrentUser,
-    session: DbSession,
+    container: ContainerDep,
 ) -> BatchOut:
-    return await batch_service.batch_detail(session, user, batch_id)
+    return await container.batches.detail(user.id, batch_id)
 
 
 @router.get("/{batch_id}/events")
@@ -88,10 +83,9 @@ async def stream_events(
 async def cancel_batch(
     batch_id: uuid.UUID,
     user: CurrentUser,
-    session: DbSession,
     container: ContainerDep,
 ) -> BatchOut:
-    return await batch_service.cancel_batch(session, container.events, user, batch_id)
+    return await container.batches.cancel(user.id, batch_id)
 
 
 @router.post("/{batch_id}/retry-failed", response_model=BatchOut)
@@ -99,11 +93,9 @@ async def retry_failed(
     batch_id: uuid.UUID,
     payload: RetryRequest,
     user: CurrentUser,
-    session: DbSession,
     container: ContainerDep,
 ) -> BatchOut:
-    await batch_service.retry_failed(session, container.queue, user, batch_id, payload.model_row_id)
-    return await batch_service.batch_detail(session, user, batch_id)
+    return await container.batches.retry_failed(user.id, batch_id, model_row_id=payload.model_row_id)
 
 
 @router.post("/{batch_id}/regenerate", response_model=BatchOut)
@@ -111,25 +103,21 @@ async def regenerate_batch(
     batch_id: uuid.UUID,
     payload: RegenerateRequest,
     user: CurrentUser,
-    session: DbSession,
     container: ContainerDep,
 ) -> BatchOut:
-    await batch_service.regenerate_batch(
-        session, container.queue, user, batch_id, payload.model_row_id
-    )
-    return await batch_service.batch_detail(session, user, batch_id)
+    return await container.batches.regenerate(user.id, batch_id, model_row_id=payload.model_row_id)
 
 
 @router.get("/{batch_id}/export.csv")
 async def export_csv(
     batch_id: uuid.UUID,
     user: CurrentUser,
-    session: DbSession,
+    container: ContainerDep,
     format: Annotated[str, Query()] = "adobe_stock",
 ) -> Response:
-    filename, csv_text = await batch_service.export_batch_csv(session, user, batch_id, format)
+    export = await container.batches.export_csv(user.id, batch_id, format)
     return Response(
-        content=csv_text.encode("utf-8"),
+        content=export.content.encode("utf-8"),
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={"Content-Disposition": f'attachment; filename="{export.filename}"'},
     )

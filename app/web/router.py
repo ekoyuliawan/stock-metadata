@@ -7,7 +7,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from app.api.deps import DbSession, OptionalUser
+from app.api.deps import ContainerDep, DbSession, OptionalUser
 from app.core.constants import UI_LABELS, format_ui_label
 from app.core.exceptions import ForbiddenError
 from app.models import User
@@ -84,10 +84,11 @@ async def metadata_workspace(
     request: Request,
     session: DbSession,
     user: OptionalUser,
+    container: ContainerDep,
 ) -> Any:
     if user is None:
         return _login_redirect()
-    ctx = await web_context_service.metadata_ctx(request, session, user)
+    ctx = await web_context_service.metadata_ctx(request, session, user, container.batches)
     return templates.TemplateResponse(request, "workspace/index.html", ctx)
 
 
@@ -96,10 +97,11 @@ async def history_page(
     request: Request,
     session: DbSession,
     user: OptionalUser,
+    container: ContainerDep,
 ) -> Any:
     if user is None:
         return _login_redirect()
-    ctx = await web_context_service.history_ctx(request, session, user)
+    ctx = await web_context_service.history_ctx(request, session, user, container.batches)
     return templates.TemplateResponse(request, "workspace/history.html", ctx)
 
 
