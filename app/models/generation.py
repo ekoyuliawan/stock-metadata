@@ -10,8 +10,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base, TimestampMixin, UUIDv7PrimaryKeyMixin
 
 
-class EphemeralAsset(UUIDv7PrimaryKeyMixin, TimestampMixin, Base):
-    """Metadata of a temporary object-storage upload. The object is purged after processing."""
+class TemporaryPreview(UUIDv7PrimaryKeyMixin, TimestampMixin, Base):
+    """One Temporary Preview held in Transit; its file is removed by Purge or Expiry."""
 
     __tablename__ = "ephemeral_assets"
     __table_args__ = (Index("ix_assets_expires_status", "expires_at", "status"),)
@@ -53,7 +53,11 @@ class GenerationBatch(UUIDv7PrimaryKeyMixin, TimestampMixin, Base):
 
 class GenerationItem(UUIDv7PrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "generation_items"
-    __table_args__ = (Index("ix_items_batch_status", "batch_id", "status"),)
+    __table_args__ = (
+        Index("ix_items_batch_status", "batch_id", "status"),
+        # One Temporary Preview backs at most one Item.
+        Index("uq_items_asset_id", "asset_id", unique=True),
+    )
 
     batch_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("generation_batches.id", ondelete="CASCADE"))
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))

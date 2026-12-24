@@ -4,39 +4,79 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import ColumnElement, and_, case, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import utcnow
-from app.models import EphemeralAsset, GenerationBatch, GenerationItem
-from app.models.enums import RUNNING_BATCH_STATUSES, TERMINAL_BATCH_STATUSES, AssetStatus, BatchStatus, ItemStatus
+from app.domain.batch_lifecycle import SourceCounts
+from app.models import GenerationBatch, GenerationItem, TemporaryPreview
+from app.models.enums import RUNNING_BATCH_STATUSES, TERMINAL_BATCH_STATUSES, BatchStatus, ItemStatus, PreviewStatus
 
 
-async def get_asset(session: AsyncSession, asset_id: uuid.UUID) -> EphemeralAsset | None:
-    return await session.get(EphemeralAsset, asset_id)
+def _preview_available(now: datetime) -> ColumnElement[bool]:
+    """The single rule for whether a Temporary Preview can still be used at `now`."""
+    return and_(TemporaryPreview.status == PreviewStatus.UPLOADED, TemporaryPreview.expires_at > now)
 
 
-async def get_asset_for_user(session: AsyncSession, asset_id: uuid.UUID, user_id: uuid.UUID) -> EphemeralAsset | None:
+async def get_preview_for_user(
+    session: AsyncSession, preview_id: uuid.UUID, user_id: uuid.UUID
+) -> TemporaryPreview | None:
     return await session.scalar(
-        select(EphemeralAsset).where(EphemeralAsset.id == asset_id, EphemeralAsset.user_id == user_id)
+        select(TemporaryPreview).where(TemporaryPreview.id == preview_id, TemporaryPreview.user_id == user_id)
     )
 
 
-async def list_assets_for_user(
-    session: AsyncSession, asset_ids: list[uuid.UUID], user_id: uuid.UUID
-) -> list[EphemeralAsset]:
+async def list_previews_for_user(
+    session: AsyncSession, preview_ids: list[uuid.UUID], user_id: uuid.UUID
+) -> list[TemporaryPreview]:
     result = await session.scalars(
-        select(EphemeralAsset).where(EphemeralAsset.id.in_(asset_ids), EphemeralAsset.user_id == user_id)
+        select(TemporaryPreview).where(TemporaryPreview.id.in_(preview_ids), TemporaryPreview.user_id == user_id)
     )
     return list(result.all())
 
 
-async def expired_assets(session: AsyncSession, now: datetime, limit: int = 500) -> list[EphemeralAsset]:
+async def lock_available_previews(
+    session: AsyncSession, preview_ids: list[uuid.UUID], user_id: uuid.UUID, *, now: datetime
+) -> set[uuid.UUID]:
+    """Return the ids still available, holding their rows until commit.
+
+    Uses a write rather than FOR UPDATE, which SQLite ignores, so a concurrent delete waits in both dialects.
+    """
+    if not preview_ids:
+        return set()
     result = await session.scalars(
-        select(EphemeralAsset)
+        update(TemporaryPreview)
+        .where(TemporaryPreview.id.in_(preview_ids), TemporaryPreview.user_id == user_id, _preview_available(now))
+        .values(updated_at=now)
+        .returning(TemporaryPreview.id)
+        .execution_options(synchronize_session=False)
+    )
+    return set(result.all())
+
+
+async def preview_ids_used_by_items(session: AsyncSession, preview_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+    result = await session.scalars(select(GenerationItem.asset_id).where(GenerationItem.asset_id.in_(preview_ids)))
+    return {preview_id for preview_id in result.all() if preview_id is not None}
+
+
+async def preview_has_active_item(session: AsyncSession, preview_id: uuid.UUID) -> bool:
+    active = await session.scalar(
+        select(GenerationItem.id)
         .where(
-            EphemeralAsset.expires_at <= now,
-            EphemeralAsset.status.in_([AssetStatus.PENDING, AssetStatus.UPLOADED]),
+            GenerationItem.asset_id == preview_id,
+            GenerationItem.status.in_([ItemStatus.PENDING, ItemStatus.PROCESSING]),
+        )
+        .limit(1)
+    )
+    return active is not None
+
+
+async def expired_previews(session: AsyncSession, now: datetime, limit: int = 500) -> list[TemporaryPreview]:
+    result = await session.scalars(
+        select(TemporaryPreview)
+        .where(
+            TemporaryPreview.expires_at <= now,
+            TemporaryPreview.status.in_([PreviewStatus.PENDING, PreviewStatus.UPLOADED]),
         )
         .limit(limit)
     )
@@ -214,33 +254,30 @@ async def recount_batch(
     return counts
 
 
-async def count_regenerable_items_by_batch(
+async def count_items_with_source_by_batch(
     session: AsyncSession,
     batch_ids: list[uuid.UUID],
     *,
     now: datetime,
-) -> dict[uuid.UUID, int]:
-    """Count items per batch with an available source (Text Concept or uploaded, unexpired Inspection Proxy)."""
+) -> dict[uuid.UUID, SourceCounts]:
+    """Per Batch, count Items whose Text Concept or Temporary Preview is still available."""
     if not batch_ids:
         return {}
     stmt = (
-        select(GenerationItem.batch_id, func.count(GenerationItem.id))
-        .outerjoin(EphemeralAsset, GenerationItem.asset_id == EphemeralAsset.id)
+        select(
+            GenerationItem.batch_id,
+            func.count(GenerationItem.id),
+            func.count(case((GenerationItem.status == ItemStatus.FAILED, GenerationItem.id))),
+        )
+        .outerjoin(TemporaryPreview, GenerationItem.asset_id == TemporaryPreview.id)
         .where(
             GenerationItem.batch_id.in_(batch_ids),
             or_(
-                and_(
-                    GenerationItem.asset_id.is_(None),
-                    GenerationItem.text_input != "",
-                ),
-                and_(
-                    GenerationItem.asset_id.is_not(None),
-                    EphemeralAsset.status == AssetStatus.UPLOADED,
-                    EphemeralAsset.expires_at > now,
-                ),
+                and_(GenerationItem.asset_id.is_(None), GenerationItem.text_input != ""),
+                and_(GenerationItem.asset_id.is_not(None), _preview_available(now)),
             ),
         )
         .group_by(GenerationItem.batch_id)
     )
     rows = (await session.execute(stmt)).all()
-    return {batch_id: int(count) for batch_id, count in rows}
+    return {batch_id: SourceCounts(items=int(total), failed_items=int(failed)) for batch_id, total, failed in rows}

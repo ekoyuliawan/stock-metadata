@@ -1,6 +1,6 @@
 'use strict';
 
-const PROXY_PASSES = [
+const PREVIEW_PASSES = [
   { maxDim: 1600, quality: 0.84 },
   { maxDim: 1280, quality: 0.75 },
   { maxDim: 1024, quality: 0.65 },
@@ -19,7 +19,7 @@ self.onmessage = async (ev) => {
     bmp = await createImageBitmap(blob);
     const maxSource = Math.max(bmp.width, bmp.height, 1);
 
-    for (const pass of PROXY_PASSES) {
+    for (const pass of PREVIEW_PASSES) {
       const capDim = Math.min(maxDim, pass.maxDim);
       const scale = Math.min(1, capDim / maxSource);
       const w = Math.max(1, Math.round(bmp.width * scale));
@@ -57,8 +57,8 @@ self.onmessage = async (ev) => {
     self.postMessage({
       id,
       ok: false,
-      reason: 'proxy_too_large',
-      error: `Optimized asset still exceeds the ${limitMb} MB server limit after compression.`,
+      reason: 'preview_too_large',
+      error: `The temporary preview still exceeds the ${limitMb} MB server limit after compression.`,
     });
   } catch (err) {
     self.postMessage({

@@ -12,7 +12,7 @@ from app.core.exceptions import ConflictError, DomainValidationError, NotFoundEr
 from app.core.security import encrypt_secret
 from app.db.base import utcnow
 from app.db.session import flush_or_conflict
-from app.domain.media_proxy import clamp_proxy_limit_mb
+from app.domain.temporary_preview import clamp_preview_limit_mb
 from app.models import AppSettings, PromptModule, SystemErrorLog, User
 from app.repositories import credit_repo, log_repo, provider_repo, user_repo
 from app.schemas.admin import (
@@ -31,7 +31,7 @@ from app.services.url_guard import assert_public_url
 
 def serialize_settings(cfg: AppSettings) -> AppSettingsOut:
     out = AppSettingsOut.model_validate(cfg)
-    out.max_upload_mb = clamp_proxy_limit_mb(cfg.max_upload_mb)
+    out.max_upload_mb = clamp_preview_limit_mb(cfg.max_upload_mb)
     out.turnstile_secret_set = bool(cfg.turnstile_secret_encrypted)
     return out
 

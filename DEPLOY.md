@@ -98,7 +98,7 @@ ALLOW_PRIVATE_BYOK_URLS=false
 
 > **Catatan Shared `tmpfs` Ephemeral Transit:**
 > - Tidak ada bucket S3/R2 pihak ketiga: `app`, `worker`, dan `scheduler` berbagi volume RAM `transit_media` (`tmpfs` `256m,mode=1777`) di `/var/tmp/stock-metadata-transit`.
-> - Hanya inspection proxy terkompresi (<= 5 MB default, batas keras 10 MB) yang dikirim ke server; proxy gagal otomatis kadaluarsa dalam 30 menit (`1800s`) dan dibersihkan cron GC.
+> - Hanya temporary preview terkompresi (<= 5 MB default, batas keras 10 MB) yang dikirim ke server; preview milik Item yang gagal otomatis kadaluarsa dalam 30 menit (`1800s`) dan dibersihkan cron GC.
 
 ---
 

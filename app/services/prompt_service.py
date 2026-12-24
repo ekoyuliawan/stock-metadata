@@ -8,7 +8,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from app.core.constants import ADOBE_STOCK_CATEGORIES, DEFAULT_BASE_PROMPT
-from app.domain.media_proxy import SourceMediaKind, infer_source_media_kind, sanitize_original_filename
+from app.domain.temporary_preview import SourceMediaKind, infer_source_media_kind, sanitize_original_filename
 from app.models import PromptModule
 from app.schemas.ai import GeneratedMetadata
 

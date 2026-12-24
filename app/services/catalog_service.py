@@ -20,7 +20,7 @@ from app.domain.catalog_scope import (
     duplicate_model_message,
     plan_model_upsert,
 )
-from app.domain.media_proxy import clamp_proxy_limit_mb
+from app.domain.temporary_preview import clamp_preview_limit_mb
 from app.models import AIModel, AIProvider, ProviderApiKey, User
 from app.models.enums import ProviderProtocol
 from app.repositories import provider_repo, user_repo
@@ -277,7 +277,7 @@ async def get_public_config(session: AsyncSession, user: User) -> dict[str, Any]
     return {
         "models": [m.model_dump(mode="json") for m in models],
         "max_bulk_files": cfg.max_bulk_files,
-        "max_upload_mb": clamp_proxy_limit_mb(cfg.max_upload_mb),
+        "max_upload_mb": clamp_preview_limit_mb(cfg.max_upload_mb),
         "turnstile_enabled": cfg.turnstile_enabled,
         "turnstile_site_key": cfg.turnstile_site_key if cfg.turnstile_enabled else "",
         "default_gemini_proxy_enabled": bool(cfg.gemini_proxy_url),

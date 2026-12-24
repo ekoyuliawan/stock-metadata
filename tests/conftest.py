@@ -98,7 +98,7 @@ def install_fake_adapter(app: FastAPI, adapter: ProviderAdapter) -> None:
     )
     container.processor = BatchProcessor(
         container.batches,
-        container.storage,
+        container.previews,
         container.model_dispatcher,
     )
     assert isinstance(container.queue, InProcessTaskQueue)

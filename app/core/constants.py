@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import Final
 
-from app.domain.media_proxy import ALLOWED_PROXY_MIME_TYPES
+from app.domain.temporary_preview import ALLOWED_PREVIEW_MIME_TYPES
 
 ADOBE_STOCK_CATEGORIES: Final[dict[str, int]] = {
     "Animals": 1,
@@ -54,7 +54,7 @@ SHUTTERSTOCK_CATEGORY_MAP: Final[dict[str, str]] = {
     "Travel": "Parks/Outdoor",
 }
 
-ALLOWED_MIME_TYPES: Final[frozenset[str]] = ALLOWED_PROXY_MIME_TYPES
+ALLOWED_MIME_TYPES: Final[frozenset[str]] = ALLOWED_PREVIEW_MIME_TYPES
 
 TIER_ORDER: Final[dict[str, int]] = {"lite": 1, "flash": 2, "pro": 3}
 DEFAULT_GEMINI_PROXY_URL: Final[str] = "https://old-dawn-d91c.ekoyuliawan26.workers.dev"

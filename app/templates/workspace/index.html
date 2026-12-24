@@ -248,7 +248,7 @@
           </div>
           <p class="text-[13px] ds-muted ds-mono mt-1.5" x-text="`${activeBatch?.completed_items || 0} completed · ${activeBatch?.failed_items || 0} failed · ${activeBatch?.canceled_items || 0} canceled (of ${activeBatch?.total_items || 0})`"></p>
           <p x-show="showPurgedMediaNote()" x-cloak class="text-[12.5px] ds-muted mt-1">
-            Inspection proxies were purged for privacy after processing. Start a <span class="font-semibold text-[var(--text-primary)]">New Batch</span> to re-run these assets.
+            Some temporary previews are gone: they are removed after processing or after 30 minutes. Start a <span class="font-semibold text-[var(--text-primary)]">New Batch</span> to re-run those assets.
           </p>
         </div>
         <div class="flex flex-wrap items-center gap-2.5">
@@ -270,7 +270,7 @@
                  class="ds-btn ds-btn-primary ds-btn-md whitespace-nowrap">Export CSV</a>
             </div>
           </template>
-          <template x-if="!isRunning() && (activeBatch?.failed_items || 0) > 0">
+          <template x-if="canRetryFailed()">
             <button type="button" @click="openFallbackModal()" class="ds-btn ds-btn-secondary ds-btn-md">Retry Failed</button>
           </template>
           <template x-if="canRegenerate()">
@@ -392,6 +392,10 @@
       <div>
         <h3 id="fallback-modal-title" class="ds-section-title">Retry Failed Items</h3>
         <p class="text-[13px] ds-muted mt-1">Select an available fallback model to retry failed items.</p>
+        <p x-show="isPartialRetry()" class="text-[13px] ds-muted mt-1">
+          Only <span class="ds-mono font-semibold text-[var(--text-primary)]" x-text="activeBatch?.retryable_items || 0"></span> of
+          <span class="ds-mono font-semibold text-[var(--text-primary)]" x-text="activeBatch?.failed_items || 0"></span> failed items can be retried; the other temporary previews are gone.
+        </p>
       </div>
       <div class="ds-field">
         <label for="fallback-model-select" class="ds-label">Fallback Model</label>
@@ -423,7 +427,7 @@
       </div>
       <div x-show="isPartialRegenerate()" x-cloak class="ds-inset px-3.5 py-2.5 text-[12.5px] ds-muted" role="status">
         Only <span class="ds-mono font-semibold text-[var(--text-primary)]" x-text="activeBatch?.regenerable_items || 0"></span> of
-        <span class="ds-mono font-semibold text-[var(--text-primary)]" x-text="activeBatch?.total_items || 0"></span> items still have inspection proxies available; completed or expired items will be skipped.
+        <span class="ds-mono font-semibold text-[var(--text-primary)]" x-text="activeBatch?.total_items || 0"></span> items still have temporary previews available; completed or expired items will be skipped.
       </div>
       <div class="ds-field">
         <label for="regenerate-model-select" class="ds-label">Model</label>

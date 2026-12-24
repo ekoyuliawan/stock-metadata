@@ -11,13 +11,13 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from app.core.config import Settings
 from app.core.logging import get_logger
 from app.core.rate_limit import RateLimiter, RedisSlidingWindowLimiter, SlidingWindowLimiter
-from app.db.session import commit_with_retry, create_engine, create_session_factory
+from app.db.session import create_engine, create_session_factory
 from app.services import billing_service
 from app.services.batch_lifecycle import BatchLifecycle
 from app.services.events import EventBus, InMemoryEventBus, RedisEventBus
 from app.services.model_dispatcher import ModelDispatcher
 from app.services.rpm_pacer import InMemoryRpmPacer, RedisRpmPacer, RpmPacer
-from app.services.storage_service import AssetService
+from app.services.temporary_previews import TemporaryPreviews
 from app.services.transit_storage import TransitStorage, build_storage
 from app.services.turnstile_service import TurnstileService
 from app.services.url_guard import install_ssrf_network_guard
@@ -34,7 +34,7 @@ class Container:
     session_factory: async_sessionmaker[AsyncSession]
     http: httpx.AsyncClient
     storage: TransitStorage
-    assets: AssetService
+    previews: TemporaryPreviews
     pacer: RpmPacer
     events: EventBus
     queue: TaskQueue
@@ -46,14 +46,13 @@ class Container:
     redis: Any = None
     watchdog_task: asyncio.Task[None] | None = None
 
-    async def expire_inspection_proxies(self) -> int:
+    async def expire_temporary_previews(self) -> int:
         if self.settings.task_queue_backend == "taskiq":
             return 0
         async with self.session_factory() as session:
-            count = await self.assets.gc_expired(session)
-            await commit_with_retry(session)
+            count = await self.previews.expire(session)
         if count:
-            log.info("inspection_proxies_expired", count=count)
+            log.info("temporary_previews_expired", count=count)
         return count
 
     async def renew_due_subscriptions(self) -> int:
@@ -70,7 +69,7 @@ class Container:
                 await asyncio.sleep(interval_seconds)
                 if self.settings.task_queue_backend != "taskiq":
                     try:
-                        await self.expire_inspection_proxies()
+                        await self.expire_temporary_previews()
                     except Exception as exc:
                         log.warning("watchdog_expiry_error", error=type(exc).__name__)
                     try:
@@ -129,7 +128,7 @@ async def build_container(settings: Settings, *, enqueue_via_taskiq: bool | None
     else:
         pacer, events, limiter = InMemoryRpmPacer(), InMemoryEventBus(), SlidingWindowLimiter()
     model_dispatcher = ModelDispatcher(factory, http, pacer, settings)
-    assets = AssetService(storage)
+    previews = TemporaryPreviews(storage)
     turnstile = TurnstileService(http, settings)
     queue: TaskQueue
     inproc: InProcessTaskQueue | None = None
@@ -145,8 +144,8 @@ async def build_container(settings: Settings, *, enqueue_via_taskiq: bool | None
     else:
         inproc = InProcessTaskQueue()
         queue = inproc
-    batches = BatchLifecycle(factory, assets, events, queue, turnstile)
-    processor = BatchProcessor(batches, storage, model_dispatcher)
+    batches = BatchLifecycle(factory, previews, events, queue, turnstile)
+    processor = BatchProcessor(batches, previews, model_dispatcher)
     if inproc is not None:
         inproc.processor = processor
     return Container(
@@ -155,7 +154,7 @@ async def build_container(settings: Settings, *, enqueue_via_taskiq: bool | None
         session_factory=factory,
         http=http,
         storage=storage,
-        assets=assets,
+        previews=previews,
         pacer=pacer,
         events=events,
         queue=queue,

@@ -82,6 +82,7 @@ class BatchOut(ORMModel):
     regen_count: int
     can_regenerate: bool = False
     regenerable_items: int = 0
+    retryable_items: int = 0
     max_regenerations: int = MAX_REGENERATE
     created_at: datetime
     completed_at: datetime | None

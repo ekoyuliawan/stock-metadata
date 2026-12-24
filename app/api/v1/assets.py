@@ -1,4 +1,4 @@
-"""Ephemeral inspection-proxy asset upload and delete endpoints."""
+"""Ephemeral Temporary Preview upload and delete endpoints."""
 
 import uuid
 from typing import Annotated
@@ -21,7 +21,7 @@ async def _read_bounded_body(request: Request, max_mb: int) -> bytes:
     if raw_len is not None:
         try:
             if int(raw_len) > max_bytes:
-                raise DomainValidationError(f"Optimized asset exceeds the {max_mb} MB limit.")
+                raise DomainValidationError(f"The temporary preview exceeds the {max_mb} MB limit.")
         except ValueError:
             pass
     buf = bytearray()
@@ -29,7 +29,7 @@ async def _read_bounded_body(request: Request, max_mb: int) -> bytes:
         if not chunk:
             continue
         if len(buf) + len(chunk) > max_bytes:
-            raise DomainValidationError(f"Optimized asset exceeds the {max_mb} MB limit.")
+            raise DomainValidationError(f"The temporary preview exceeds the {max_mb} MB limit.")
         buf.extend(chunk)
     return bytes(buf)
 
@@ -40,18 +40,18 @@ async def _read_bounded_body(request: Request, max_mb: int) -> bytes:
     response_model=AssetOut,
     dependencies=[Depends(rate_limit("assets_upload", 120, 60))],
 )
-async def upload_proxy_asset(
+async def upload_temporary_preview(
     request: Request,
     user: CurrentUser,
     session: DbSession,
     container: ContainerDep,
     x_original_filename: Annotated[str | None, Header(alias="X-Original-Filename")] = None,
 ) -> AssetOut:
-    max_mb = await container.assets.max_proxy_mb(session)
+    max_mb = await container.previews.max_preview_mb(session)
     data = await _read_bounded_body(request, max_mb)
-    filename = unquote(x_original_filename) if x_original_filename else "proxy.jpg"
-    asset = await container.assets.store_proxy(session, user, filename=filename, data=data)
-    return AssetOut.model_validate(asset)
+    filename = unquote(x_original_filename) if x_original_filename else "preview.jpg"
+    preview = await container.previews.store(session, user, filename=filename, data=data)
+    return AssetOut.model_validate(preview)
 
 
 @router.delete("/{asset_id}", response_model=MessageResponse)
@@ -61,5 +61,5 @@ async def delete_asset(
     session: DbSession,
     container: ContainerDep,
 ) -> MessageResponse:
-    await container.assets.delete_owned(session, user, asset_id)
-    return MessageResponse(message="Asset deleted.")
+    await container.previews.delete_owned(session, user, asset_id)
+    return MessageResponse(message="Temporary preview deleted.")

@@ -7,7 +7,7 @@ from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.catalog_scope import PLATFORM_SCOPE, ByokUserScope
-from app.domain.media_proxy import clamp_proxy_limit_mb
+from app.domain.temporary_preview import clamp_preview_limit_mb
 from app.models import User
 from app.services import (
     admin_service,
@@ -56,11 +56,11 @@ async def metadata_ctx(
     presets = await preset_service.list_presets(session, user.id)
     initial_batch_id = await batches.active_batch_id(user.id)
     ctx = await base_ctx(request, session, user, "metadata")
-    max_proxy_mb = clamp_proxy_limit_mb(cfg.max_upload_mb)
+    max_preview_mb = clamp_preview_limit_mb(cfg.max_upload_mb)
     ctx.update(
         {
             "cfg": cfg,
-            "max_proxy_mb": max_proxy_mb,
+            "max_preview_mb": max_preview_mb,
             "turnstile_site_key": cfg.turnstile_site_key if cfg.turnstile_enabled else "",
             "boot_data": {
                 "models": [m.model_dump(mode="json") for m in models],
@@ -68,7 +68,7 @@ async def metadata_ctx(
                 "initialBatchId": initial_batch_id,
                 "userCredits": user.credit_balance,
                 "maxBulk": cfg.max_bulk_files,
-                "maxMb": max_proxy_mb,
+                "maxMb": max_preview_mb,
             },
         }
     )

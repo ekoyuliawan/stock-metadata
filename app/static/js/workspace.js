@@ -228,9 +228,9 @@ _metadataRoot.Metadata = Object.assign(_metadataRoot.Metadata || {}, (() => {
       unsupported_media:
         'The selected AI model does not support this media format. Switch to a vision-capable model or use Text Concept mode.',
       asset_expired:
-        'The temporary upload expired after 1 hour. Please select the file again and retry.',
+        'The temporary preview expired after 30 minutes. Please add the file again in a new batch.',
       storage_error:
-        'Temporary object storage is unavailable. Your reserved credits were automatically refunded — please retry shortly.',
+        'Temporary preview storage is unavailable. Any reserved credits were automatically refunded — please retry shortly.',
       timeout:
         'Processing timed out waiting for the AI provider. Your credits were refunded — try another model or Retry Failed.',
       interrupted:
