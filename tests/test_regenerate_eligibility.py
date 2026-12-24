@@ -13,8 +13,8 @@ from app.db.base import utcnow
 from app.domain.batch_lifecycle import compute_can_regenerate
 from app.domain.catalog_scope import PLATFORM_SCOPE
 from app.domain.model_dispatcher import InferenceSpec, VerifiedEndpoint
+from app.models import TemporaryPreview
 from app.models.enums import BatchStatus, ModelTier, PreviewStatus
-from app.repositories import generation_repo
 from app.services.ai_adapters.base import AdapterError
 from app.services.catalog_service import ScopedCatalog
 from app.worker.queue import InProcessTaskQueue
@@ -400,7 +400,7 @@ async def test_list_batches_computes_eligibility_in_bulk_without_n_plus_one(
             assert by_id[tid]["regenerable_items"] == 1
             assert by_id[tid]["max_regenerations"] == 3
 
-        # Auth lookup + list_batches + single bulk count_rerunnable_items_by_batch (well below N+1).
+        # Auth lookup + list_batches + single bulk count_items_with_source_by_batch (well below N+1).
         item_queries = [s for s in sql_statements if "generation_items" in s.lower()]
         assert len(item_queries) == 1, f"Expected 1 bulk query on generation_items, got {len(item_queries)}"
 
@@ -432,7 +432,7 @@ async def test_regenerate_rejects_expired_uploaded_preview_before_expiry_sweep(
 
         # Simulate preview TTL elapsing before the periodic Expiry sweep marks status=expired.
         async with test_app.state.container.session_factory() as session:
-            db_asset = await generation_repo.get_preview(session, uuid.UUID(asset["id"]))
+            db_asset = await session.get(TemporaryPreview, uuid.UUID(asset["id"]))
             assert db_asset is not None
             assert db_asset.status == PreviewStatus.UPLOADED
             db_asset.expires_at = utcnow() - timedelta(seconds=1)
@@ -499,7 +499,7 @@ async def test_partial_media_regenerate_reruns_only_unexpired_eligible_items(
         await queue.drain()
 
         async with test_app.state.container.session_factory() as session:
-            exp_asset = await generation_repo.get_preview(session, uuid.UUID(a_exp["id"]))
+            exp_asset = await session.get(TemporaryPreview, uuid.UUID(a_exp["id"]))
             assert exp_asset is not None
             assert exp_asset.status == PreviewStatus.UPLOADED
             exp_asset.expires_at = utcnow() - timedelta(seconds=5)

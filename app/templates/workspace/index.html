@@ -248,7 +248,7 @@
           </div>
           <p class="text-[13px] ds-muted ds-mono mt-1.5" x-text="`${activeBatch?.completed_items || 0} completed · ${activeBatch?.failed_items || 0} failed · ${activeBatch?.canceled_items || 0} canceled (of ${activeBatch?.total_items || 0})`"></p>
           <p x-show="showPurgedMediaNote()" x-cloak class="text-[12.5px] ds-muted mt-1">
-            Your temporary previews were removed for privacy after processing. Start a <span class="font-semibold text-[var(--text-primary)]">New Batch</span> to re-run these assets.
+            Some temporary previews are gone: they are removed after processing or after 30 minutes. Start a <span class="font-semibold text-[var(--text-primary)]">New Batch</span> to re-run those assets.
           </p>
         </div>
         <div class="flex flex-wrap items-center gap-2.5">

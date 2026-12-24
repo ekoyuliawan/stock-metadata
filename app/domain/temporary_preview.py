@@ -75,7 +75,7 @@ def validate_preview_magic_bytes(header: bytes) -> str:
     if len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WEBP":
         return "image/webp"
     raise DomainValidationError(
-        "Optimized asset must be a valid JPEG, PNG, or WEBP image.",
+        "The temporary preview must be a valid JPEG, PNG, or WEBP image.",
         details={"reason": "invalid_preview_magic_bytes"},
     )
 

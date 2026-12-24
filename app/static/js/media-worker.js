@@ -58,7 +58,7 @@ self.onmessage = async (ev) => {
       id,
       ok: false,
       reason: 'preview_too_large',
-      error: `Optimized asset still exceeds the ${limitMb} MB server limit after compression.`,
+      error: `The temporary preview still exceeds the ${limitMb} MB server limit after compression.`,
     });
   } catch (err) {
     self.postMessage({

@@ -28,6 +28,7 @@ from app.domain.batch_lifecycle import (
     FailItem,
     ItemSettlement,
     ItemTallies,
+    SourceCounts,
     compute_can_regenerate,
     derive_batch_status,
 )
@@ -71,17 +72,17 @@ def _item_to_out(item: GenerationItem) -> ItemOut:
 def _build_batch_out(
     batch: GenerationBatch,
     *,
-    rerunnable: tuple[int, int],
+    sources: SourceCounts,
     items: list[ItemOut] | None = None,
 ) -> BatchOut:
     out = BatchOut.model_validate(batch)
-    regenerable_items, out.retryable_items = rerunnable
-    out.regenerable_items = regenerable_items
+    out.regenerable_items = sources.items
+    out.retryable_items = sources.failed_items
     out.max_regenerations = MAX_REGENERATE
     out.can_regenerate = compute_can_regenerate(
         status=batch.status,
         regen_count=batch.regen_count,
-        regenerable_items=regenerable_items,
+        regenerable_items=sources.items,
         max_regenerations=MAX_REGENERATE,
     )
     if items is not None:
@@ -139,8 +140,8 @@ class BatchLifecycle:
         self, session: AsyncSession, batch: GenerationBatch, *, now: datetime
     ) -> BatchOut:
         items = [_item_to_out(i) for i in await generation_repo.list_items(session, batch.id)]
-        counts = await generation_repo.count_rerunnable_items_by_batch(session, [batch.id], now=now)
-        return _build_batch_out(batch, rerunnable=counts.get(batch.id, (0, 0)), items=items)
+        counts = await generation_repo.count_items_with_source_by_batch(session, [batch.id], now=now)
+        return _build_batch_out(batch, sources=counts.get(batch.id, SourceCounts()), items=items)
 
     async def _verify_turnstile(
         self, token: str | None, client_ip: str | None, identity: str
@@ -162,7 +163,7 @@ class BatchLifecycle:
         now: datetime,
     ) -> list[GenerationItem]:
         preview_ids = [i.asset_id for i in items if i.asset_id is not None]
-        available = await generation_repo.available_preview_ids(session, preview_ids, user_id, now=now)
+        available = await self._previews.lock_available(session, user_id, preview_ids, now=now)
         return [i for i in items if (i.asset_id in available if i.asset_id is not None else i.text_input)]
 
     @staticmethod
@@ -205,7 +206,7 @@ class BatchLifecycle:
                     raise DomainValidationError(
                         f"A batch can contain at most {cfg.max_bulk_files} files."
                     )
-                previews = await self._previews.claim_for_batch(session, user.id, payload.asset_ids, now=now)
+                previews = await self._previews.validate_for_batch(session, user.id, payload.asset_ids, now=now)
             total = len(previews) if payload.input_mode == InputMode.MEDIA else 1
 
             batch = GenerationBatch(
@@ -446,10 +447,10 @@ class BatchLifecycle:
     ) -> list[BatchOut]:
         async with self._sf() as session:
             rows = await generation_repo.list_batches(session, user_id, limit=limit, offset=offset)
-            counts = await generation_repo.count_rerunnable_items_by_batch(
+            counts = await generation_repo.count_items_with_source_by_batch(
                 session, [b.id for b in rows], now=self._clock()
             )
-            return [_build_batch_out(b, rerunnable=counts.get(b.id, (0, 0))) for b in rows]
+            return [_build_batch_out(b, sources=counts.get(b.id, SourceCounts())) for b in rows]
 
     async def active_batch_id(self, user_id: uuid.UUID) -> str:
         async with self._sf() as session:
@@ -590,10 +591,9 @@ class BatchLifecycle:
                 )
                 return None, ev
             preview = None
-            if item.asset_id is not None and await generation_repo.available_preview_ids(
-                session, [item.asset_id], item.user_id, now=now
-            ):
-                preview = await generation_repo.get_preview(session, item.asset_id)
+            if item.asset_id is not None:
+                available = await self._previews.lock_available(session, item.user_id, [item.asset_id], now=now)
+                preview = available.get(item.asset_id)
             cfg = await provider_repo.get_settings_row(session)
             timeout_s = (
                 timeout_override
@@ -682,7 +682,7 @@ class BatchLifecycle:
                     assert_never(unreachable)
             counts = await generation_repo.recount_batch(session, data.batch_id, now=now)
             if status == ItemStatus.COMPLETED and data.asset_id is not None:
-                await self._previews.purge_and_commit(session, data.asset_id)
+                await self._previews.purge_and_commit(session, data.user_id, data.asset_id)
             else:
                 await commit_with_retry(session)
         await self._publish_all(

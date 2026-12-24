@@ -106,7 +106,7 @@
       }
     }
     const limitMb = Math.max(1, Math.round(maxBytes / (1024 * 1024)));
-    throw new Error(`Optimized asset exceeds the ${limitMb} MB server limit after maximum compression.`);
+    throw new Error(`The temporary preview exceeds the ${limitMb} MB server limit after maximum compression.`);
   }
 
   function _loadImageFromUrl(url, errMsg) {
@@ -177,7 +177,7 @@
       };
     }
     if (res.reason === 'preview_too_large') {
-      throw new Error(res.error || 'Optimized asset exceeds server limit.');
+      throw new Error(res.error || 'The temporary preview exceeds server limit.');
     }
     return null;
   }

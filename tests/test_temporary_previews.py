@@ -17,9 +17,8 @@ from app.core.exceptions import StorageError
 from app.db.base import Base
 from app.db.session import create_engine, create_session_factory
 from app.domain.catalog_scope import PLATFORM_SCOPE
-from app.models import User
+from app.models import TemporaryPreview, User
 from app.models.enums import ModelTier, PreviewStatus, UserRole
-from app.repositories import generation_repo
 from app.services.catalog_service import ScopedCatalog
 from app.services.temporary_previews import LoadedPreview, PreviewLoadFailure, TemporaryPreviews
 from app.services.transit_storage import MemoryTransitStorage
@@ -81,7 +80,7 @@ async def test_stored_preview_loads_until_thirty_minutes_then_expires(
     assert isinstance(gone, PreviewLoadFailure)
     assert gone.error_code == "asset_expired"
     async with sf() as session:
-        row = await generation_repo.get_preview(session, preview.id)
+        row = await session.get(TemporaryPreview, preview.id)
         assert row is not None
         assert row.status == PreviewStatus.EXPIRED
 
@@ -97,7 +96,7 @@ async def test_expiry_is_recorded_even_when_the_file_cannot_be_deleted(
         now = NOON + timedelta(minutes=31)
         assert await previews.expire(session) == 1
     async with sf() as session:
-        row = await generation_repo.get_preview(session, preview.id)
+        row = await session.get(TemporaryPreview, preview.id)
         assert row is not None
         assert row.status == PreviewStatus.EXPIRED
 

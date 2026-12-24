@@ -8,6 +8,7 @@ from sqlalchemy import ColumnElement, and_, case, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import utcnow
+from app.domain.batch_lifecycle import SourceCounts
 from app.models import GenerationBatch, GenerationItem, TemporaryPreview
 from app.models.enums import RUNNING_BATCH_STATUSES, TERMINAL_BATCH_STATUSES, BatchStatus, ItemStatus, PreviewStatus
 
@@ -15,10 +16,6 @@ from app.models.enums import RUNNING_BATCH_STATUSES, TERMINAL_BATCH_STATUSES, Ba
 def _preview_available(now: datetime) -> ColumnElement[bool]:
     """The single rule for whether a Temporary Preview can still be used at `now`."""
     return and_(TemporaryPreview.status == PreviewStatus.UPLOADED, TemporaryPreview.expires_at > now)
-
-
-async def get_preview(session: AsyncSession, preview_id: uuid.UUID) -> TemporaryPreview | None:
-    return await session.get(TemporaryPreview, preview_id)
 
 
 async def get_preview_for_user(
@@ -38,15 +35,21 @@ async def list_previews_for_user(
     return list(result.all())
 
 
-async def available_preview_ids(
+async def lock_available_previews(
     session: AsyncSession, preview_ids: list[uuid.UUID], user_id: uuid.UUID, *, now: datetime
 ) -> set[uuid.UUID]:
+    """Return the ids still available, holding their rows until commit.
+
+    Uses a write rather than FOR UPDATE, which SQLite ignores, so a concurrent delete waits in both dialects.
+    """
     if not preview_ids:
         return set()
     result = await session.scalars(
-        select(TemporaryPreview.id).where(
-            TemporaryPreview.id.in_(preview_ids), TemporaryPreview.user_id == user_id, _preview_available(now)
-        )
+        update(TemporaryPreview)
+        .where(TemporaryPreview.id.in_(preview_ids), TemporaryPreview.user_id == user_id, _preview_available(now))
+        .values(updated_at=now)
+        .returning(TemporaryPreview.id)
+        .execution_options(synchronize_session=False)
     )
     return set(result.all())
 
@@ -251,13 +254,13 @@ async def recount_batch(
     return counts
 
 
-async def count_rerunnable_items_by_batch(
+async def count_items_with_source_by_batch(
     session: AsyncSession,
     batch_ids: list[uuid.UUID],
     *,
     now: datetime,
-) -> dict[uuid.UUID, tuple[int, int]]:
-    """Per Batch, count Items whose source is still available: (all of them, only the failed ones)."""
+) -> dict[uuid.UUID, SourceCounts]:
+    """Per Batch, count Items whose Text Concept or Temporary Preview is still available."""
     if not batch_ids:
         return {}
     stmt = (
@@ -277,4 +280,4 @@ async def count_rerunnable_items_by_batch(
         .group_by(GenerationItem.batch_id)
     )
     rows = (await session.execute(stmt)).all()
-    return {batch_id: (int(total), int(failed)) for batch_id, total, failed in rows}
+    return {batch_id: SourceCounts(items=int(total), failed_items=int(failed)) for batch_id, total, failed in rows}

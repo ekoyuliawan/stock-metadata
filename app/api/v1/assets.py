@@ -21,7 +21,7 @@ async def _read_bounded_body(request: Request, max_mb: int) -> bytes:
     if raw_len is not None:
         try:
             if int(raw_len) > max_bytes:
-                raise DomainValidationError(f"Optimized asset exceeds the {max_mb} MB limit.")
+                raise DomainValidationError(f"The temporary preview exceeds the {max_mb} MB limit.")
         except ValueError:
             pass
     buf = bytearray()
@@ -29,7 +29,7 @@ async def _read_bounded_body(request: Request, max_mb: int) -> bytes:
         if not chunk:
             continue
         if len(buf) + len(chunk) > max_bytes:
-            raise DomainValidationError(f"Optimized asset exceeds the {max_mb} MB limit.")
+            raise DomainValidationError(f"The temporary preview exceeds the {max_mb} MB limit.")
         buf.extend(chunk)
     return bytes(buf)
 
@@ -62,4 +62,4 @@ async def delete_asset(
     container: ContainerDep,
 ) -> MessageResponse:
     await container.previews.delete_owned(session, user, asset_id)
-    return MessageResponse(message="Asset deleted.")
+    return MessageResponse(message="Temporary preview deleted.")

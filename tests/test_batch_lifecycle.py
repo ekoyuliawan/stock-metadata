@@ -559,7 +559,7 @@ async def test_run_batch_completes_purges_preview_and_emits_post_commit_sse() ->
         assert detail.items[0].title == "Minimalist ceramic mug on oak desk in morning light"
 
         async with sf() as session:
-            asset = await generation_repo.get_preview(session, aid)
+            asset = await session.get(TemporaryPreview, aid)
             assert asset is not None
             assert asset.status == PreviewStatus.DELETED
             u = await user_repo.get_user(session, alice_id)
@@ -940,3 +940,30 @@ async def test_batch_reports_how_many_failed_items_can_be_retried() -> None:
         detail = await lifecycle.detail(user_id, batch_id)
         assert (detail.retryable_items, detail.regenerable_items) == (0, 0)
         assert (await lifecycle.list_for_contributor(user_id))[0].retryable_items == 0
+
+
+async def test_submit_during_a_preview_delete_cannot_also_succeed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with _lifecycle_harness(db_path=tmp_path / "delete_race.db") as (sf, storage, _e, _q, clock, lifecycle):
+        user_id, model_id = await _create_contributor(sf, email="dr@example.com", username="dr", credits=10)
+        [(aid, _)] = await _seed_uploaded_previews(sf, storage, user_id, ["mug.jpg"], now=clock())
+        payload = BatchCreate(input_mode=InputMode.MEDIA, model_row_id=model_id, asset_ids=[aid])
+        submits: list[asyncio.Task[object]] = []
+        real_check = generation_repo.preview_has_active_item
+
+        async def _check_then_let_submit_run(session: AsyncSession, preview_id: uuid.UUID) -> bool:
+            active = await real_check(session, preview_id)
+            submits.append(asyncio.create_task(lifecycle.submit(user_id, payload)))
+            await asyncio.wait(submits, timeout=0.5)
+            return active
+
+        monkeypatch.setattr(generation_repo, "preview_has_active_item", _check_then_let_submit_run)
+        async with sf() as session:
+            user = await user_repo.get_user(session, user_id)
+            assert user is not None
+            await TemporaryPreviews(storage, clock=clock).delete_owned(session, user, aid)
+
+        with pytest.raises(ConflictError, match=r"mug\.jpg"):
+            await submits[0]
+        assert await lifecycle.list_for_contributor(user_id) == []

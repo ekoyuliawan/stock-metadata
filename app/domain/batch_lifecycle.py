@@ -41,6 +41,14 @@ class ItemTallies:
 
 
 @dataclass(frozen=True, slots=True)
+class SourceCounts:
+    """Items of one Batch whose source can still be processed again."""
+
+    items: int = 0
+    failed_items: int = 0
+
+
+@dataclass(frozen=True, slots=True)
 class ClaimedItem:
     batch_id: uuid.UUID
     item_id: uuid.UUID

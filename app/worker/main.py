@@ -49,7 +49,7 @@ async def cleanup_expired_assets(context: TaskiqContext = _TASKIQ_CONTEXT) -> in
     async with container.session_factory() as session:
         count: int = await container.previews.expire(session)
     if count:
-        log.info("expired_assets_purged", count=count)
+        log.info("temporary_previews_expired", count=count)
     return count
 
 
