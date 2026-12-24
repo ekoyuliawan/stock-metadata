@@ -183,8 +183,13 @@ def alembic_config_for(db_path: Path) -> Config:
 
 
 @pytest.fixture
-async def test_app() -> AsyncIterator[FastAPI]:
-    app = create_app(build_test_settings())
+async def test_app(tmp_path: Path) -> AsyncIterator[FastAPI]:
+    # File-backed, not ":memory:": StaticPool would hand requests and background Item tasks one shared connection.
+    settings = build_test_settings().model_copy(
+        update={"database_url": f"sqlite+aiosqlite:///{(tmp_path / 'test_app.db').as_posix()}"}
+    )
+    await bootstrap_sqlite_schema(settings)
+    app = create_app(settings)
     async with app.router.lifespan_context(app):
         container = app.state.container
         async with container.session_factory() as session:

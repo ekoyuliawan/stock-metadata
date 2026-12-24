@@ -1,5 +1,6 @@
 """Behavioral tests for the Temporary Preview lifecycle module and its routes (#20)."""
 
+import asyncio
 import sqlite3
 import uuid
 from collections.abc import AsyncIterator
@@ -119,8 +120,18 @@ async def test_load_reports_why_a_preview_cannot_be_used() -> None:
     }
 
 
+async def test_app_sessions_do_not_share_a_transaction(test_app: FastAPI) -> None:
+    """A request and a background Item task run at once, so each needs its own connection."""
+    factory = test_app.state.container.session_factory
+    async with factory() as writer, factory() as reader:
+        user = await _contributor(writer)
+        assert await reader.get(User, user.id) is None
+
+
 async def test_contributor_cannot_delete_a_preview_while_its_item_runs(test_app: FastAPI) -> None:
-    install_fake_adapter(test_app, FakeProviderAdapter(fail=True))
+    adapter = FakeProviderAdapter(fail=True)
+    adapter.entered, adapter.release = asyncio.Event(), asyncio.Event()
+    install_fake_adapter(test_app, adapter)
     container = test_app.state.container
     assert isinstance(container.queue, InProcessTaskQueue)
     async with container.session_factory() as session:
@@ -140,8 +151,10 @@ async def test_contributor_cannot_delete_a_preview_while_its_item_runs(test_app:
             json={"input_mode": "media", "model_row_id": model_id, "asset_ids": [up.json()["id"]]},
         )
         assert submitted.status_code == 201, submitted.text
+        await asyncio.wait_for(adapter.entered.wait(), timeout=5)
         assert (await client.delete(preview_url, headers=headers)).status_code == 409
 
+        adapter.release.set()
         await container.queue.drain()
         assert (await client.delete(preview_url, headers=headers)).status_code == 200
         detail = (await client.get(f"/api/v1/batches/{submitted.json()['id']}", headers=headers)).json()
