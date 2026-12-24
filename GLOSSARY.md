@@ -21,7 +21,7 @@ A **Contributor**'s original stock work (photo, illustration, vector, or video f
 _Avoid_: source file, master file, upload
 
 **Temporary Preview**:
-A small raster preview that the browser derives from an **Asset** and that the server holds briefly in **Transit** for AI inspection.
+A small raster preview that the browser derives from an **Asset** and that the server holds briefly in **Transit** for AI inspection. It backs at most one **Item**.
 _Avoid_: Inspection Proxy, proxy, ephemeral asset, optimized asset, upload, transit file, bare "preview"
 
 **Video Storyboard**:
@@ -33,11 +33,11 @@ The short-lived storage on the server's own host, shared by the web app, worker,
 _Avoid_: bucket, object storage, upload folder
 
 **Purge**:
-Immediate removal of an **Temporary Preview** from **Transit** once its **Item** completes or the **Contributor** deletes it.
+Immediate removal of a **Temporary Preview** from **Transit** once its **Item** completes or the **Contributor** deletes it.
 _Avoid_: cleanup, GC
 
 **Expiry**:
-Removal of an **Temporary Preview** whose 30-minute lifetime ran out without a **Purge**, such as one kept after its **Item** failed or was canceled so it could be retried.
+Removal of a **Temporary Preview** whose 30-minute lifetime ran out without a **Purge**, such as one kept after its **Item** failed or was canceled so it could be retried.
 _Avoid_: GC, cleanup, TTL deletion
 
 ### Batches & Items

@@ -172,7 +172,7 @@ test('canRegenerate and remainingRegenerations reflect batch eligibility states'
   assert.equal(app.canRegenerate(), false);
   assert.equal(app.remainingRegenerations(), 0);
 
-  // Partial media batch with 1 live proxy out of 3
+  // Partial media batch with 1 live preview out of 3
   app.activeBatch = {
     id: 'b-partial',
     input_mode: 'media',
@@ -191,7 +191,7 @@ test('canRegenerate and remainingRegenerations reflect batch eligibility states'
 test('showPurgedMediaNote displays only for terminal media batches with zero regenerable items under cap', () => {
   const { app } = createWorkspaceHarness();
 
-  // Completed media batch (all Inspection Proxies Purged) -> true
+  // Completed media batch (all Temporary Previews Purged) -> true
   app.activeBatch = {
     input_mode: 'media',
     status: 'completed',
@@ -203,7 +203,7 @@ test('showPurgedMediaNote displays only for terminal media batches with zero reg
   };
   assert.equal(app.showPurgedMediaNote(), true);
 
-  // Failed/canceled media batch where all proxies reached Expiry -> true
+  // Failed/canceled media batch where all previews reached Expiry -> true
   app.activeBatch.status = 'failed';
   assert.equal(app.showPurgedMediaNote(), true);
   app.activeBatch.status = 'canceled';
@@ -213,7 +213,7 @@ test('showPurgedMediaNote displays only for terminal media batches with zero reg
   app.activeBatch.status = 'processing';
   assert.equal(app.showPurgedMediaNote(), false);
 
-  // Partial media batch with live proxies -> false
+  // Partial media batch with live previews -> false
   app.activeBatch.status = 'partial_failure';
   app.activeBatch.regenerable_items = 1;
   assert.equal(app.showPurgedMediaNote(), false);
@@ -422,4 +422,56 @@ test('formatMetadataBundle formats all four canonical Content Types and falls ba
     });
     assert.match(out, new RegExp(`Content Type: ${contentType}$`));
   }
+});
+
+test('Retry is offered only for failed Items whose source is still available', async () => {
+  let latest = null;
+  const { app, fallbackDialog } = createWorkspaceHarness({
+    apiFetchImpl(url) {
+      if (url === '/api/v1/batches/b-1/retry-failed') {
+        const err = new Error('No failed Items can be retried.');
+        err.status = 409;
+        throw err;
+      }
+      return url === '/api/v1/batches/b-1' ? latest : {};
+    },
+  });
+  const batch = {
+    id: 'b-1', input_mode: 'media', status: 'partial_failure', total_items: 4,
+    completed_items: 1, failed_items: 3, retryable_items: 2, regenerable_items: 2,
+    regen_count: 0, max_regenerations: 3,
+  };
+
+  app.activeBatch = { ...batch };
+  assert.equal(app.canRetryFailed(), true);
+  assert.equal(app.isPartialRetry(), true);
+  assert.equal(app.showPurgedMediaNote(), false);
+
+  app.activeBatch = { ...batch, retryable_items: 3 };
+  assert.equal(app.isPartialRetry(), false);
+  app.activeBatch = { ...batch, status: 'processing' };
+  assert.equal(app.canRetryFailed(), false);
+
+  // Previews expired while the page was open: the 409 refreshes the Batch and hides Retry.
+  app.activeBatch = { ...batch };
+  latest = { ...batch, retryable_items: 0, regenerable_items: 0, regen_count: 3 };
+  app.openFallbackModal();
+  assert.equal(fallbackDialog.open, true);
+  await app.submitRetryFailed();
+  assert.equal(fallbackDialog.open, false);
+  assert.equal(app.canRetryFailed(), false);
+  assert.equal(app.showPurgedMediaNote(), true);
+  assert.equal(app.errorMsg, 'No failed Items can be retried.');
+});
+
+test('formatError describes the 30-minute preview lifetime and server storage accurately', () => {
+  const { formatError } = loadWorkspaceMetadata();
+  assert.equal(
+    formatError('asset_expired', ''),
+    'The temporary preview expired after 30 minutes. Please add the file again in a new batch.',
+  );
+  assert.equal(
+    formatError('storage_error', ''),
+    'Temporary preview storage is unavailable. Any reserved credits were automatically refunded — please retry shortly.',
+  );
 });

@@ -336,7 +336,15 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
       if (firstFailed) return firstFailed.available_fallbacks;
       return this.models.filter((m) => !m.locked);
     },
+    canRetryFailed() {
+      const b = this.activeBatch;
+      return Boolean(b && !this.isRunning() && (b.failed_items || 0) > 0 && (b.retryable_items || 0) > 0);
+    },
+    isPartialRetry() {
+      return this.canRetryFailed() && this.activeBatch.retryable_items < this.activeBatch.failed_items;
+    },
     openFallbackModal() {
+      if (!this.canRetryFailed()) return;
       const choices = this.manualFallbackChoices();
       this.fallbackModelId = choices[0]?.id || this.selectedModelId;
       if (this.$refs.fallbackDialog && !this.$refs.fallbackDialog.open) this.$refs.fallbackDialog.showModal();
@@ -358,7 +366,9 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
         await this.refreshCredits();
       } catch (e) {
         this.errorMsg = e.message;
+        this.closeFallbackModal();
         await this.wakeLock.stop();
+        if (e.status === 409 && this.activeBatch?.id) await this.reloadBatch(this.activeBatch.id);
       } finally {
         this.retryingFailed = false;
       }
@@ -375,6 +385,7 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
     showPurgedMediaNote() {
       const b = this.activeBatch;
       if (!b || b.input_mode !== 'media' || !this.isTerminalStatus(b.status)) return false;
+      if ((b.failed_items || 0) > 0 && (b.retryable_items || 0) === 0) return true;
       return (b.regenerable_items ?? 0) === 0 && this.remainingRegenerations() > 0;
     },
     isPartialRegenerate() {

@@ -270,7 +270,7 @@
                  class="ds-btn ds-btn-primary ds-btn-md whitespace-nowrap">Export CSV</a>
             </div>
           </template>
-          <template x-if="!isRunning() && (activeBatch?.failed_items || 0) > 0">
+          <template x-if="canRetryFailed()">
             <button type="button" @click="openFallbackModal()" class="ds-btn ds-btn-secondary ds-btn-md">Retry Failed</button>
           </template>
           <template x-if="canRegenerate()">
@@ -392,6 +392,10 @@
       <div>
         <h3 id="fallback-modal-title" class="ds-section-title">Retry Failed Items</h3>
         <p class="text-[13px] ds-muted mt-1">Select an available fallback model to retry failed items.</p>
+        <p x-show="isPartialRetry()" class="text-[13px] ds-muted mt-1">
+          Only <span class="ds-mono font-semibold text-[var(--text-primary)]" x-text="activeBatch?.retryable_items || 0"></span> of
+          <span class="ds-mono font-semibold text-[var(--text-primary)]" x-text="activeBatch?.failed_items || 0"></span> failed items can be retried; the other temporary previews are gone.
+        </p>
       </div>
       <div class="ds-field">
         <label for="fallback-model-select" class="ds-label">Fallback Model</label>

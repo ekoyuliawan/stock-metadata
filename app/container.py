@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from app.core.config import Settings
 from app.core.logging import get_logger
 from app.core.rate_limit import RateLimiter, RedisSlidingWindowLimiter, SlidingWindowLimiter
-from app.db.session import commit_with_retry, create_engine, create_session_factory
+from app.db.session import create_engine, create_session_factory
 from app.services import billing_service
 from app.services.batch_lifecycle import BatchLifecycle
 from app.services.events import EventBus, InMemoryEventBus, RedisEventBus
@@ -50,8 +50,7 @@ class Container:
         if self.settings.task_queue_backend == "taskiq":
             return 0
         async with self.session_factory() as session:
-            count = await self.previews.gc_expired(session)
-            await commit_with_retry(session)
+            count = await self.previews.expire(session)
         if count:
             log.info("temporary_previews_expired", count=count)
         return count
@@ -146,7 +145,7 @@ async def build_container(settings: Settings, *, enqueue_via_taskiq: bool | None
         inproc = InProcessTaskQueue()
         queue = inproc
     batches = BatchLifecycle(factory, previews, events, queue, turnstile)
-    processor = BatchProcessor(batches, storage, model_dispatcher)
+    processor = BatchProcessor(batches, previews, model_dispatcher)
     if inproc is not None:
         inproc.processor = processor
     return Container(

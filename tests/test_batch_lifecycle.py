@@ -1,6 +1,7 @@
 """Behavioral tests for the deepened BatchLifecycle module and domain rules."""
 
 import asyncio
+import contextlib
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -13,7 +14,7 @@ from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
-from app.core.exceptions import ConflictError, NotFoundError, TurnstileError
+from app.core.exceptions import ConflictError, DomainValidationError, NotFoundError, TurnstileError
 from app.db.base import Base, utcnow
 from app.db.seed import seed_database
 from app.db.session import create_engine, create_session_factory
@@ -45,9 +46,12 @@ from app.schemas.provider import ApiKeyIn
 from app.services.batch_lifecycle import BatchCsvExport, BatchLifecycle
 from app.services.catalog_service import ScopedCatalog
 from app.services.events import InMemoryEventBus
+from app.services.model_dispatcher import ModelDispatcher
+from app.services.rpm_pacer import InMemoryRpmPacer
 from app.services.temporary_previews import TemporaryPreviews
 from app.services.transit_storage import MemoryTransitStorage
 from app.services.turnstile_service import TurnstileService
+from app.worker.processor import BatchProcessor
 from app.worker.queue import InProcessTaskQueue
 from tests.conftest import (
     SAMPLE_TEXT_CONCEPT,
@@ -119,7 +123,7 @@ async def _lifecycle_harness(
     fake_clock = clock or _FakeClock()
     lifecycle = BatchLifecycle(
         sf,
-        TemporaryPreviews(storage),
+        TemporaryPreviews(storage, clock=fake_clock),
         events,
         queue,
         TurnstileService(http, settings),
@@ -555,7 +559,7 @@ async def test_run_batch_completes_purges_preview_and_emits_post_commit_sse() ->
         assert detail.items[0].title == "Minimalist ceramic mug on oak desk in morning light"
 
         async with sf() as session:
-            asset = await generation_repo.get_asset(session, aid)
+            asset = await generation_repo.get_preview(session, aid)
             assert asset is not None
             assert asset.status == PreviewStatus.DELETED
             u = await user_repo.get_user(session, alice_id)
@@ -801,3 +805,138 @@ async def test_asgi_and_ssr_routes_wire_through_container_batches(test_app: Fast
         assert home_res.status_code == 200
         history_res = await client.get("/history", headers=headers)
         assert history_res.status_code == 200
+
+
+async def test_submit_rejects_expired_preview_before_reserving_credits() -> None:
+    async with _lifecycle_harness() as (sf, storage, _events, queue, clock, lifecycle):
+        user_id, model_id = await _create_contributor(sf, email="late@example.com", username="late", credits=10)
+        [(stale_id, _)] = await _seed_uploaded_previews(sf, storage, user_id, ["stale.jpg"], now=clock())
+        clock.advance(timedelta(minutes=31))
+        [(fresh_id, _)] = await _seed_uploaded_previews(sf, storage, user_id, ["fresh.jpg"], now=clock())
+
+        with pytest.raises(ConflictError, match=r"stale\.jpg"):
+            await lifecycle.submit(
+                user_id,
+                BatchCreate(input_mode=InputMode.MEDIA, model_row_id=model_id, asset_ids=[fresh_id, stale_id]),
+            )
+
+        assert queue.enqueued == []
+        assert await lifecycle.list_for_contributor(user_id) == []
+        async with sf() as session:
+            user = await user_repo.get_user(session, user_id)
+            assert user is not None
+            assert user.credit_balance == 10
+
+
+async def test_submit_rejects_preview_repeated_or_already_used_by_an_item() -> None:
+    async with _lifecycle_harness() as (sf, storage, _events, _queue, clock, lifecycle):
+        user_id, model_id = await _create_contributor(sf, email="twice@example.com", username="twice", credits=20)
+        [(aid, _)] = await _seed_uploaded_previews(sf, storage, user_id, ["mug.jpg"], now=clock())
+
+        with pytest.raises(DomainValidationError, match=r"mug\.jpg"):
+            await lifecycle.submit(
+                user_id,
+                BatchCreate(input_mode=InputMode.MEDIA, model_row_id=model_id, asset_ids=[aid, aid]),
+            )
+
+        payload = BatchCreate(input_mode=InputMode.MEDIA, model_row_id=model_id, asset_ids=[aid])
+        first = await lifecycle.submit(user_id, payload)
+        with pytest.raises(ConflictError, match=r"mug\.jpg"):
+            await lifecycle.submit(user_id, payload)
+
+        assert [b.id for b in await lifecycle.list_for_contributor(user_id)] == [first.id]
+        async with sf() as session:
+            user = await user_repo.get_user(session, user_id)
+            assert user is not None
+            assert user.credit_balance == 15
+
+
+async def test_concurrent_submits_of_one_preview_create_one_batch(tmp_path: Path) -> None:
+    async with _lifecycle_harness(db_path=tmp_path / "race.db") as (sf, storage, _e, _q, clock, lifecycle):
+        user_id, model_id = await _create_contributor(sf, email="race@example.com", username="race", credits=20)
+        [(aid, _)] = await _seed_uploaded_previews(sf, storage, user_id, ["mug.jpg"], now=clock())
+        payload = BatchCreate(input_mode=InputMode.MEDIA, model_row_id=model_id, asset_ids=[aid])
+
+        results = await asyncio.gather(
+            *(lifecycle.submit(user_id, payload) for _ in range(3)), return_exceptions=True
+        )
+
+        assert len([r for r in results if isinstance(r, ConflictError)]) == 2
+        assert len(await lifecycle.list_for_contributor(user_id)) == 1
+        async with sf() as session:
+            user = await user_repo.get_user(session, user_id)
+            assert user is not None
+            assert user.credit_balance == 15
+
+
+async def test_item_fails_and_refunds_when_preview_expires_before_it_is_claimed() -> None:
+    async with _lifecycle_harness() as (sf, storage, _events, _queue, clock, lifecycle):
+        user_id, model_id = await _create_contributor(sf, email="slow@example.com", username="slow", credits=10)
+        [(aid, key)] = await _seed_uploaded_previews(sf, storage, user_id, ["mug.jpg"], now=clock())
+        batch = await lifecycle.submit(
+            user_id, BatchCreate(input_mode=InputMode.MEDIA, model_row_id=model_id, asset_ids=[aid])
+        )
+        clock.advance(timedelta(minutes=31))
+        assert await storage.get(key) is not None
+
+        dispatcher = ModelDispatcher(sf, httpx.AsyncClient(), InMemoryRpmPacer(), None)
+        previews = TemporaryPreviews(storage, clock=clock)
+        await BatchProcessor(lifecycle, previews, dispatcher).process_batch(batch.id)
+
+        detail = await lifecycle.detail(user_id, batch.id)
+        assert detail.status == BatchStatus.FAILED
+        assert detail.items[0].error_code == "asset_expired"
+        async with sf() as session:
+            user = await user_repo.get_user(session, user_id)
+            assert user is not None
+            assert user.credit_balance == 10
+
+
+async def test_failed_commit_on_completion_keeps_the_preview_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _lifecycle_harness() as (sf, storage, _events, _queue, clock, lifecycle):
+        user_id, model_id = await _create_contributor(sf, email="commit@example.com", username="commit", credits=10)
+        [(aid, key)] = await _seed_uploaded_previews(sf, storage, user_id, ["mug.jpg"], now=clock())
+        batch = await lifecycle.submit(
+            user_id, BatchCreate(input_mode=InputMode.MEDIA, model_row_id=model_id, asset_ids=[aid])
+        )
+
+        async def _complete(_item: ClaimedItem) -> CompleteItem:
+            async def _broken_commit(_self: AsyncSession) -> None:
+                raise RuntimeError("database went away")
+
+            monkeypatch.setattr(AsyncSession, "commit", _broken_commit)
+            return CompleteItem(
+                metadata=_sample_metadata(),
+                model_id=model_id,
+                model_label="Gemini Flash",
+                provider_name="Gemini",
+                fallback_chain=(),
+                elapsed_ms=1,
+            )
+
+        with contextlib.suppress(RuntimeError):
+            await lifecycle.run_batch(batch.id, _complete)
+        monkeypatch.undo()
+
+        assert await storage.get(key) is not None
+
+
+async def test_batch_reports_how_many_failed_items_can_be_retried() -> None:
+    async with _lifecycle_harness() as (sf, storage, _events, _queue, clock, lifecycle):
+        user_id, model_id = await _create_contributor(sf, email="count@example.com", username="count", credits=30)
+        batch_id = await _seed_media_batch_with_item_statuses(
+            sf,
+            lifecycle,
+            user_id,
+            model_id,
+            storage,
+            [ItemStatus.FAILED, ItemStatus.FAILED, ItemStatus.CANCELED],
+            now=clock(),
+        )
+        detail = await lifecycle.detail(user_id, batch_id)
+        assert (detail.retryable_items, detail.regenerable_items) == (2, 3)
+
+        clock.advance(timedelta(minutes=31))
+        detail = await lifecycle.detail(user_id, batch_id)
+        assert (detail.retryable_items, detail.regenerable_items) == (0, 0)
+        assert (await lifecycle.list_for_contributor(user_id))[0].retryable_items == 0

@@ -2,7 +2,7 @@
 
 import asyncio
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from typing import Any
 
 import httpx
@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from sqlalchemy import event
 
 from app.db.base import utcnow
-from app.domain.batch_lifecycle import compute_can_regenerate, is_preview_available
+from app.domain.batch_lifecycle import compute_can_regenerate
 from app.domain.catalog_scope import PLATFORM_SCOPE
 from app.domain.model_dispatcher import InferenceSpec, VerifiedEndpoint
 from app.models.enums import BatchStatus, ModelTier, PreviewStatus
@@ -71,19 +71,7 @@ async def _upload_preview(
     return dict(res.json())
 
 
-def test_domain_preview_availability_and_can_regenerate_rules() -> None:
-    now = datetime(2026, 12, 16, 12, 0, 0, tzinfo=UTC)
-
-    # Exact expiry boundary (expires_at <= now) is ineligible.
-    assert is_preview_available(PreviewStatus.UPLOADED, now + timedelta(seconds=1), now=now) is True
-    assert is_preview_available(PreviewStatus.UPLOADED, now, now=now) is False
-    assert is_preview_available(PreviewStatus.UPLOADED, now - timedelta(seconds=1), now=now) is False
-    assert is_preview_available(PreviewStatus.DELETED, now + timedelta(minutes=10), now=now) is False
-    assert is_preview_available(PreviewStatus.EXPIRED, now + timedelta(minutes=10), now=now) is False
-    assert is_preview_available(PreviewStatus.PENDING, now + timedelta(minutes=10), now=now) is False
-    assert is_preview_available(None, now + timedelta(minutes=10), now=now) is False
-    assert is_preview_available(PreviewStatus.UPLOADED, None, now=now) is False
-
+def test_domain_can_regenerate_rules() -> None:
     # Running batches cannot be regenerated even with available sources.
     assert not compute_can_regenerate(
         status=BatchStatus.PENDING, regen_count=0, regenerable_items=2, max_regenerations=3
@@ -412,7 +400,7 @@ async def test_list_batches_computes_eligibility_in_bulk_without_n_plus_one(
             assert by_id[tid]["regenerable_items"] == 1
             assert by_id[tid]["max_regenerations"] == 3
 
-        # Auth lookup + list_batches + single bulk count_regenerable_items_by_batch (well below N+1).
+        # Auth lookup + list_batches + single bulk count_rerunnable_items_by_batch (well below N+1).
         item_queries = [s for s in sql_statements if "generation_items" in s.lower()]
         assert len(item_queries) == 1, f"Expected 1 bulk query on generation_items, got {len(item_queries)}"
 
@@ -444,7 +432,7 @@ async def test_regenerate_rejects_expired_uploaded_preview_before_expiry_sweep(
 
         # Simulate preview TTL elapsing before the periodic Expiry sweep marks status=expired.
         async with test_app.state.container.session_factory() as session:
-            db_asset = await generation_repo.get_asset(session, uuid.UUID(asset["id"]))
+            db_asset = await generation_repo.get_preview(session, uuid.UUID(asset["id"]))
             assert db_asset is not None
             assert db_asset.status == PreviewStatus.UPLOADED
             db_asset.expires_at = utcnow() - timedelta(seconds=1)
@@ -511,7 +499,7 @@ async def test_partial_media_regenerate_reruns_only_unexpired_eligible_items(
         await queue.drain()
 
         async with test_app.state.container.session_factory() as session:
-            exp_asset = await generation_repo.get_asset(session, uuid.UUID(a_exp["id"]))
+            exp_asset = await generation_repo.get_preview(session, uuid.UUID(a_exp["id"]))
             assert exp_asset is not None
             assert exp_asset.status == PreviewStatus.UPLOADED
             exp_asset.expires_at = utcnow() - timedelta(seconds=5)

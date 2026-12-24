@@ -1,14 +1,19 @@
-"""Ephemeral Temporary Preview persistence and TTL cleanup over local transit storage."""
+"""Temporary Preview lifecycle: store, claim, read, Purge, and Expiry over local Transit."""
 
 import uuid
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import DomainValidationError, NotFoundError
+from app.core.exceptions import ConflictError, DomainValidationError, NotFoundError, StorageError
 from app.core.logging import get_logger
 from app.db.base import utcnow
+from app.db.session import commit_with_retry
 from app.domain.temporary_preview import (
     HEADER_BYTES,
+    MAX_INLINE_MEDIA_BYTES,
     PREVIEW_TTL,
     clamp_preview_limit_mb,
     sanitize_original_filename,
@@ -19,14 +24,34 @@ from app.models.enums import PreviewStatus
 from app.repositories import generation_repo, provider_repo
 from app.services.transit_storage import TransitStorage
 
-log = get_logger("storage")
+log = get_logger("previews")
+
+
+@dataclass(frozen=True, slots=True)
+class LoadedPreview:
+    mime_type: str
+    content: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class PreviewLoadFailure:
+    error_code: str
+    message: str
+
+
+_EXPIRED = PreviewLoadFailure("asset_expired", "The temporary preview expired. Please add the file again.")
 
 
 class TemporaryPreviews:
-    """Manages short-lived client temporary previews in local shared transit."""
+    """Owns every Temporary Preview from upload until it leaves Transit.
 
-    def __init__(self, storage: TransitStorage) -> None:
-        self.storage = storage
+    Methods that end a preview's life commit the caller's session first and delete
+    the file afterwards, so a failed commit never leaves a row without its file.
+    """
+
+    def __init__(self, storage: TransitStorage, *, clock: Callable[[], datetime] = utcnow) -> None:
+        self._storage = storage
+        self._clock = clock
 
     async def max_preview_mb(self, session: AsyncSession) -> int:
         cfg = await provider_repo.get_settings_row(session)
@@ -42,49 +67,107 @@ class TemporaryPreviews:
             raise DomainValidationError(f"Optimized asset exceeds the {max_mb} MB limit.")
         mime_type = validate_preview_magic_bytes(data[:HEADER_BYTES])
         safe_name = sanitize_original_filename(filename)
-        asset_id = uuid.uuid7()
-        key = f"u/{user.id}/{asset_id}"
-        await self.storage.put(key, data, mime_type)
-        asset = TemporaryPreview(
-            id=asset_id,
+        preview_id = uuid.uuid7()
+        key = f"u/{user.id}/{preview_id}"
+        await self._storage.put(key, data, mime_type)
+        preview = TemporaryPreview(
+            id=preview_id,
             user_id=user.id,
             original_filename=safe_name,
             mime_type=mime_type,
             size_bytes=len(data),
             storage_key=key,
             status=PreviewStatus.UPLOADED,
-            expires_at=utcnow() + PREVIEW_TTL,
+            expires_at=self._clock() + PREVIEW_TTL,
         )
         try:
-            session.add(asset)
+            session.add(preview)
             await session.flush()
         except Exception:
-            await self._best_effort_delete(key)
+            await self._delete_file(key)
             raise
-        return asset
+        return preview
 
-    async def delete_owned(self, session: AsyncSession, user: User, asset_id: uuid.UUID) -> None:
-        asset = await generation_repo.get_asset_for_user(session, asset_id, user.id)
-        if asset is None:
-            raise NotFoundError("Asset not found.")
-        await self.purge(session, asset)
+    async def claim_for_batch(
+        self, session: AsyncSession, user_id: uuid.UUID, preview_ids: Sequence[uuid.UUID], *, now: datetime
+    ) -> list[TemporaryPreview]:
+        """Return the previews in submitted order, or reject the whole Batch.
 
-    async def purge(self, session: AsyncSession, asset: TemporaryPreview, *, expired: bool = False) -> None:
-        await self._best_effort_delete(asset.storage_key)
-        asset.status = PreviewStatus.EXPIRED if expired else PreviewStatus.DELETED
-        asset.deleted_at = utcnow()
-        await session.flush()
+        Each preview must be the Contributor's own, unexpired, and not yet used by any Item.
+        """
+        ids = list(preview_ids)
+        found = {p.id: p for p in await generation_repo.list_previews_for_user(session, ids, user_id)}
+        available = await generation_repo.available_preview_ids(session, ids, user_id, now=now)
+        used = await generation_repo.preview_ids_used_by_items(session, ids)
+        claimed: dict[uuid.UUID, TemporaryPreview] = {}
+        for preview_id in ids:
+            preview = found.get(preview_id)
+            if preview is None:
+                raise NotFoundError("One of the temporary previews was not found.")
+            name = preview.original_filename
+            if preview_id in claimed:
+                raise DomainValidationError(f"The temporary preview for '{name}' is listed more than once.")
+            if preview_id in used:
+                raise ConflictError(
+                    f"The temporary preview for '{name}' was already used. Please add the file again."
+                )
+            if preview_id not in available:
+                raise ConflictError(f"The temporary preview for '{name}' expired. Please add the file again.")
+            claimed[preview_id] = preview
+        return list(claimed.values())
 
-    async def gc_expired(self, session: AsyncSession) -> int:
-        now = utcnow()
-        rows = await generation_repo.expired_assets(session, now)
-        for asset in rows:
-            await self.purge(session, asset, expired=True)
-        orphans = await self.storage.sweep_orphans(PREVIEW_TTL)
-        return len(rows) + orphans
-
-    async def _best_effort_delete(self, key: str) -> None:
+    async def load(self, storage_key: str | None) -> LoadedPreview | PreviewLoadFailure:
+        """Read and re-verify a preview's bytes for AI inspection."""
+        if not storage_key:
+            return _EXPIRED
         try:
-            await self.storage.delete(key)
+            raw = await self._storage.get(storage_key)
+        except StorageError as exc:
+            return PreviewLoadFailure("storage_error", exc.message)
+        if raw is None:
+            return _EXPIRED
+        if len(raw) > MAX_INLINE_MEDIA_BYTES:
+            return PreviewLoadFailure(
+                "unsupported_media", "The temporary preview exceeds the 10 MB limit for AI inspection."
+            )
+        try:
+            return LoadedPreview(validate_preview_magic_bytes(raw[:HEADER_BYTES]), raw)
+        except DomainValidationError:
+            return PreviewLoadFailure(
+                "unsupported_media", "The temporary preview is not a valid JPEG, PNG, or WEBP image."
+            )
+
+    async def delete_owned(self, session: AsyncSession, user: User, preview_id: uuid.UUID) -> None:
+        preview = await generation_repo.get_preview_for_user(session, preview_id, user.id)
+        if preview is None:
+            raise NotFoundError("Temporary preview not found.")
+        if await generation_repo.preview_has_active_item(session, preview_id):
+            raise ConflictError("This temporary preview is still being processed. Cancel the batch first.")
+        await self._retire_and_commit(session, [preview], PreviewStatus.DELETED)
+
+    async def purge_and_commit(self, session: AsyncSession, preview_id: uuid.UUID) -> None:
+        """Commit the caller's transaction with the preview Purged, then delete its file."""
+        preview = await generation_repo.get_preview(session, preview_id)
+        await self._retire_and_commit(session, [preview] if preview else [], PreviewStatus.DELETED)
+
+    async def expire(self, session: AsyncSession) -> int:
+        """Remove previews past their lifetime, plus files no row accounts for."""
+        rows = await generation_repo.expired_previews(session, self._clock())
+        await self._retire_and_commit(session, rows, PreviewStatus.EXPIRED)
+        return len(rows) + await self._storage.sweep_orphans(PREVIEW_TTL)
+
+    async def _retire_and_commit(
+        self, session: AsyncSession, previews: Sequence[TemporaryPreview], status: PreviewStatus
+    ) -> None:
+        for preview in previews:
+            preview.status = status
+            preview.deleted_at = self._clock()
+        await commit_with_retry(session)
+        for preview in previews:
+            await self._delete_file(preview.storage_key)
+
+    async def _delete_file(self, key: str) -> None:
+        try:
+            await self._storage.delete(key)
         except Exception as exc:
-            log.warning("asset_delete_failed", key=key, error=type(exc).__name__)
+            log.warning("preview_delete_failed", key=key, error=type(exc).__name__)

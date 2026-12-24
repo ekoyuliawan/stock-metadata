@@ -1,28 +1,26 @@
-"""Background batch runner (media loading & ModelDispatcher invocation; delegates lifecycle)."""
+"""Background batch runner (ModelDispatcher invocation; delegates lifecycle and preview reads)."""
 
 import uuid
 from typing import assert_never
 
-from app.core.exceptions import DomainValidationError, StorageError
 from app.domain.batch_lifecycle import ClaimedItem, CompleteItem, FailItem, ItemSettlement
 from app.domain.model_dispatcher import AssetInput, GenerationFailure, GenerationSuccess
-from app.domain.temporary_preview import HEADER_BYTES, MAX_INLINE_MEDIA_BYTES, validate_preview_magic_bytes
 from app.services.batch_lifecycle import BatchLifecycle
 from app.services.model_dispatcher import ModelDispatcher
-from app.services.transit_storage import TransitStorage
+from app.services.temporary_previews import LoadedPreview, PreviewLoadFailure, TemporaryPreviews
 
 
 class BatchProcessor:
     def __init__(
         self,
         batches: BatchLifecycle,
-        storage: TransitStorage,
+        previews: TemporaryPreviews,
         model_dispatcher: ModelDispatcher,
         concurrency: int = 4,
         item_timeout_seconds: float | None = None,
     ) -> None:
         self._batches = batches
-        self._storage = storage
+        self._previews = previews
         self._model_dispatcher = model_dispatcher
         self._concurrency = concurrency
         self._item_timeout_seconds = item_timeout_seconds
@@ -36,29 +34,15 @@ class BatchProcessor:
         )
 
     async def _load_images(self, item: ClaimedItem) -> tuple[list[tuple[str, bytes]], FailItem | None]:
-        if item.asset_id is None:
+        if item.asset_id is None and item.text_input:
             return [], None
-        if not item.storage_key:
-            return [], FailItem("asset_expired", "The uploaded file expired. Please upload it again.")
-        try:
-            raw = await self._storage.get(item.storage_key)
-        except StorageError as exc:
-            return [], FailItem("storage_error", exc.message)
-        if raw is None:
-            return [], FailItem("asset_expired", "The uploaded file expired. Please upload it again.")
-        if len(raw) > MAX_INLINE_MEDIA_BYTES:
-            return [], FailItem(
-                "unsupported_media",
-                "Uploaded optimized asset exceeds the 10 MB inline AI payload limit. Compress or retry.",
-            )
-        try:
-            verified_mime = validate_preview_magic_bytes(raw[:HEADER_BYTES])
-        except DomainValidationError:
-            return [], FailItem(
-                "unsupported_media",
-                "Transit file is not a valid JPEG, PNG, or WEBP optimized asset.",
-            )
-        return [(verified_mime, raw)], None
+        match await self._previews.load(item.storage_key):
+            case PreviewLoadFailure() as failure:
+                return [], FailItem(failure.error_code, failure.message)
+            case LoadedPreview() as preview:
+                return [(preview.mime_type, preview.content)], None
+            case _ as unreachable:
+                assert_never(unreachable)
 
     async def _execute_item(self, item: ClaimedItem) -> ItemSettlement:
         images, load_fail = await self._load_images(item)

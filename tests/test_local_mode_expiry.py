@@ -137,12 +137,12 @@ async def test_local_mode_startup_expires_stale_temporary_previews_and_preserves
             async with app1.state.container.session_factory() as session:
                 contributor = await user_repo.get_user_by_email(session, contributor_email)
                 assert contributor is not None
-                uploaded_row = await generation_repo.get_asset(session, expired_uploaded_id)
+                uploaded_row = await generation_repo.get_preview(session, expired_uploaded_id)
                 assert uploaded_row is not None
                 expired_uploaded_key = uploaded_row.storage_key
                 uploaded_row.expires_at = utcnow() - timedelta(minutes=1)
 
-                fresh_row = await generation_repo.get_asset(session, fresh_uploaded_id)
+                fresh_row = await generation_repo.get_preview(session, fresh_uploaded_id)
                 assert fresh_row is not None
                 fresh_uploaded_key = fresh_row.storage_key
 
@@ -166,9 +166,9 @@ async def test_local_mode_startup_expires_stale_temporary_previews_and_preserves
         assert isinstance(queue, InProcessTaskQueue)
 
         async with app2.state.container.session_factory() as session:
-            expired_uploaded_after = await generation_repo.get_asset(session, expired_uploaded_id)
-            expired_pending_after = await generation_repo.get_asset(session, pending_asset_id)
-            fresh_after = await generation_repo.get_asset(session, fresh_uploaded_id)
+            expired_uploaded_after = await generation_repo.get_preview(session, expired_uploaded_id)
+            expired_pending_after = await generation_repo.get_preview(session, pending_asset_id)
+            fresh_after = await generation_repo.get_preview(session, fresh_uploaded_id)
 
             assert expired_uploaded_after is not None
             assert expired_uploaded_after.status == PreviewStatus.EXPIRED
@@ -281,13 +281,13 @@ async def test_local_mode_watchdog_periodically_expires_temporary_previews(
             async with container.session_factory() as session:
                 contributor = await user_repo.get_user_by_email(session, contributor_email)
                 assert contributor is not None
-                failed_row = await generation_repo.get_asset(session, failed_preview_id)
+                failed_row = await generation_repo.get_preview(session, failed_preview_id)
                 assert failed_row is not None
                 assert failed_row.status == PreviewStatus.UPLOADED
                 failed_preview_key = failed_row.storage_key
                 failed_row.expires_at = utcnow() - timedelta(seconds=10)
 
-                fresh_row = await generation_repo.get_asset(session, fresh_preview_id)
+                fresh_row = await generation_repo.get_preview(session, fresh_preview_id)
                 assert fresh_row is not None
                 fresh_preview_key = fresh_row.storage_key
 
@@ -308,15 +308,15 @@ async def test_local_mode_watchdog_periodically_expires_temporary_previews(
             async with asyncio.timeout(3.0):
                 while True:
                     async with container.session_factory() as session:
-                        row = await generation_repo.get_asset(session, failed_preview_id)
+                        row = await generation_repo.get_preview(session, failed_preview_id)
                         if row is not None and row.status == PreviewStatus.EXPIRED:
                             break
                     await asyncio.sleep(0.01)
 
             async with container.session_factory() as session:
-                expired_uploaded_after = await generation_repo.get_asset(session, failed_preview_id)
-                expired_pending_after = await generation_repo.get_asset(session, pending_asset_id)
-                fresh_after = await generation_repo.get_asset(session, fresh_preview_id)
+                expired_uploaded_after = await generation_repo.get_preview(session, failed_preview_id)
+                expired_pending_after = await generation_repo.get_preview(session, pending_asset_id)
+                fresh_after = await generation_repo.get_preview(session, fresh_preview_id)
 
                 assert expired_uploaded_after is not None
                 assert expired_uploaded_after.status == PreviewStatus.EXPIRED
@@ -415,7 +415,7 @@ async def test_local_mode_expiry_uses_commit_with_retry_and_isolates_errors_from
             lock_asset_id = uuid.UUID(str(uploaded["id"]))
 
         async with container1.session_factory() as session:
-            asset_row = await generation_repo.get_asset(session, lock_asset_id)
+            asset_row = await generation_repo.get_preview(session, lock_asset_id)
             assert asset_row is not None
             lock_asset_key = asset_row.storage_key
             asset_row.expires_at = utcnow() - timedelta(minutes=2)
@@ -451,7 +451,7 @@ async def test_local_mode_expiry_uses_commit_with_retry_and_isolates_errors_from
         assert commit_attempts == 2
         assert await container1.storage.get(lock_asset_key) is None
         async with container1.session_factory() as session:
-            persisted = await generation_repo.get_asset(session, lock_asset_id)
+            persisted = await generation_repo.get_preview(session, lock_asset_id)
             assert persisted is not None
             assert persisted.status == PreviewStatus.EXPIRED
 
@@ -548,7 +548,7 @@ async def test_production_mode_skips_expiry_on_web_startup_and_watchdog(
         async with seed_app.state.container.session_factory() as session:
             contributor = await user_repo.get_user_by_email(session, contributor_email)
             assert contributor is not None
-            uploaded_row = await generation_repo.get_asset(session, uploaded_asset_id)
+            uploaded_row = await generation_repo.get_preview(session, uploaded_asset_id)
             assert uploaded_row is not None
             uploaded_key = uploaded_row.storage_key
             uploaded_row.expires_at = utcnow() - timedelta(minutes=5)
@@ -582,8 +582,8 @@ async def test_production_mode_skips_expiry_on_web_startup_and_watchdog(
 
         # Startup in Production Mode must NOT run Expiry.
         async with container.session_factory() as session:
-            up_after_startup = await generation_repo.get_asset(session, uploaded_asset_id)
-            pend_after_startup = await generation_repo.get_asset(session, pending_asset_id)
+            up_after_startup = await generation_repo.get_preview(session, uploaded_asset_id)
+            pend_after_startup = await generation_repo.get_preview(session, pending_asset_id)
             assert up_after_startup is not None
             assert up_after_startup.status == PreviewStatus.UPLOADED
             assert up_after_startup.deleted_at is None
@@ -620,8 +620,8 @@ async def test_production_mode_skips_expiry_on_web_startup_and_watchdog(
 
         # After a full Production Mode watchdog tick, Expiry still has NOT run.
         async with container.session_factory() as session:
-            up_after_watchdog = await generation_repo.get_asset(session, uploaded_asset_id)
-            pend_after_watchdog = await generation_repo.get_asset(session, pending_asset_id)
+            up_after_watchdog = await generation_repo.get_preview(session, uploaded_asset_id)
+            pend_after_watchdog = await generation_repo.get_preview(session, pending_asset_id)
             assert up_after_watchdog is not None
             assert up_after_watchdog.status == PreviewStatus.UPLOADED
             assert up_after_watchdog.deleted_at is None

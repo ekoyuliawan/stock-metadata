@@ -3,10 +3,10 @@
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any, Final, Literal
 
-from app.models.enums import RUNNING_BATCH_STATUSES, BatchStatus, ItemStatus, PreviewStatus
+from app.models.enums import RUNNING_BATCH_STATUSES, BatchStatus, ItemStatus
 from app.schemas.ai import GeneratedMetadata
 
 STALE_PROCESSING: Final[timedelta] = timedelta(minutes=10)
@@ -88,11 +88,6 @@ def derive_batch_status(tallies: ItemTallies, *, cancel_requested: bool) -> Batc
     if tallies.completed == 0:
         return BatchStatus.FAILED
     return BatchStatus.PARTIAL
-
-
-def is_preview_available(status: str | None, expires_at: datetime | None, *, now: datetime) -> bool:
-    """Return True iff an Temporary Preview is uploaded and unexpired at `now`."""
-    return status == PreviewStatus.UPLOADED and expires_at is not None and expires_at > now
 
 
 def compute_can_regenerate(

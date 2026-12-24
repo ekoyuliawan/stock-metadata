@@ -50,8 +50,8 @@ async def upload_temporary_preview(
     max_mb = await container.previews.max_preview_mb(session)
     data = await _read_bounded_body(request, max_mb)
     filename = unquote(x_original_filename) if x_original_filename else "preview.jpg"
-    asset = await container.previews.store(session, user, filename=filename, data=data)
-    return AssetOut.model_validate(asset)
+    preview = await container.previews.store(session, user, filename=filename, data=data)
+    return AssetOut.model_validate(preview)
 
 
 @router.delete("/{asset_id}", response_model=MessageResponse)
