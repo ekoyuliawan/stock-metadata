@@ -16,6 +16,7 @@ metadata.db*
 .git/
 .gitignore
 .agents/
+.claude/
 AGENTS.md
 CLAUDE.md
 .pytest_cache/

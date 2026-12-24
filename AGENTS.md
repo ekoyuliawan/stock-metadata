@@ -1,7 +1,7 @@
 # Project Agent Instructions — AIdoforyou Stock Metadata
 
 ## Antigravity Harness Adapter
-- Whenever a loaded skill instructs `Call the Skill tool with "<name>"` (or references sibling skills such as `grilling`, `domain-modeling`, `codebase-design`, `tdd`, `code-review`, or `pr`), immediately read its `SKILL.md` (from `.agents/skills/<name>/SKILL.md` in the repo if present, otherwise from `~/.agents/skills/<name>/SKILL.md` or the path listed in your available skills) and follow its instructions in full.
+- Whenever a loaded skill instructs `Call the Skill tool with "<name>"` (or references sibling skills such as `grilling`, `domain-modeling`, `codebase-design`, `tdd`, `code-review`, or `pr`), immediately read its `SKILL.md` (from `.claude/skills/<name>/SKILL.md` in the repo if present, otherwise from `~/.agents/skills/<name>/SKILL.md` or the path listed in your available skills) and follow its instructions in full.
 - Antigravity's built-in `research` subagent is read-only with no network access (use it for codebase walks and `code-review` with inline `git log`/`git diff`); for Matt Pocock's `research` skill (external web/MCP docs + writing Markdown), spawn `invoke_subagent` with `TypeName: "self"`.
 
 ## Delivery Workflow (Issues, Features & Bugfixes)
@@ -20,6 +20,8 @@
 - **Coding standards** (`CODING_STANDARDS.md`): hard invariants for tenant/BYOK security, CAS credit ledger, dual-runtime twins, layer seams, and tests — read before editing `app/`, `alembic/`, or `tests/`, or when reviewing a diff.
 
 ## Agent skills
+
+Matt Pocock's skills are vendored in `.claude/skills/` (source and license: `.claude/skills/THIRD_PARTY_NOTICES.md`). When the user names one (`/implement`, `/to-tickets`, …) and your Skill tool does not offer it, read `.claude/skills/<name>/SKILL.md` and follow it.
 
 ### Issue tracker
 
