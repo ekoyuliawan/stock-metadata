@@ -26,9 +26,8 @@ from app.domain.batch_lifecycle import (
     FailItem,
 )
 from app.domain.catalog_scope import PLATFORM_SCOPE
-from app.models import EphemeralAsset, GenerationItem, User
+from app.models import GenerationItem, TemporaryPreview, User
 from app.models.enums import (
-    AssetStatus,
     BatchStatus,
     CreditReason,
     ExportFormat,
@@ -36,6 +35,7 @@ from app.models.enums import (
     ItemStatus,
     LogCategory,
     PlanSlug,
+    PreviewStatus,
     UserRole,
 )
 from app.repositories import credit_repo, generation_repo, log_repo, provider_repo, user_repo
@@ -45,7 +45,7 @@ from app.schemas.provider import ApiKeyIn
 from app.services.batch_lifecycle import BatchCsvExport, BatchLifecycle
 from app.services.catalog_service import ScopedCatalog
 from app.services.events import InMemoryEventBus
-from app.services.storage_service import AssetService
+from app.services.temporary_previews import TemporaryPreviews
 from app.services.transit_storage import MemoryTransitStorage
 from app.services.turnstile_service import TurnstileService
 from app.worker.queue import InProcessTaskQueue
@@ -119,7 +119,7 @@ async def _lifecycle_harness(
     fake_clock = clock or _FakeClock()
     lifecycle = BatchLifecycle(
         sf,
-        AssetService(storage),
+        TemporaryPreviews(storage),
         events,
         queue,
         TurnstileService(http, settings),
@@ -156,7 +156,7 @@ async def _create_contributor(
         return user.id, flash_model.id
 
 
-async def _seed_uploaded_proxies(
+async def _seed_uploaded_previews(
     sf: async_sessionmaker[AsyncSession],
     storage: MemoryTransitStorage,
     user_id: uuid.UUID,
@@ -171,14 +171,14 @@ async def _seed_uploaded_proxies(
             key = f"u/{user_id}/{aid}"
             await storage.put(key, b"\xff\xd8\xff\xe0", "image/jpeg")
             session.add(
-                EphemeralAsset(
+                TemporaryPreview(
                     id=aid,
                     user_id=user_id,
                     original_filename=name,
                     storage_key=key,
                     mime_type="image/jpeg",
                     size_bytes=4,
-                    status=AssetStatus.UPLOADED,
+                    status=PreviewStatus.UPLOADED,
                     expires_at=now + timedelta(minutes=30),
                 )
             )
@@ -197,12 +197,12 @@ async def _seed_media_batch_with_item_statuses(
     *,
     now: datetime,
 ) -> uuid.UUID:
-    proxies = await _seed_uploaded_proxies(
+    previews = await _seed_uploaded_previews(
         sf, storage, user_id, [f"img_{i}.jpg" for i in range(len(statuses))], now=now
     )
     batch = await lifecycle.submit(
         user_id,
-        BatchCreate(input_mode=InputMode.MEDIA, model_row_id=model_id, asset_ids=[aid for aid, _ in proxies]),
+        BatchCreate(input_mode=InputMode.MEDIA, model_row_id=model_id, asset_ids=[aid for aid, _ in previews]),
     )
     async with sf() as session:
         for item_out, target_status in zip(batch.items, statuses, strict=True):
@@ -259,7 +259,7 @@ def test_domain_surface_and_lifecycle_scaffolding() -> None:
     client = httpx.AsyncClient()
     lifecycle = BatchLifecycle(
         sf,
-        AssetService(storage),
+        TemporaryPreviews(storage),
         InMemoryEventBus(),
         InProcessTaskQueue(),
         TurnstileService(client, settings),
@@ -491,7 +491,7 @@ async def test_concurrent_regenerate_uses_atomic_cas_and_never_refunds_completed
             assert all(tx.reason != CreditReason.GENERATION_REFUND for tx in txs)
 
 
-async def test_retry_and_regenerate_respect_injected_clock_for_proxy_expiry() -> None:
+async def test_retry_and_regenerate_respect_injected_clock_for_preview_expiry() -> None:
     fake_clock = _FakeClock()
     async with _lifecycle_harness(clock=fake_clock) as (sf, storage, _events, _queue, _c, lifecycle):
         alice_id, model_id = await _create_contributor(sf, email="exp@example.com", username="exp_u", credits=20)
@@ -512,10 +512,10 @@ async def test_retry_and_regenerate_respect_injected_clock_for_proxy_expiry() ->
             await lifecycle.regenerate(alice_id, batch_id)
 
 
-async def test_run_batch_completes_purges_proxy_and_emits_post_commit_sse() -> None:
+async def test_run_batch_completes_purges_preview_and_emits_post_commit_sse() -> None:
     async with _lifecycle_harness() as (sf, storage, events, _queue, clock, lifecycle):
         alice_id, model_id = await _create_contributor(sf, email="run_ok@example.com", username="run_ok", credits=10)
-        [(aid, key)] = await _seed_uploaded_proxies(sf, storage, alice_id, ["mug.jpg"], now=clock())
+        [(aid, key)] = await _seed_uploaded_previews(sf, storage, alice_id, ["mug.jpg"], now=clock())
 
         submitted = await lifecycle.submit(
             alice_id,
@@ -557,7 +557,7 @@ async def test_run_batch_completes_purges_proxy_and_emits_post_commit_sse() -> N
         async with sf() as session:
             asset = await generation_repo.get_asset(session, aid)
             assert asset is not None
-            assert asset.status == AssetStatus.DELETED
+            assert asset.status == PreviewStatus.DELETED
             u = await user_repo.get_user(session, alice_id)
             assert u is not None
             assert u.credit_balance == 5
@@ -573,7 +573,7 @@ async def test_run_batch_completes_purges_proxy_and_emits_post_commit_sse() -> N
 async def test_run_batch_unifies_failures_refunds_and_storage_logs() -> None:
     async with _lifecycle_harness() as (sf, storage, _events, _queue, clock, lifecycle):
         alice_id, model_id = await _create_contributor(sf, email="fail4@example.com", username="fail4", credits=30)
-        proxies = await _seed_uploaded_proxies(
+        previews = await _seed_uploaded_previews(
             sf, storage, alice_id, [f"f{idx}.jpg" for idx in range(4)], now=clock()
         )
         submitted = await lifecycle.submit(
@@ -581,7 +581,7 @@ async def test_run_batch_unifies_failures_refunds_and_storage_logs() -> None:
             BatchCreate(
                 input_mode=InputMode.MEDIA,
                 model_row_id=model_id,
-                asset_ids=[aid for aid, _ in proxies],
+                asset_ids=[aid for aid, _ in previews],
             ),
         )
 

@@ -184,7 +184,7 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
         method: 'POST',
         headers: {
           'Content-Type': prepared.mime || 'image/jpeg',
-          'X-Original-Filename': encodeURIComponent(item.file.name || 'proxy.jpg'),
+          'X-Original-Filename': encodeURIComponent(item.file.name || 'preview.jpg'),
         },
         body: prepared.blob,
       });

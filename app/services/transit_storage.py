@@ -11,7 +11,7 @@ from typing import Protocol
 from app.core.config import Settings
 from app.core.exceptions import StorageError
 from app.core.logging import get_logger
-from app.domain.media_proxy import resolve_transit_path
+from app.domain.temporary_preview import resolve_transit_path
 
 log = get_logger("transit_storage")
 
@@ -63,7 +63,7 @@ class LocalTransitStorage:
         except OSError as exc:
             tmp_path.unlink(missing_ok=True)
             log.warning("local_transit_put_failed", error_type=type(exc).__name__)
-            raise StorageError("Failed to store inspection proxy in local transit.") from exc
+            raise StorageError("Failed to store temporary preview in local transit.") from exc
 
     def _get_sync(self, target: Path) -> bytes | None:
         try:
@@ -72,14 +72,14 @@ class LocalTransitStorage:
             return None
         except OSError as exc:
             log.warning("local_transit_get_failed", error_type=type(exc).__name__)
-            raise StorageError("Failed to read inspection proxy from local transit.") from exc
+            raise StorageError("Failed to read temporary preview from local transit.") from exc
 
     def _delete_sync(self, target: Path) -> None:
         try:
             target.unlink(missing_ok=True)
         except OSError as exc:
             log.warning("local_transit_delete_failed", error_type=type(exc).__name__)
-            raise StorageError("Failed to delete inspection proxy from local transit.") from exc
+            raise StorageError("Failed to delete temporary preview from local transit.") from exc
         parent = target.parent
         while parent != self.root:
             try:

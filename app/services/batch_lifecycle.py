@@ -30,23 +30,23 @@ from app.domain.batch_lifecycle import (
     ItemTallies,
     compute_can_regenerate,
     derive_batch_status,
-    is_proxy_available,
+    is_preview_available,
 )
-from app.models import AIModel, AIProvider, EphemeralAsset, GenerationBatch, GenerationItem, User
+from app.models import AIModel, AIProvider, GenerationBatch, GenerationItem, TemporaryPreview, User
 from app.models.enums import (
     RUNNING_BATCH_STATUSES,
-    AssetStatus,
     BatchStatus,
     ExportFormat,
     InputMode,
     ItemStatus,
     LogCategory,
+    PreviewStatus,
 )
 from app.repositories import credit_repo, generation_repo, log_repo, provider_repo, user_repo
 from app.schemas.generation import BatchCreate, BatchOut, ItemOut
 from app.services import batch_events, billing_service, csv_service
 from app.services.events import EventBus
-from app.services.storage_service import AssetService
+from app.services.temporary_previews import TemporaryPreviews
 from app.services.turnstile_service import TurnstileService
 from app.worker.queue import TaskQueue
 
@@ -90,10 +90,10 @@ def _build_batch_out(
     return out
 
 
-def _has_source(item: GenerationItem, asset: EphemeralAsset | None, *, now: datetime) -> bool:
+def _has_source(item: GenerationItem, asset: TemporaryPreview | None, *, now: datetime) -> bool:
     if item.asset_id is None:
         return bool(item.text_input)
-    return asset is not None and is_proxy_available(asset.status, asset.expires_at, now=now)
+    return asset is not None and is_preview_available(asset.status, asset.expires_at, now=now)
 
 
 class BatchLifecycle:
@@ -102,7 +102,7 @@ class BatchLifecycle:
     def __init__(
         self,
         session_factory: SessionFactory,
-        assets: AssetService,
+        assets: TemporaryPreviews,
         events: EventBus,
         queue: TaskQueue,
         turnstile: TurnstileService,
@@ -110,7 +110,7 @@ class BatchLifecycle:
         clock: Clock = utcnow,
     ) -> None:
         self._sf = session_factory
-        self._assets = assets
+        self._previews = assets
         self._events = events
         self._queue = queue
         self._turnstile = turnstile
@@ -215,7 +215,7 @@ class BatchLifecycle:
             cfg = await provider_repo.get_settings_row(session)
             model, _provider, access = await self._resolve_model(session, user, payload.model_row_id)
 
-            assets: list[EphemeralAsset] = []
+            assets: list[TemporaryPreview] = []
             if payload.input_mode == InputMode.MEDIA:
                 if len(payload.asset_ids) > cfg.max_bulk_files:
                     raise DomainValidationError(
@@ -230,10 +230,10 @@ class BatchLifecycle:
                 for asset_id in payload.asset_ids:
                     asset = found.get(asset_id)
                     if asset is None:
-                        raise NotFoundError("One of the Inspection Proxies was not found.")
-                    if asset.status != AssetStatus.UPLOADED:
+                        raise NotFoundError("One of the Temporary Previews was not found.")
+                    if asset.status != PreviewStatus.UPLOADED:
                         raise ConflictError(
-                            f"Inspection Proxy '{asset.original_filename}' is not ready."
+                            f"Temporary Preview '{asset.original_filename}' is not ready."
                         )
                     assets.append(asset)
             total = len(assets) if payload.input_mode == InputMode.MEDIA else 1
@@ -405,7 +405,7 @@ class BatchLifecycle:
             eligible = await self._eligible_items_with_source(session, user.id, failed, now=now)
             if not eligible:
                 raise ConflictError(
-                    "No failed Items can be retried because their Inspection Proxies are no longer in Transit."
+                    "No failed Items can be retried because their Temporary Previews are no longer in Transit."
                 )
             detail = await self._requeue(
                 session,
@@ -442,7 +442,7 @@ class BatchLifecycle:
             items = await self._eligible_items_with_source(session, user.id, all_items, now=now)
             if not items:
                 raise ConflictError(
-                    "Inspection Proxies were purged or expired from Transit. Submit the Assets again to regenerate."
+                    "Temporary Previews were purged or expired from Transit. Submit the Assets again to regenerate."
                 )
             detail = await self._requeue(
                 session,
@@ -679,7 +679,7 @@ class BatchLifecycle:
         if not won:
             return False
         if asset_id is not None and (asset := await generation_repo.get_asset(session, asset_id)) is not None:
-            await self._assets.purge(session, asset)
+            await self._previews.purge(session, asset)
         return True
 
     async def _settle_item(

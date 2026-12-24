@@ -47,7 +47,7 @@ async def process_batch_job(batch_id: str, context: TaskiqContext = _TASKIQ_CONT
 async def cleanup_expired_assets(context: TaskiqContext = _TASKIQ_CONTEXT) -> int:
     container: Container = context.state.container
     async with container.session_factory() as session:
-        count: int = await container.assets.gc_expired(session)
+        count: int = await container.previews.gc_expired(session)
         await session.commit()
     if count:
         log.info("expired_assets_purged", count=count)

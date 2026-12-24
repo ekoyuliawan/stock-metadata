@@ -48,7 +48,7 @@ class ThinkingLevel(StrEnum):
     HIGH = "high"
 
 
-class AssetStatus(StrEnum):
+class PreviewStatus(StrEnum):
     PENDING = "pending"
     UPLOADED = "uploaded"
     DELETED = "deleted"

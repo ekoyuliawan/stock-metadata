@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Final, Literal
 
-from app.models.enums import RUNNING_BATCH_STATUSES, AssetStatus, BatchStatus, ItemStatus
+from app.models.enums import RUNNING_BATCH_STATUSES, BatchStatus, ItemStatus, PreviewStatus
 from app.schemas.ai import GeneratedMetadata
 
 STALE_PROCESSING: Final[timedelta] = timedelta(minutes=10)
@@ -90,9 +90,9 @@ def derive_batch_status(tallies: ItemTallies, *, cancel_requested: bool) -> Batc
     return BatchStatus.PARTIAL
 
 
-def is_proxy_available(status: str | None, expires_at: datetime | None, *, now: datetime) -> bool:
-    """Return True iff an Inspection Proxy is uploaded and unexpired at `now`."""
-    return status == AssetStatus.UPLOADED and expires_at is not None and expires_at > now
+def is_preview_available(status: str | None, expires_at: datetime | None, *, now: datetime) -> bool:
+    """Return True iff an Temporary Preview is uploaded and unexpired at `now`."""
+    return status == PreviewStatus.UPLOADED and expires_at is not None and expires_at > now
 
 
 def compute_can_regenerate(

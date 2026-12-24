@@ -10,7 +10,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base, TimestampMixin, UUIDv7PrimaryKeyMixin
 
 
-class EphemeralAsset(UUIDv7PrimaryKeyMixin, TimestampMixin, Base):
+class TemporaryPreview(UUIDv7PrimaryKeyMixin, TimestampMixin, Base):
     """Metadata of a temporary object-storage upload. The object is purged after processing."""
 
     __tablename__ = "ephemeral_assets"

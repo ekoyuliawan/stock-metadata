@@ -248,7 +248,7 @@
           </div>
           <p class="text-[13px] ds-muted ds-mono mt-1.5" x-text="`${activeBatch?.completed_items || 0} completed · ${activeBatch?.failed_items || 0} failed · ${activeBatch?.canceled_items || 0} canceled (of ${activeBatch?.total_items || 0})`"></p>
           <p x-show="showPurgedMediaNote()" x-cloak class="text-[12.5px] ds-muted mt-1">
-            Inspection proxies were purged for privacy after processing. Start a <span class="font-semibold text-[var(--text-primary)]">New Batch</span> to re-run these assets.
+            Your temporary previews were removed for privacy after processing. Start a <span class="font-semibold text-[var(--text-primary)]">New Batch</span> to re-run these assets.
           </p>
         </div>
         <div class="flex flex-wrap items-center gap-2.5">
@@ -423,7 +423,7 @@
       </div>
       <div x-show="isPartialRegenerate()" x-cloak class="ds-inset px-3.5 py-2.5 text-[12.5px] ds-muted" role="status">
         Only <span class="ds-mono font-semibold text-[var(--text-primary)]" x-text="activeBatch?.regenerable_items || 0"></span> of
-        <span class="ds-mono font-semibold text-[var(--text-primary)]" x-text="activeBatch?.total_items || 0"></span> items still have inspection proxies available; completed or expired items will be skipped.
+        <span class="ds-mono font-semibold text-[var(--text-primary)]" x-text="activeBatch?.total_items || 0"></span> items still have temporary previews available; completed or expired items will be skipped.
       </div>
       <div class="ds-field">
         <label for="regenerate-model-select" class="ds-label">Model</label>

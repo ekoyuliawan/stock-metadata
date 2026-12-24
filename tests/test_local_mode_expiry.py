@@ -1,4 +1,4 @@
-"""Behavioral tests for Local Mode Inspection Proxy Expiry sweeps (#2)."""
+"""Behavioral tests for Local Mode Temporary Preview Expiry sweeps (#2)."""
 
 import asyncio
 import contextlib
@@ -21,10 +21,10 @@ from app.core.exceptions import StorageError
 from app.db.base import utcnow
 from app.domain.batch_lifecycle import STALE_PROCESSING
 from app.domain.catalog_scope import PLATFORM_SCOPE
-from app.domain.media_proxy import PROXY_TTL
+from app.domain.temporary_preview import PREVIEW_TTL
 from app.main import create_app
-from app.models import EphemeralAsset, GenerationBatch, GenerationItem
-from app.models.enums import AssetStatus, BatchStatus, InputMode, ItemStatus, KeySource
+from app.models import GenerationBatch, GenerationItem, TemporaryPreview
+from app.models.enums import BatchStatus, InputMode, ItemStatus, KeySource, PreviewStatus
 from app.repositories import credit_repo, generation_repo, user_repo
 from app.schemas.provider import ApiKeyIn, ProviderUpdate
 from app.services.catalog_service import ScopedCatalog
@@ -60,7 +60,7 @@ async def _configure_platform_gemini_key(app: FastAPI) -> None:
         await session.commit()
 
 
-async def _upload_inspection_proxy(
+async def _upload_temporary_preview(
     client: httpx.AsyncClient, headers: dict[str, str], filename: str
 ) -> dict[str, object]:
     res = await client.post(
@@ -72,7 +72,7 @@ async def _upload_inspection_proxy(
     return dict(res.json())
 
 
-async def _seed_expired_pending_proxy(
+async def _seed_expired_pending_preview(
     app: FastAPI,
     session: AsyncSession,
     *,
@@ -84,14 +84,14 @@ async def _seed_expired_pending_proxy(
     storage_key = f"u/{user_id}/{asset_id}"
     await app.state.container.storage.put(storage_key, VALID_PNG_BYTES, "image/png")
     session.add(
-        EphemeralAsset(
+        TemporaryPreview(
             id=asset_id,
             user_id=user_id,
             original_filename=filename,
             mime_type="image/png",
             size_bytes=len(VALID_PNG_BYTES),
             storage_key=storage_key,
-            status=AssetStatus.PENDING,
+            status=PreviewStatus.PENDING,
             expires_at=utcnow() - expired_by,
         )
     )
@@ -104,12 +104,12 @@ def _write_orphan_file(transit_dir: Path, filename: str, *, stale: bool) -> Path
     path = orphan_dir / filename
     path.write_bytes(VALID_PNG_BYTES)
     if stale:
-        old_mtime = time.time() - (PROXY_TTL.total_seconds() + 120)
+        old_mtime = time.time() - (PREVIEW_TTL.total_seconds() + 120)
         os.utime(path, (old_mtime, old_mtime))
     return path
 
 
-async def test_local_mode_startup_expires_stale_inspection_proxies_and_preserves_fresh_ones(
+async def test_local_mode_startup_expires_stale_temporary_previews_and_preserves_fresh_ones(
     tmp_path: Path,
 ) -> None:
     db_path = tmp_path / "startup.db"
@@ -119,7 +119,7 @@ async def test_local_mode_startup_expires_stale_inspection_proxies_and_preserves
 
     contributor_email = "startup_expiry@test.example"
 
-    # Session 1: upload Inspection Proxies and leave expired rows + orphan files in Transit.
+    # Session 1: upload Temporary Previews and leave expired rows + orphan files in Transit.
     app1 = create_app(settings)
     async with app1.router.lifespan_context(app1):
         await _configure_platform_gemini_key(app1)
@@ -128,8 +128,8 @@ async def test_local_mode_startup_expires_stale_inspection_proxies_and_preserves
             headers = await register_contributor(
                 client1, email=contributor_email, username="startup_expiry_contrib"
             )
-            expired_uploaded = await _upload_inspection_proxy(client1, headers, "expired_uploaded.png")
-            fresh_uploaded = await _upload_inspection_proxy(client1, headers, "fresh_uploaded.png")
+            expired_uploaded = await _upload_temporary_preview(client1, headers, "expired_uploaded.png")
+            fresh_uploaded = await _upload_temporary_preview(client1, headers, "fresh_uploaded.png")
 
             expired_uploaded_id = uuid.UUID(str(expired_uploaded["id"]))
             fresh_uploaded_id = uuid.UUID(str(fresh_uploaded["id"]))
@@ -146,7 +146,7 @@ async def test_local_mode_startup_expires_stale_inspection_proxies_and_preserves
                 assert fresh_row is not None
                 fresh_uploaded_key = fresh_row.storage_key
 
-                pending_asset_id, pending_key = await _seed_expired_pending_proxy(
+                pending_asset_id, pending_key = await _seed_expired_pending_preview(
                     app1,
                     session,
                     user_id=contributor.id,
@@ -158,7 +158,7 @@ async def test_local_mode_startup_expires_stale_inspection_proxies_and_preserves
             stale_orphan = _write_orphan_file(transit_dir, "stale_orphan.png", stale=True)
             fresh_orphan = _write_orphan_file(transit_dir, "fresh_orphan.png", stale=False)
 
-    # Session 2: Local Mode startup immediately sweeps expired Inspection Proxies & stale orphans.
+    # Session 2: Local Mode startup immediately sweeps expired Temporary Previews & stale orphans.
     app2 = create_app(settings)
     async with app2.router.lifespan_context(app2):
         install_fake_adapter(app2, FakeProviderAdapter(fail=False))
@@ -171,15 +171,15 @@ async def test_local_mode_startup_expires_stale_inspection_proxies_and_preserves
             fresh_after = await generation_repo.get_asset(session, fresh_uploaded_id)
 
             assert expired_uploaded_after is not None
-            assert expired_uploaded_after.status == AssetStatus.EXPIRED
+            assert expired_uploaded_after.status == PreviewStatus.EXPIRED
             assert expired_uploaded_after.deleted_at is not None
 
             assert expired_pending_after is not None
-            assert expired_pending_after.status == AssetStatus.EXPIRED
+            assert expired_pending_after.status == PreviewStatus.EXPIRED
             assert expired_pending_after.deleted_at is not None
 
             assert fresh_after is not None
-            assert fresh_after.status == AssetStatus.UPLOADED
+            assert fresh_after.status == PreviewStatus.UPLOADED
             assert fresh_after.deleted_at is None
 
         assert await app2.state.container.storage.get(expired_uploaded_key) is None
@@ -227,7 +227,7 @@ async def test_local_mode_startup_expires_stale_inspection_proxies_and_preserves
             assert batch_detail.json()["items"][0]["status"] == "completed"
 
 
-async def test_local_mode_watchdog_periodically_expires_inspection_proxies(
+async def test_local_mode_watchdog_periodically_expires_temporary_previews(
     tmp_path: Path,
 ) -> None:
     db_path = tmp_path / "watchdog.db"
@@ -252,10 +252,10 @@ async def test_local_mode_watchdog_periodically_expires_inspection_proxies(
             headers = await register_contributor(
                 client, email=contributor_email, username="watchdog_expiry_contrib"
             )
-            failed_proxy = await _upload_inspection_proxy(client, headers, "failed_item_proxy.png")
-            fresh_proxy = await _upload_inspection_proxy(client, headers, "fresh_proxy.png")
-            failed_proxy_id = uuid.UUID(str(failed_proxy["id"]))
-            fresh_proxy_id = uuid.UUID(str(fresh_proxy["id"]))
+            failed_preview = await _upload_temporary_preview(client, headers, "failed_item_preview.png")
+            fresh_preview = await _upload_temporary_preview(client, headers, "fresh_preview.png")
+            failed_preview_id = uuid.UUID(str(failed_preview["id"]))
+            fresh_preview_id = uuid.UUID(str(fresh_preview["id"]))
 
             cfg_res = await client.get("/api/v1/config/public", headers=headers)
             assert cfg_res.status_code == 200, cfg_res.text
@@ -263,35 +263,35 @@ async def test_local_mode_watchdog_periodically_expires_inspection_proxies(
                 m for m in cfg_res.json()["models"] if m["platform"] is True and m["tier"] == "lite"
             )
 
-            # Submit a media Batch that fails so its Inspection Proxy remains in Transit for Retry.
+            # Submit a media Batch that fails so its Temporary Preview remains in Transit for Retry.
             batch_res = await client.post(
                 "/api/v1/batches",
                 headers=headers,
                 json={
                     "input_mode": "media",
                     "model_row_id": lite_model["id"],
-                    "asset_ids": [str(failed_proxy_id)],
+                    "asset_ids": [str(failed_preview_id)],
                 },
             )
             assert batch_res.status_code == 201, batch_res.text
             failed_batch_id = batch_res.json()["id"]
             await queue.drain()
 
-            # Simulate 30 minutes elapsing for the failed proxy + add an expired PENDING proxy & stale orphan.
+            # Simulate 30 minutes elapsing for the failed preview + add an expired PENDING preview & stale orphan.
             async with container.session_factory() as session:
                 contributor = await user_repo.get_user_by_email(session, contributor_email)
                 assert contributor is not None
-                failed_row = await generation_repo.get_asset(session, failed_proxy_id)
+                failed_row = await generation_repo.get_asset(session, failed_preview_id)
                 assert failed_row is not None
-                assert failed_row.status == AssetStatus.UPLOADED
-                failed_proxy_key = failed_row.storage_key
+                assert failed_row.status == PreviewStatus.UPLOADED
+                failed_preview_key = failed_row.storage_key
                 failed_row.expires_at = utcnow() - timedelta(seconds=10)
 
-                fresh_row = await generation_repo.get_asset(session, fresh_proxy_id)
+                fresh_row = await generation_repo.get_asset(session, fresh_preview_id)
                 assert fresh_row is not None
-                fresh_proxy_key = fresh_row.storage_key
+                fresh_preview_key = fresh_row.storage_key
 
-                pending_asset_id, pending_key = await _seed_expired_pending_proxy(
+                pending_asset_id, pending_key = await _seed_expired_pending_preview(
                     app,
                     session,
                     user_id=contributor.id,
@@ -308,35 +308,35 @@ async def test_local_mode_watchdog_periodically_expires_inspection_proxies(
             async with asyncio.timeout(3.0):
                 while True:
                     async with container.session_factory() as session:
-                        row = await generation_repo.get_asset(session, failed_proxy_id)
-                        if row is not None and row.status == AssetStatus.EXPIRED:
+                        row = await generation_repo.get_asset(session, failed_preview_id)
+                        if row is not None and row.status == PreviewStatus.EXPIRED:
                             break
                     await asyncio.sleep(0.01)
 
             async with container.session_factory() as session:
-                expired_uploaded_after = await generation_repo.get_asset(session, failed_proxy_id)
+                expired_uploaded_after = await generation_repo.get_asset(session, failed_preview_id)
                 expired_pending_after = await generation_repo.get_asset(session, pending_asset_id)
-                fresh_after = await generation_repo.get_asset(session, fresh_proxy_id)
+                fresh_after = await generation_repo.get_asset(session, fresh_preview_id)
 
                 assert expired_uploaded_after is not None
-                assert expired_uploaded_after.status == AssetStatus.EXPIRED
+                assert expired_uploaded_after.status == PreviewStatus.EXPIRED
                 assert expired_uploaded_after.deleted_at is not None
 
                 assert expired_pending_after is not None
-                assert expired_pending_after.status == AssetStatus.EXPIRED
+                assert expired_pending_after.status == PreviewStatus.EXPIRED
                 assert expired_pending_after.deleted_at is not None
 
                 assert fresh_after is not None
-                assert fresh_after.status == AssetStatus.UPLOADED
+                assert fresh_after.status == PreviewStatus.UPLOADED
                 assert fresh_after.deleted_at is None
 
-            assert await container.storage.get(failed_proxy_key) is None
+            assert await container.storage.get(failed_preview_key) is None
             assert await container.storage.get(pending_key) is None
-            assert await container.storage.get(fresh_proxy_key) == VALID_PNG_BYTES
+            assert await container.storage.get(fresh_preview_key) == VALID_PNG_BYTES
             assert not stale_orphan.exists()
             assert fresh_orphan.exists()
 
-            # Retrying the failed Batch is now rejected (409) because the Inspection Proxy underwent Expiry.
+            # Retrying the failed Batch is now rejected (409) because the Temporary Preview underwent Expiry.
             fake_adapter.fail = False
             retry_res = await client.post(
                 f"/api/v1/batches/{failed_batch_id}/retry-failed",
@@ -411,7 +411,7 @@ async def test_local_mode_expiry_uses_commit_with_retry_and_isolates_errors_from
             headers = await register_contributor(
                 client1, email=contributor_email, username="resilience_contrib"
             )
-            uploaded = await _upload_inspection_proxy(client1, headers, "lock_retry_proxy.png")
+            uploaded = await _upload_temporary_preview(client1, headers, "lock_retry_preview.png")
             lock_asset_id = uuid.UUID(str(uploaded["id"]))
 
         async with container1.session_factory() as session:
@@ -444,7 +444,7 @@ async def test_local_mode_expiry_uses_commit_with_retry_and_isolates_errors_from
                 yield session
 
         container1.session_factory = _flaky_commit_session
-        expired_count = await container1.expire_inspection_proxies()
+        expired_count = await container1.expire_temporary_previews()
         container1.session_factory = real_session_factory
 
         assert expired_count >= 1
@@ -453,7 +453,7 @@ async def test_local_mode_expiry_uses_commit_with_retry_and_isolates_errors_from
         async with container1.session_factory() as session:
             persisted = await generation_repo.get_asset(session, lock_asset_id)
             assert persisted is not None
-            assert persisted.status == AssetStatus.EXPIRED
+            assert persisted.status == PreviewStatus.EXPIRED
 
             contributor = await user_repo.get_user_by_email(session, contributor_email)
             assert contributor is not None
@@ -534,7 +534,7 @@ async def test_production_mode_skips_expiry_on_web_startup_and_watchdog(
 
     contributor_email = "prod_mode_expiry@test.example"
 
-    # Seed expired Inspection Proxies, a stale orphan file, and a stale in-flight Item.
+    # Seed expired Temporary Previews, a stale orphan file, and a stale in-flight Item.
     seed_app = create_app(local_seed_settings)
     async with seed_app.router.lifespan_context(seed_app):
         transport = httpx.ASGITransport(app=seed_app)
@@ -542,7 +542,7 @@ async def test_production_mode_skips_expiry_on_web_startup_and_watchdog(
             headers = await register_contributor(
                 client, email=contributor_email, username="prod_mode_contrib"
             )
-            uploaded = await _upload_inspection_proxy(client, headers, "prod_expired_uploaded.png")
+            uploaded = await _upload_temporary_preview(client, headers, "prod_expired_uploaded.png")
             uploaded_asset_id = uuid.UUID(str(uploaded["id"]))
 
         async with seed_app.state.container.session_factory() as session:
@@ -553,7 +553,7 @@ async def test_production_mode_skips_expiry_on_web_startup_and_watchdog(
             uploaded_key = uploaded_row.storage_key
             uploaded_row.expires_at = utcnow() - timedelta(minutes=5)
 
-            pending_asset_id, pending_key = await _seed_expired_pending_proxy(
+            pending_asset_id, pending_key = await _seed_expired_pending_preview(
                 seed_app,
                 session,
                 user_id=contributor.id,
@@ -585,10 +585,10 @@ async def test_production_mode_skips_expiry_on_web_startup_and_watchdog(
             up_after_startup = await generation_repo.get_asset(session, uploaded_asset_id)
             pend_after_startup = await generation_repo.get_asset(session, pending_asset_id)
             assert up_after_startup is not None
-            assert up_after_startup.status == AssetStatus.UPLOADED
+            assert up_after_startup.status == PreviewStatus.UPLOADED
             assert up_after_startup.deleted_at is None
             assert pend_after_startup is not None
-            assert pend_after_startup.status == AssetStatus.PENDING
+            assert pend_after_startup.status == PreviewStatus.PENDING
             assert pend_after_startup.deleted_at is None
         assert await container.storage.get(uploaded_key) == VALID_PNG_BYTES
         assert await container.storage.get(pending_key) == VALID_PNG_BYTES
@@ -623,13 +623,13 @@ async def test_production_mode_skips_expiry_on_web_startup_and_watchdog(
             up_after_watchdog = await generation_repo.get_asset(session, uploaded_asset_id)
             pend_after_watchdog = await generation_repo.get_asset(session, pending_asset_id)
             assert up_after_watchdog is not None
-            assert up_after_watchdog.status == AssetStatus.UPLOADED
+            assert up_after_watchdog.status == PreviewStatus.UPLOADED
             assert up_after_watchdog.deleted_at is None
             assert pend_after_watchdog is not None
-            assert pend_after_watchdog.status == AssetStatus.PENDING
+            assert pend_after_watchdog.status == PreviewStatus.PENDING
             assert pend_after_watchdog.deleted_at is None
         assert await container.storage.get(uploaded_key) == VALID_PNG_BYTES
         assert await container.storage.get(pending_key) == VALID_PNG_BYTES
         assert stale_orphan.exists()
 
-        assert await container.expire_inspection_proxies() == 0
+        assert await container.expire_temporary_previews() == 0

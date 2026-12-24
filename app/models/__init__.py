@@ -1,6 +1,6 @@
 """Import every model so metadata is complete for Alembic and create_all."""
 
-from app.models.generation import EphemeralAsset, GenerationBatch, GenerationItem, SystemErrorLog
+from app.models.generation import GenerationBatch, GenerationItem, SystemErrorLog, TemporaryPreview
 from app.models.provider import AIModel, AIProvider, AppSettings, PromptModule, ProviderApiKey
 from app.models.user import (
     ContextPreset,
@@ -18,7 +18,6 @@ __all__ = [
     "AppSettings",
     "ContextPreset",
     "CreditTransaction",
-    "EphemeralAsset",
     "GenerationBatch",
     "GenerationItem",
     "PasswordResetToken",
@@ -27,6 +26,7 @@ __all__ = [
     "ProviderApiKey",
     "Subscription",
     "SystemErrorLog",
+    "TemporaryPreview",
     "User",
     "UserSession",
 ]

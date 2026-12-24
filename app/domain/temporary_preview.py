@@ -1,4 +1,4 @@
-"""Pure media inspection proxy policy, magic-byte sniffing, and transit path invariants."""
+"""Pure media temporary preview policy, magic-byte sniffing, and transit path invariants."""
 
 import re
 from datetime import timedelta
@@ -8,7 +8,7 @@ from typing import Final
 
 from app.core.exceptions import DomainValidationError, StorageError
 
-ALLOWED_PROXY_MIME_TYPES: Final[frozenset[str]] = frozenset(
+ALLOWED_PREVIEW_MIME_TYPES: Final[frozenset[str]] = frozenset(
     {
         "image/jpeg",
         "image/png",
@@ -16,10 +16,10 @@ ALLOWED_PROXY_MIME_TYPES: Final[frozenset[str]] = frozenset(
     }
 )
 
-DEFAULT_MAX_PROXY_MB: Final[int] = 5
-MAX_PROXY_UPLOAD_MB_CAP: Final[int] = 10
-MAX_INLINE_MEDIA_BYTES: Final[int] = MAX_PROXY_UPLOAD_MB_CAP * 1024 * 1024
-PROXY_TTL: Final[timedelta] = timedelta(minutes=30)
+DEFAULT_MAX_PREVIEW_MB: Final[int] = 5
+MAX_PREVIEW_UPLOAD_MB_CAP: Final[int] = 10
+MAX_INLINE_MEDIA_BYTES: Final[int] = MAX_PREVIEW_UPLOAD_MB_CAP * 1024 * 1024
+PREVIEW_TTL: Final[timedelta] = timedelta(minutes=30)
 HEADER_BYTES: Final[int] = 64
 
 VIDEO_EXTENSIONS: Final[frozenset[str]] = frozenset({".mp4", ".mov", ".webm"})
@@ -50,11 +50,11 @@ def infer_source_media_kind(original_filename: str | None, *, has_image: bool = 
 _UNSAFE_FILENAME_CHARS = re.compile(r"[^\w.\- ()\[\]]+")
 
 
-def clamp_proxy_limit_mb(configured_mb: int | None) -> int:
+def clamp_preview_limit_mb(configured_mb: int | None) -> int:
     """Enforce the strict 1..10 MB ceiling regardless of legacy DB seed values."""
     if configured_mb is None:
-        return DEFAULT_MAX_PROXY_MB
-    return max(1, min(int(configured_mb), MAX_PROXY_UPLOAD_MB_CAP))
+        return DEFAULT_MAX_PREVIEW_MB
+    return max(1, min(int(configured_mb), MAX_PREVIEW_UPLOAD_MB_CAP))
 
 
 def sanitize_original_filename(raw: str | None) -> str:
@@ -62,11 +62,11 @@ def sanitize_original_filename(raw: str | None) -> str:
     candidate = (raw or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
     cleaned = _UNSAFE_FILENAME_CHARS.sub("_", candidate).strip(" .")
     if not cleaned:
-        return "proxy.jpg"
+        return "preview.jpg"
     return cleaned[:200]
 
 
-def validate_proxy_magic_bytes(header: bytes) -> str:
+def validate_preview_magic_bytes(header: bytes) -> str:
     """Identify and allow only real JPEG, PNG, or WEBP raster byte headers."""
     if header.startswith(b"\xff\xd8\xff"):
         return "image/jpeg"
@@ -76,7 +76,7 @@ def validate_proxy_magic_bytes(header: bytes) -> str:
         return "image/webp"
     raise DomainValidationError(
         "Optimized asset must be a valid JPEG, PNG, or WEBP image.",
-        details={"reason": "invalid_proxy_magic_bytes"},
+        details={"reason": "invalid_preview_magic_bytes"},
     )
 
 

@@ -13,7 +13,7 @@
   ]);
   const SUPPORTED_EXT_RE = /\.(jpe?g|png|webp|svg|mp4|mov|webm)$/i;
   const VIDEO_EXT_RE = /\.(mp4|mov|webm)$/i;
-  const PROXY_PASSES = [
+  const PREVIEW_PASSES = [
     { maxDim: 1600, quality: 0.84 },
     { maxDim: 1280, quality: 0.75 },
     { maxDim: 1024, quality: 0.65 },
@@ -88,7 +88,7 @@
 
   async function _encodeSourceStepDown(source, srcW, srcH, maxBytes, mode) {
     const maxSource = Math.max(srcW, srcH, 1);
-    for (const pass of PROXY_PASSES) {
+    for (const pass of PREVIEW_PASSES) {
       const scale = Math.min(1, pass.maxDim / maxSource);
       const w = Math.max(1, Math.round(srcW * scale));
       const h = Math.max(1, Math.round(srcH * scale));
@@ -118,7 +118,7 @@
     });
   }
 
-  async function _rasterizeSvgProxy(file, maxBytes) {
+  async function _rasterizeSvgPreview(file, maxBytes) {
     const svgText = await file.text();
     if (!/<svg[\s>]/i.test(svgText)) {
       throw new Error('SVG file is malformed or unreadable in the browser.');
@@ -176,7 +176,7 @@
         mode: 'worker',
       };
     }
-    if (res.reason === 'proxy_too_large') {
+    if (res.reason === 'preview_too_large') {
       throw new Error(res.error || 'Optimized asset exceeds server limit.');
     }
     return null;
@@ -324,7 +324,7 @@
     throw new Error(`Optimized video exceeds the ${limitMb} MB server limit.`);
   }
 
-  async function _createVideoStoryboardProxy(file, maxBytes) {
+  async function _createVideoStoryboardPreview(file, maxBytes) {
     const video = document.createElement('video');
     video.preload = 'auto';
     video.muted = true;
@@ -358,10 +358,10 @@
     const maxMb = Number(opts.maxMb) > 0 ? Number(opts.maxMb) : 5;
     const maxBytes = maxMb * 1024 * 1024;
     if (_isVideo(file)) {
-      return _createVideoStoryboardProxy(file, maxBytes);
+      return _createVideoStoryboardPreview(file, maxBytes);
     }
     if (_isSvg(file)) {
-      return _rasterizeSvgProxy(file, maxBytes);
+      return _rasterizeSvgPreview(file, maxBytes);
     }
     const workerOut = await _compressRasterWithWorker(file, maxBytes);
     if (workerOut) return workerOut;

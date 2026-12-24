@@ -5,8 +5,8 @@ from typing import assert_never
 
 from app.core.exceptions import DomainValidationError, StorageError
 from app.domain.batch_lifecycle import ClaimedItem, CompleteItem, FailItem, ItemSettlement
-from app.domain.media_proxy import HEADER_BYTES, MAX_INLINE_MEDIA_BYTES, validate_proxy_magic_bytes
 from app.domain.model_dispatcher import AssetInput, GenerationFailure, GenerationSuccess
+from app.domain.temporary_preview import HEADER_BYTES, MAX_INLINE_MEDIA_BYTES, validate_preview_magic_bytes
 from app.services.batch_lifecycle import BatchLifecycle
 from app.services.model_dispatcher import ModelDispatcher
 from app.services.transit_storage import TransitStorage
@@ -52,7 +52,7 @@ class BatchProcessor:
                 "Uploaded optimized asset exceeds the 10 MB inline AI payload limit. Compress or retry.",
             )
         try:
-            verified_mime = validate_proxy_magic_bytes(raw[:HEADER_BYTES])
+            verified_mime = validate_preview_magic_bytes(raw[:HEADER_BYTES])
         except DomainValidationError:
             return [], FailItem(
                 "unsupported_media",

@@ -1,4 +1,4 @@
-"""Behavioral tests for Regenerate eligibility, Inspection Proxy expiry, and Workspace UX (#1)."""
+"""Behavioral tests for Regenerate eligibility, Temporary Preview expiry, and Workspace UX (#1)."""
 
 import asyncio
 import uuid
@@ -10,10 +10,10 @@ from fastapi import FastAPI
 from sqlalchemy import event
 
 from app.db.base import utcnow
-from app.domain.batch_lifecycle import compute_can_regenerate, is_proxy_available
+from app.domain.batch_lifecycle import compute_can_regenerate, is_preview_available
 from app.domain.catalog_scope import PLATFORM_SCOPE
 from app.domain.model_dispatcher import InferenceSpec, VerifiedEndpoint
-from app.models.enums import AssetStatus, BatchStatus, ModelTier
+from app.models.enums import BatchStatus, ModelTier, PreviewStatus
 from app.repositories import generation_repo
 from app.services.ai_adapters.base import AdapterError
 from app.services.catalog_service import ScopedCatalog
@@ -59,7 +59,7 @@ async def _pick_lite_model_id(app: FastAPI) -> str:
         return str(lite.id)
 
 
-async def _upload_proxy(
+async def _upload_preview(
     client: httpx.AsyncClient, headers: dict[str, str], filename: str
 ) -> dict[str, Any]:
     res = await client.post(
@@ -71,18 +71,18 @@ async def _upload_proxy(
     return dict(res.json())
 
 
-def test_domain_proxy_availability_and_can_regenerate_rules() -> None:
+def test_domain_preview_availability_and_can_regenerate_rules() -> None:
     now = datetime(2026, 12, 16, 12, 0, 0, tzinfo=UTC)
 
     # Exact expiry boundary (expires_at <= now) is ineligible.
-    assert is_proxy_available(AssetStatus.UPLOADED, now + timedelta(seconds=1), now=now) is True
-    assert is_proxy_available(AssetStatus.UPLOADED, now, now=now) is False
-    assert is_proxy_available(AssetStatus.UPLOADED, now - timedelta(seconds=1), now=now) is False
-    assert is_proxy_available(AssetStatus.DELETED, now + timedelta(minutes=10), now=now) is False
-    assert is_proxy_available(AssetStatus.EXPIRED, now + timedelta(minutes=10), now=now) is False
-    assert is_proxy_available(AssetStatus.PENDING, now + timedelta(minutes=10), now=now) is False
-    assert is_proxy_available(None, now + timedelta(minutes=10), now=now) is False
-    assert is_proxy_available(AssetStatus.UPLOADED, None, now=now) is False
+    assert is_preview_available(PreviewStatus.UPLOADED, now + timedelta(seconds=1), now=now) is True
+    assert is_preview_available(PreviewStatus.UPLOADED, now, now=now) is False
+    assert is_preview_available(PreviewStatus.UPLOADED, now - timedelta(seconds=1), now=now) is False
+    assert is_preview_available(PreviewStatus.DELETED, now + timedelta(minutes=10), now=now) is False
+    assert is_preview_available(PreviewStatus.EXPIRED, now + timedelta(minutes=10), now=now) is False
+    assert is_preview_available(PreviewStatus.PENDING, now + timedelta(minutes=10), now=now) is False
+    assert is_preview_available(None, now + timedelta(minutes=10), now=now) is False
+    assert is_preview_available(PreviewStatus.UPLOADED, None, now=now) is False
 
     # Running batches cannot be regenerated even with available sources.
     assert not compute_can_regenerate(
@@ -192,7 +192,7 @@ async def test_text_concept_batch_eligibility_across_create_and_regenerate_limit
         assert fourth.status_code == 409
 
 
-async def test_completed_media_batch_is_not_regenerable_after_proxy_purge(
+async def test_completed_media_batch_is_not_regenerable_after_preview_purge(
     test_app: FastAPI,
 ) -> None:
     install_fake_adapter(test_app, FakeProviderAdapter())
@@ -205,7 +205,7 @@ async def test_completed_media_batch_is_not_regenerable_after_proxy_purge(
             client, email="media_purged@test.example", username="media_purged"
         )
         model_id = await _pick_lite_model_id(test_app)
-        asset = await _upload_proxy(client, headers, "sunset.png")
+        asset = await _upload_preview(client, headers, "sunset.png")
 
         create_res = await client.post(
             "/api/v1/batches",
@@ -239,7 +239,7 @@ async def test_completed_media_batch_is_not_regenerable_after_proxy_purge(
         assert regen_res.status_code == 409
 
 
-async def test_partial_failure_and_canceled_media_batches_report_live_proxy_eligibility(
+async def test_partial_failure_and_canceled_media_batches_report_live_preview_eligibility(
     test_app: FastAPI,
 ) -> None:
     adapter = ScriptedProviderAdapter({"fail.png"})
@@ -253,8 +253,8 @@ async def test_partial_failure_and_canceled_media_batches_report_live_proxy_elig
             client, email="partial_media@test.example", username="partial_media"
         )
         model_id = await _pick_lite_model_id(test_app)
-        a1 = await _upload_proxy(client, headers, "ok.png")
-        a2 = await _upload_proxy(client, headers, "fail.png")
+        a1 = await _upload_preview(client, headers, "ok.png")
+        a2 = await _upload_preview(client, headers, "fail.png")
 
         res = await client.post(
             "/api/v1/batches",
@@ -288,13 +288,13 @@ async def test_partial_failure_and_canceled_media_batches_report_live_proxy_elig
         assert retry_body["max_regenerations"] == 3
         await queue.drain()
 
-        # Canceled batch with live unexpired proxy reports can_regenerate=True once settled.
+        # Canceled batch with live unexpired preview reports can_regenerate=True once settled.
         blocking = FakeProviderAdapter()
         blocking.entered = asyncio.Event()
         blocking.release = asyncio.Event()
         install_fake_adapter(test_app, blocking)
 
-        cancel_assets = [await _upload_proxy(client, headers, f"cancel_{i}.png") for i in range(5)]
+        cancel_assets = [await _upload_preview(client, headers, f"cancel_{i}.png") for i in range(5)]
         cancel_create = await client.post(
             "/api/v1/batches",
             headers=headers,
@@ -341,7 +341,7 @@ async def test_list_batches_computes_eligibility_in_bulk_without_n_plus_one(
         model_id = await _pick_lite_model_id(test_app)
 
         # 1. Completed media batch (purged -> 0 regenerable)
-        a_done = await _upload_proxy(client, headers, "done.png")
+        a_done = await _upload_preview(client, headers, "done.png")
         b_done = (
             await client.post(
                 "/api/v1/batches",
@@ -352,8 +352,8 @@ async def test_list_batches_computes_eligibility_in_bulk_without_n_plus_one(
         await queue.drain()
 
         # 2. Partial failure media batch (1 purged, 1 failed unexpired -> 1 regenerable)
-        a_ok = await _upload_proxy(client, headers, "p_ok.png")
-        a_fail = await _upload_proxy(client, headers, "p_fail.png")
+        a_ok = await _upload_preview(client, headers, "p_ok.png")
+        a_fail = await _upload_preview(client, headers, "p_fail.png")
         b_partial = (
             await client.post(
                 "/api/v1/batches",
@@ -417,7 +417,7 @@ async def test_list_batches_computes_eligibility_in_bulk_without_n_plus_one(
         assert len(item_queries) == 1, f"Expected 1 bulk query on generation_items, got {len(item_queries)}"
 
 
-async def test_regenerate_rejects_expired_uploaded_proxy_before_expiry_sweep(
+async def test_regenerate_rejects_expired_uploaded_preview_before_expiry_sweep(
     test_app: FastAPI,
 ) -> None:
     adapter = ScriptedProviderAdapter({"expired_fail.png"})
@@ -428,10 +428,10 @@ async def test_regenerate_rejects_expired_uploaded_proxy_before_expiry_sweep(
     transport = httpx.ASGITransport(app=test_app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         headers = await register_contributor(
-            client, email="expired_proxy@test.example", username="expired_proxy"
+            client, email="expired_preview@test.example", username="expired_preview"
         )
         model_id = await _pick_lite_model_id(test_app)
-        asset = await _upload_proxy(client, headers, "expired_fail.png")
+        asset = await _upload_preview(client, headers, "expired_fail.png")
 
         res = await client.post(
             "/api/v1/batches",
@@ -442,11 +442,11 @@ async def test_regenerate_rejects_expired_uploaded_proxy_before_expiry_sweep(
         batch_id = res.json()["id"]
         await queue.drain()
 
-        # Simulate proxy TTL elapsing before the periodic Expiry sweep marks status=expired.
+        # Simulate preview TTL elapsing before the periodic Expiry sweep marks status=expired.
         async with test_app.state.container.session_factory() as session:
             db_asset = await generation_repo.get_asset(session, uuid.UUID(asset["id"]))
             assert db_asset is not None
-            assert db_asset.status == AssetStatus.UPLOADED
+            assert db_asset.status == PreviewStatus.UPLOADED
             db_asset.expires_at = utcnow() - timedelta(seconds=1)
             await session.commit()
 
@@ -493,9 +493,9 @@ async def test_partial_media_regenerate_reruns_only_unexpired_eligible_items(
             client, email="partial_regen@test.example", username="partial_regen"
         )
         model_id = await _pick_lite_model_id(test_app)
-        a_done = await _upload_proxy(client, headers, "keep_done.png")
-        a_exp = await _upload_proxy(client, headers, "expired_fail.png")
-        a_live = await _upload_proxy(client, headers, "live_fail.png")
+        a_done = await _upload_preview(client, headers, "keep_done.png")
+        a_exp = await _upload_preview(client, headers, "expired_fail.png")
+        a_live = await _upload_preview(client, headers, "live_fail.png")
 
         res = await client.post(
             "/api/v1/batches",
@@ -513,7 +513,7 @@ async def test_partial_media_regenerate_reruns_only_unexpired_eligible_items(
         async with test_app.state.container.session_factory() as session:
             exp_asset = await generation_repo.get_asset(session, uuid.UUID(a_exp["id"]))
             assert exp_asset is not None
-            assert exp_asset.status == AssetStatus.UPLOADED
+            assert exp_asset.status == PreviewStatus.UPLOADED
             exp_asset.expires_at = utcnow() - timedelta(seconds=5)
             await session.commit()
 

@@ -8,35 +8,35 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import utcnow
-from app.models import EphemeralAsset, GenerationBatch, GenerationItem
-from app.models.enums import RUNNING_BATCH_STATUSES, TERMINAL_BATCH_STATUSES, AssetStatus, BatchStatus, ItemStatus
+from app.models import GenerationBatch, GenerationItem, TemporaryPreview
+from app.models.enums import RUNNING_BATCH_STATUSES, TERMINAL_BATCH_STATUSES, BatchStatus, ItemStatus, PreviewStatus
 
 
-async def get_asset(session: AsyncSession, asset_id: uuid.UUID) -> EphemeralAsset | None:
-    return await session.get(EphemeralAsset, asset_id)
+async def get_asset(session: AsyncSession, asset_id: uuid.UUID) -> TemporaryPreview | None:
+    return await session.get(TemporaryPreview, asset_id)
 
 
-async def get_asset_for_user(session: AsyncSession, asset_id: uuid.UUID, user_id: uuid.UUID) -> EphemeralAsset | None:
+async def get_asset_for_user(session: AsyncSession, asset_id: uuid.UUID, user_id: uuid.UUID) -> TemporaryPreview | None:
     return await session.scalar(
-        select(EphemeralAsset).where(EphemeralAsset.id == asset_id, EphemeralAsset.user_id == user_id)
+        select(TemporaryPreview).where(TemporaryPreview.id == asset_id, TemporaryPreview.user_id == user_id)
     )
 
 
 async def list_assets_for_user(
     session: AsyncSession, asset_ids: list[uuid.UUID], user_id: uuid.UUID
-) -> list[EphemeralAsset]:
+) -> list[TemporaryPreview]:
     result = await session.scalars(
-        select(EphemeralAsset).where(EphemeralAsset.id.in_(asset_ids), EphemeralAsset.user_id == user_id)
+        select(TemporaryPreview).where(TemporaryPreview.id.in_(asset_ids), TemporaryPreview.user_id == user_id)
     )
     return list(result.all())
 
 
-async def expired_assets(session: AsyncSession, now: datetime, limit: int = 500) -> list[EphemeralAsset]:
+async def expired_assets(session: AsyncSession, now: datetime, limit: int = 500) -> list[TemporaryPreview]:
     result = await session.scalars(
-        select(EphemeralAsset)
+        select(TemporaryPreview)
         .where(
-            EphemeralAsset.expires_at <= now,
-            EphemeralAsset.status.in_([AssetStatus.PENDING, AssetStatus.UPLOADED]),
+            TemporaryPreview.expires_at <= now,
+            TemporaryPreview.status.in_([PreviewStatus.PENDING, PreviewStatus.UPLOADED]),
         )
         .limit(limit)
     )
@@ -220,12 +220,12 @@ async def count_regenerable_items_by_batch(
     *,
     now: datetime,
 ) -> dict[uuid.UUID, int]:
-    """Count items per batch with an available source (Text Concept or uploaded, unexpired Inspection Proxy)."""
+    """Count items per batch with an available source (Text Concept or uploaded, unexpired Temporary Preview)."""
     if not batch_ids:
         return {}
     stmt = (
         select(GenerationItem.batch_id, func.count(GenerationItem.id))
-        .outerjoin(EphemeralAsset, GenerationItem.asset_id == EphemeralAsset.id)
+        .outerjoin(TemporaryPreview, GenerationItem.asset_id == TemporaryPreview.id)
         .where(
             GenerationItem.batch_id.in_(batch_ids),
             or_(
@@ -235,8 +235,8 @@ async def count_regenerable_items_by_batch(
                 ),
                 and_(
                     GenerationItem.asset_id.is_not(None),
-                    EphemeralAsset.status == AssetStatus.UPLOADED,
-                    EphemeralAsset.expires_at > now,
+                    TemporaryPreview.status == PreviewStatus.UPLOADED,
+                    TemporaryPreview.expires_at > now,
                 ),
             ),
         )
