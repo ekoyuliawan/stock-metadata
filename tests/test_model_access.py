@@ -203,6 +203,7 @@ async def test_retry_and_regenerate_reject_a_model_whose_key_is_gone(
 
     adapter.fail = False
     models = (await client.get("/api/v1/config/public", headers=headers)).json()["models"]
+    assert str(model_id) not in {m["id"] for m in models}
     other = next(m for m in models if m["platform"] and m["tier"] == "flash" and m["id"] != str(model_id))
     retried = await client.post(f"{batch_url}/retry-failed", headers=headers, json={"model_row_id": other["id"]})
     assert retried.status_code == 200, retried.text

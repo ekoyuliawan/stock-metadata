@@ -31,7 +31,7 @@ class ModelAccess:
 async def resolve(session: AsyncSession, user: User, model_row_id: uuid.UUID, *, now: datetime) -> ModelAccess:
     """The Model a Batch command is about to reserve Credits for, or the error that rejects it."""
     pair = await provider_repo.get_model_with_provider(session, model_row_id)
-    if pair is None or not _is_offered(user, *pair):
+    if pair is None or not _is_visible(user, *pair):
         raise NotFoundError(_UNAVAILABLE)
     results = await evaluate_many(session, user, [pair], now=now)
     if not results:
@@ -51,14 +51,14 @@ async def evaluate_many(
 
     Drops pairs that are inactive, another Contributor's, or on a Provider without an active API key.
     """
-    offered = [(m, p) for m, p in pairs if _is_offered(user, m, p)]
+    visible = [(m, p) for m, p in pairs if _is_visible(user, m, p)]
     cfg = await provider_repo.get_settings_row(session)
     plan = await user_repo.get_plan(session, user.plan_id)
-    provider_ids = list({p.id for _, p in offered})
+    provider_ids = list({p.id for _, p in visible})
     ready_ids = await provider_repo.active_key_provider_ids(session, provider_ids)
     usable_ids = await provider_repo.usable_key_provider_ids(session, provider_ids, now)
     out: list[ModelAccess] = []
-    for model, provider in offered:
+    for model, provider in visible:
         if provider.id not in ready_ids:
             continue
         allowed, reason, cost, key_source = _plan_rule(user, cfg, plan, model, provider, now)
@@ -66,7 +66,7 @@ async def evaluate_many(
     return out
 
 
-def _is_offered(user: User, model: AIModel, provider: AIProvider) -> bool:
+def _is_visible(user: User, model: AIModel, provider: AIProvider) -> bool:
     """Active, and in the Platform Catalog or this Contributor's own BYOK Connections."""
     return model.is_active and provider.is_active and provider.owner_user_id in (None, user.id)
 
