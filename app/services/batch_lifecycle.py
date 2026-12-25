@@ -15,7 +15,6 @@ from app.core.exceptions import (
     DomainValidationError,
     ForbiddenError,
     NotFoundError,
-    TurnstileError,
 )
 from app.core.logging import get_logger
 from app.db.base import utcnow
@@ -143,17 +142,6 @@ class BatchLifecycle:
         counts = await generation_repo.count_items_with_source_by_batch(session, [batch.id], now=now)
         return _build_batch_out(batch, sources=counts.get(batch.id, SourceCounts()), items=items)
 
-    async def _verify_turnstile(
-        self, token: str | None, client_ip: str | None, identity: str
-    ) -> None:
-        async with self._sf() as session:
-            cfg = await provider_repo.get_settings_row(session)
-            try:
-                await self._turnstile.verify(session, cfg, token, client_ip, identity=identity)
-            except TurnstileError:
-                await commit_with_retry(session)
-                raise
-
     async def _eligible_items_with_source(
         self,
         session: AsyncSession,
@@ -193,7 +181,7 @@ class BatchLifecycle:
         *,
         client_ip: str | None = None,
     ) -> BatchOut:
-        await self._verify_turnstile(payload.cf_turnstile_response, client_ip, str(user_id))
+        await self._turnstile.verify(payload.cf_turnstile_response, client_ip, identity=str(user_id))
         async with self._sf() as session:
             user = await self._require_user(session, user_id)
             cfg = await provider_repo.get_settings_row(session)

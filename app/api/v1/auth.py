@@ -70,9 +70,7 @@ async def register(
     container: ContainerDep,
 ) -> TokenResponse:
     ip = client_ip(request)
-    await auth_service.verify_auth_turnstile(
-        session, container.turnstile, payload.cf_turnstile_response, ip, identity=f"reg:{ip}"
-    )
+    await container.turnstile.verify(payload.cf_turnstile_response, ip, identity=f"reg:{ip}")
     user = await auth_service.register(
         session, container.settings, payload.email, payload.username, payload.password
     )
@@ -105,9 +103,7 @@ async def login(
     container: ContainerDep,
 ) -> TokenResponse:
     ip = client_ip(request)
-    await auth_service.verify_auth_turnstile(
-        session, container.turnstile, payload.cf_turnstile_response, ip, identity=f"login:{ip}"
-    )
+    await container.turnstile.verify(payload.cf_turnstile_response, ip, identity=f"login:{ip}")
     res = await auth_service.login(
         session,
         container.settings,
