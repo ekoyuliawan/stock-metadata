@@ -142,10 +142,11 @@ class ProviderCalls:
         """Active keys that are not cooling down and can be read, least used first."""
         async with self._sf() as session:
             keys = await provider_repo.usable_keys(session, provider.id, utcnow())
-            active_total = len(keys) or await provider_repo.count_active_keys(session, provider.id)
         readable = [key for key in keys if await self._is_readable(provider, key, label)]
         if readable:
             return readable
+        async with self._sf() as session:
+            active_total = await provider_repo.count_active_keys(session, provider.id)
         if keys:
             reason = f"none of {len(keys)} available key(s) can be read"
         elif active_total > 0:
