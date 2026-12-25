@@ -9,10 +9,11 @@ from fastapi import FastAPI
 
 from app.db.base import utcnow
 from app.domain.catalog_scope import PLATFORM_SCOPE, ByokUserScope
+from app.models import AIModel, AIProvider, User
 from app.models.enums import KeySource, ModelTier, PlanSlug, ProviderProtocol
 from app.repositories import provider_repo, user_repo
 from app.schemas.provider import ApiKeyIn, ModelIn, ProviderIn
-from app.services import auth_service, billing_service
+from app.services import auth_service, billing_service, model_access
 from app.services.catalog_service import ScopedCatalog
 from app.worker.queue import InProcessTaskQueue
 from tests.conftest import (
@@ -84,7 +85,7 @@ async def _add_byok_model_via_api(client: httpx.AsyncClient, headers: dict[str, 
     return dict(model_res.json())
 
 
-async def test_check_model_access_denies_platform_catalog_on_byok_free(test_app: FastAPI) -> None:
+async def test_model_access_denies_platform_catalog_on_byok_free(test_app: FastAPI) -> None:
     container = test_app.state.container
     async with container.session_factory() as session:
         contributor = await auth_service.register(
@@ -147,7 +148,7 @@ async def test_check_model_access_denies_platform_catalog_on_byok_free(test_app:
         for trial_expires_at in trial_states:
             contributor.trial_expires_at = trial_expires_at
             for tier, (model, provider) in tier_pairs.items():
-                access = await billing_service.check_model_access(session, contributor, cfg, model, provider)
+                [access] = await model_access.evaluate_many(session, contributor, [(model, provider)], now=utcnow())
                 assert access.allowed is False
                 assert access.key_source == KeySource.PLATFORM
                 assert access.cost == expected_costs[tier]
@@ -158,25 +159,27 @@ async def test_check_model_access_denies_platform_catalog_on_byok_free(test_app:
         byok_model, byok_provider = byok_pair
         contributor.trial_expires_at = None
 
+        async def answer(who: User, model: AIModel, provider: AIProvider) -> tuple[bool, str, int, KeySource]:
+            [access] = await model_access.evaluate_many(session, who, [(model, provider)], now=utcnow())
+            return access.allowed, access.reason, access.cost, access.key_source
+
         cfg.allow_free_byok = True
-        byok_allowed = await billing_service.check_model_access(
-            session, contributor, cfg, byok_model, byok_provider
-        )
-        assert byok_allowed == billing_service.Access(True, "", 0, KeySource.BYOK)
+        assert await answer(contributor, byok_model, byok_provider) == (True, "", 0, KeySource.BYOK)
 
         cfg.allow_free_byok = False
-        byok_denied = await billing_service.check_model_access(
-            session, contributor, cfg, byok_model, byok_provider
+        assert await answer(contributor, byok_model, byok_provider) == (
+            False,
+            "BYOK requires an active plan.",
+            0,
+            KeySource.BYOK,
         )
-        assert byok_denied == billing_service.Access(False, "BYOK requires an active plan.", 0, KeySource.BYOK)
         cfg.allow_free_byok = True
 
         admin = await user_repo.get_user_by_email(session, ADMIN_EMAIL)
         assert admin is not None
         await billing_service.activate_plan(session, admin, PlanSlug.BYOK_FREE)
         for tier, (model, provider) in tier_pairs.items():
-            admin_access = await billing_service.check_model_access(session, admin, cfg, model, provider)
-            assert admin_access == billing_service.Access(True, "", expected_costs[tier], KeySource.PLATFORM)
+            assert await answer(admin, model, provider) == (True, "", expected_costs[tier], KeySource.PLATFORM)
 
 
 async def test_public_config_locks_platform_models_and_keeps_byok_unlocked_for_byok_free(

@@ -13,7 +13,6 @@ from app.core.constants import MAX_REGENERATE
 from app.core.exceptions import (
     ConflictError,
     DomainValidationError,
-    ForbiddenError,
     NotFoundError,
 )
 from app.core.logging import get_logger
@@ -31,7 +30,7 @@ from app.domain.batch_lifecycle import (
     compute_can_regenerate,
     derive_batch_status,
 )
-from app.models import AIModel, AIProvider, GenerationBatch, GenerationItem, TemporaryPreview, User
+from app.models import GenerationBatch, GenerationItem, TemporaryPreview, User
 from app.models.enums import (
     RUNNING_BATCH_STATUSES,
     BatchStatus,
@@ -42,7 +41,7 @@ from app.models.enums import (
 )
 from app.repositories import credit_repo, generation_repo, log_repo, provider_repo, user_repo
 from app.schemas.generation import BatchCreate, BatchOut, ItemOut
-from app.services import batch_events, billing_service, csv_service
+from app.services import batch_events, csv_service, model_access
 from app.services.events import EventBus
 from app.services.temporary_previews import TemporaryPreviews
 from app.services.turnstile_service import TurnstileService
@@ -123,18 +122,6 @@ class BatchLifecycle:
             raise NotFoundError("Batch not found.")
         return batch
 
-    async def _resolve_model(
-        self, session: AsyncSession, user: User, model_row_id: uuid.UUID
-    ) -> tuple[AIModel, AIProvider, billing_service.Access]:
-        pair = await provider_repo.get_model_with_provider(session, model_row_id)
-        if pair is None or not pair[0].is_active or not pair[1].is_active:
-            raise NotFoundError("Selected model is not available.")
-        cfg = await provider_repo.get_settings_row(session)
-        access = await billing_service.check_model_access(session, user, cfg, pair[0], pair[1])
-        if not access.allowed:
-            raise ForbiddenError(access.reason)
-        return pair[0], pair[1], access
-
     async def _build_batch_detail(
         self, session: AsyncSession, batch: GenerationBatch, *, now: datetime
     ) -> BatchOut:
@@ -185,9 +172,8 @@ class BatchLifecycle:
         async with self._sf() as session:
             user = await self._require_user(session, user_id)
             cfg = await provider_repo.get_settings_row(session)
-            model, _provider, access = await self._resolve_model(session, user, payload.model_row_id)
-
             now = self._clock()
+            access = await model_access.resolve(session, user, payload.model_row_id, now=now)
             previews: list[TemporaryPreview] = []
             if payload.input_mode == InputMode.MEDIA:
                 if len(payload.asset_ids) > cfg.max_bulk_files:
@@ -200,7 +186,7 @@ class BatchLifecycle:
             batch = GenerationBatch(
                 user_id=user.id,
                 input_mode=payload.input_mode,
-                model_row_id=model.id,
+                model_row_id=access.model.id,
                 key_source=access.key_source,
                 user_context=payload.user_context.strip(),
                 status=BatchStatus.PENDING,
@@ -286,14 +272,14 @@ class BatchLifecycle:
         is_regenerate: bool,
         now: datetime,
     ) -> BatchOut:
-        model, _provider, access = await self._resolve_model(
-            session, user, model_row_id or batch.model_row_id or uuid.UUID(int=0)
+        access = await model_access.resolve(
+            session, user, model_row_id or batch.model_row_id or uuid.UUID(int=0), now=now
         )
         claimed = await generation_repo.claim_batch_for_requeue(
             session,
             batch.id,
             user_id=user.id,
-            model_row_id=model.id,
+            model_row_id=access.model.id,
             key_source=access.key_source,
             increment_regen=is_regenerate,
             max_regenerations=MAX_REGENERATE if is_regenerate else None,

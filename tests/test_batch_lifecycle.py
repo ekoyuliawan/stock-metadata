@@ -14,7 +14,13 @@ from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
-from app.core.exceptions import ConflictError, DomainValidationError, NotFoundError, TurnstileError
+from app.core.exceptions import (
+    ConflictError,
+    DomainValidationError,
+    ForbiddenError,
+    NotFoundError,
+    TurnstileError,
+)
 from app.db.base import Base, utcnow
 from app.db.seed import seed_database
 from app.db.session import create_engine, create_session_factory
@@ -324,6 +330,24 @@ async def test_submit_reads_isolation_and_export_csv() -> None:
         assert isinstance(exported, BatchCsvExport)
         assert exported.filename == f"aidoforyou_adobe_stock_{str(submitted.id)[:8]}.csv"
         assert "\"'=HYPERLINK" in exported.content
+
+
+async def test_submit_checks_the_trial_window_against_the_injected_clock() -> None:
+    async with _lifecycle_harness() as (sf, _storage, _events, _queue, clock, lifecycle):
+        user_id, model_id = await _create_contributor(sf, email="trial@example.com", username="trial_u", credits=20)
+        async with sf() as session:
+            user = await user_repo.get_user(session, user_id)
+            trial = await user_repo.get_plan_by_slug(session, PlanSlug.TRIAL)
+            assert user is not None and trial is not None
+            user.plan_id, user.trial_expires_at = trial.id, clock() + timedelta(seconds=1)
+            await session.commit()
+        payload = BatchCreate(input_mode=InputMode.TEXT, model_row_id=model_id, text_input="Ceramic mug on oak desk")
+
+        assert (await lifecycle.submit(user_id, payload)).status == BatchStatus.PENDING
+
+        clock.advance(timedelta(seconds=2))
+        with pytest.raises(ForbiddenError, match="Your trial has ended"):
+            await lifecycle.submit(user_id, payload)
 
 
 async def test_submit_turnstile_misconfigured_persists_audit_log() -> None:
