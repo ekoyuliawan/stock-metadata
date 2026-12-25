@@ -23,7 +23,7 @@ Applies to every code change for a GitHub issue, ticket, feature, or bugfix—wh
 4. **Two-axis `code-review` & refactor:**
    - Read `code-review` (`SKILL.md`) and review all commits made in this session since the recorded base commit (`main`).
    - **Who reviews:** use subagents only when the diff touches Credits, login, security, or migrations. For every other change, review it yourself along the same two axes without spawning subagents; this overrides the parallel sub-agents that the `code-review` skill asks for.
-   - For those risky changes, spawn two parallel read-only `research` subagents (Standards + Spec). Because `research` subagents have no shell access, paste `git log <base>..HEAD --oneline`, `git diff --merge-base <base>`, untracked files, the spec/issue text, `CODING_STANDARDS.md` (or pointer), and the full Fowler smell baseline directly into their prompts; for large diffs that risk stdout truncation, pass `git diff --stat --merge-base <base>`, inline hunks for smaller modified files, and explicit `read_file` paths for new/large files (or write the full diff to `<Artifact Directory Path>/scratch/`). If subagent spawning is unavailable, run each axis sequentially.
+   - For those risky changes, spawn one read-only `research` subagent that reviews both axes (Standards + Spec); one reviewer overrides the two that the `code-review` skill asks for. Because `research` subagents have no shell access, paste `git log <base>..HEAD --oneline`, `git diff --merge-base <base>`, untracked files, the spec/issue text, `CODING_STANDARDS.md` (or pointer), and the full Fowler smell baseline directly into its prompt; for large diffs that risk stdout truncation, pass `git diff --stat --merge-base <base>`, inline hunks for smaller modified files, and explicit `read_file` paths for new/large files (or write the full diff to `<Artifact Directory Path>/scratch/`). If subagent spawning is unavailable, review both axes yourself.
    - Address findings and perform any justified refactoring, re-run verification commands, and commit fixes on top of the feature branch.
 
 5. **Pull Request (`/pr`):**
@@ -49,5 +49,5 @@ When orchestrating a multi-ticket task graph via `/implement-spec`:
 - **Closing review & PR:** once all tickets land on the integration branch, run one two-axis `code-review` over the integration branch (subagents only under the **Who reviews** rule in step 4), fix any findings in a single fresh subagent, and update/open the PR using `pr` (`SKILL.md`) via `--body-file`.
 
 **Antigravity subagent mapping (`research` vs `self`):**
-- Built-in `TypeName: "research"` runs in a **read-only sandbox with no network access**—use it for read-only codebase walks and parallel `code-review` axes (pasting `git log` / `git diff` into its prompt).
+- Built-in `TypeName: "research"` runs in a **read-only sandbox with no network access**—use it for read-only codebase walks and the `code-review` reviewer (pasting `git log` / `git diff` into its prompt).
 - Matt Pocock's `research` skill (investigating external primary sources/docs via web/MCP and writing a cited Markdown file) must spawn `invoke_subagent` with **`TypeName: "self"`**.
