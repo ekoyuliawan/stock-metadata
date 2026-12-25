@@ -4,6 +4,7 @@
     python scripts/check.py test [pytest args]   selected pytest tests
     python scripts/check.py repeat N [args]      run the same pytest selection N times to expose flakiness
     python scripts/check.py postgres [args]      temporary PostgreSQL 18: migration round trip, then pytest args
+    python scripts/check.py server               start the Production Mode stack and process one Batch in it
 
 Add --full before the command to see untrimmed output.
 """
@@ -17,6 +18,8 @@ import time
 import uuid
 from collections.abc import Sequence
 from pathlib import Path
+
+from server_check.steps import check_server
 
 ROOT = Path(__file__).resolve().parents[1]
 CODE_PATHS = ["app", "tests", "alembic", "scripts"]
@@ -138,7 +141,7 @@ def postgres(args: Sequence[str], *, full: bool) -> bool:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--full", action="store_true", help="print untrimmed output")
-    parser.add_argument("command", nargs="?", default="all", choices=["all", "test", "repeat", "postgres"])
+    parser.add_argument("command", nargs="?", default="all", choices=["all", "test", "repeat", "postgres", "server"])
     parser.add_argument("args", nargs=argparse.REMAINDER, help="passed to pytest (repeat: N first)")
     options = parser.parse_args()
     args: list[str] = options.args
@@ -152,6 +155,10 @@ def main() -> int:
             if not args or not args[0].isdigit() or int(args[0]) < 1:
                 parser.error("repeat needs a positive count first, e.g. repeat 20 tests/test_x.py")
             passed = repeat(int(args[0]), args[1:], full=options.full)
+        case "server":
+            if args:
+                parser.error("server takes no arguments")
+            passed = check_server(full=options.full)
         case _:
             passed = postgres(args, full=options.full)
     return 0 if passed else 1

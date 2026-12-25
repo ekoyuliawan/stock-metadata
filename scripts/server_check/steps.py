@@ -1,0 +1,326 @@
+"""Start the real Production Mode stack, push one Batch through it, and wait for the real scheduler.
+
+Run with `python scripts/check.py server`. Standard library only, so CI needs no dependency install.
+"""
+
+import base64
+import json
+import os
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import uuid
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from server_check.fake_provider import METADATA, MODEL_ID, PORT
+
+ROOT = Path(__file__).resolve().parents[2]
+COMPOSE_FILES = ["docker-compose.prod.yml", "scripts/server_check/compose.override.yml"]
+LOG_SERVICES = ["migrate", "app", "worker", "scheduler"]
+TAIL_LINES = 80
+TRANSIT_DIR = "/var/tmp/stock-metadata-transit"
+TRIAL_CREDITS = 20
+LITE_COST = 2
+BATCH_SECONDS = 90
+# The most frequent cron is every 5 minutes.
+SCHEDULER_SECONDS = 360
+# What the worker logs when its child process dies or a task blows up.
+WORKER_FAULTS = [
+    "is dead. Scheduling reload",
+    "restarted with pid",
+    "Exception found while executing function",
+    "is not found. Maybe you forgot to import it",
+]
+# A `batch` event is also sent when processing starts; only these statuses end a Batch.
+FINAL_BATCH_STATUSES = {"completed", "partial_failure", "failed", "canceled"}
+# A valid 1x1 JPEG.
+JPEG = base64.b64decode(
+    "/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5"
+    "PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q=="
+)
+
+
+class CheckFailed(Exception):
+    pass
+
+
+def expect(condition: bool, message: str) -> None:
+    if not condition:
+        raise CheckFailed(message)
+
+
+def wait_for(what: str, seconds: float, ready: Callable[[], bool]) -> None:
+    deadline = time.monotonic() + seconds
+    while not ready():
+        expect(time.monotonic() < deadline, f"no {what} after {seconds:.0f}s")
+        time.sleep(2)
+
+
+class Stack:
+    """A throwaway Compose project with generated settings, apart from `.env`, port 8000 and existing volumes."""
+
+    def __init__(self, work_dir: Path, *, full: bool) -> None:
+        self.full = full
+        self.project = f"stockmeta-server-{uuid.uuid4().hex[:8]}"
+        self.settings = {
+            "POSTGRES_USER": "metadata",
+            "POSTGRES_PASSWORD": secrets.token_hex(16),
+            "POSTGRES_DB": "metadata",
+            "REDIS_PASSWORD": secrets.token_hex(16),
+            "SECRET_KEY": secrets.token_hex(32),
+            "ENCRYPTION_KEY": secrets.token_hex(32),
+            "COOKIE_SECURE": "true",
+            "ALLOW_PRIVATE_BYOK_URLS": "false",
+            "BOOTSTRAP_ADMIN_EMAIL": "admin@example.com",
+            "BOOTSTRAP_ADMIN_USERNAME": "admin",
+            "BOOTSTRAP_ADMIN_PASSWORD": secrets.token_hex(16),
+            "SERVER_CHECK_PROVIDER_KEY": secrets.token_hex(16),
+        }
+        self.env_file = work_dir / "server-check.env"
+        self.env_file.write_text("".join(f"{k}={v}\n" for k, v in self.settings.items()), encoding="utf-8")
+        # Also passed as process variables: a variable set in the caller's shell would win over --env-file.
+        self.env = {**os.environ, **self.settings, "SERVER_CHECK_ENV_FILE": str(self.env_file)}
+
+    def run(self, command: list[str]) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            command,
+            cwd=ROOT,
+            env=self.env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+
+    def compose_command(self, *args: str) -> list[str]:
+        files = [part for name in COMPOSE_FILES for part in ("-f", name)]
+        return ["docker", "compose", "-p", self.project, "--env-file", str(self.env_file), *files, *args]
+
+    def output(self, command: list[str], *, show: bool = False) -> str:
+        result = self.run(command)
+        if show and self.full:
+            print(result.stdout.rstrip())
+        if result.returncode != 0:
+            tail = "\n".join(result.stdout.rstrip().splitlines()[-TAIL_LINES:])
+            raise CheckFailed(f"`{' '.join(command[:2])}` exited with {result.returncode}\n{tail}")
+        return result.stdout.strip()
+
+    def compose(self, *args: str, show: bool = False) -> str:
+        return self.output(self.compose_command(*args), show=show)
+
+    def container_state(self, service: str, template: str) -> str:
+        container = self.compose("ps", "-a", "-q", service)
+        expect(bool(container), f"{service} has no container")
+        return self.output(["docker", "inspect", "-f", template, container])
+
+    def print_logs(self) -> None:
+        tail = [] if self.full else ["--tail", str(TAIL_LINES)]
+        print(self.run(self.compose_command("logs", "--no-color", *tail, *LOG_SERVICES)).stdout.rstrip())
+
+    def down(self) -> bool:
+        result = self.run(self.compose_command("down", "-v", "--remove-orphans"))
+        if result.returncode != 0:
+            print(result.stdout.rstrip())
+            print(f"FAIL clean up: remove the Compose project {self.project} by hand")
+        return result.returncode == 0
+
+
+class ServerCheck:
+    """The steps, in order. Each one builds on the ones before it."""
+
+    def __init__(self, stack: Stack) -> None:
+        self.stack = stack
+        self.base_url = ""
+        self.admin_token = ""
+        self.token = ""
+        self.model_row_id = ""
+        self.batch_id = ""
+        # Never send these requests through a proxy from the caller's environment.
+        self.http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def open(
+        self, path: str, *, token: str = "", body: bytes | None = None, headers: dict[str, str] | None = None
+    ) -> Any:
+        sent = dict(headers or {})
+        if token:
+            sent["Authorization"] = f"Bearer {token}"
+        return self.http.open(urllib.request.Request(self.base_url + path, data=body, headers=sent), timeout=30)
+
+    def call(self, path: str, *, token: str = "", payload: object = None, body: bytes | None = None) -> Any:
+        """GET, or POST when there is a payload or a body. Returns the decoded JSON."""
+        headers = {"Content-Type": "application/octet-stream"}
+        if payload is not None:
+            body, headers = json.dumps(payload).encode(), {"Content-Type": "application/json"}
+        try:
+            with self.open(path, token=token, body=body, headers=headers) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as exc:
+            reason = exc.read().decode(errors="replace")[:500]
+            raise CheckFailed(f"{path} answered {exc.code}: {reason}") from exc
+
+    def transit_files(self) -> list[str]:
+        # The readiness probe writes and removes `.probe_*` files.
+        found = self.stack.compose("exec", "-T", "app", "find", TRANSIT_DIR, "-type", "f", "!", "-name", ".probe_*")
+        return found.splitlines()
+
+    def start(self) -> None:
+        self.stack.compose("build", "migrate", show=True)
+        self.stack.compose("up", "-d", show=True)
+        exit_code = self.stack.container_state("migrate", "{{.State.ExitCode}}")
+        expect(exit_code == "0", f"migrate exited with {exit_code}")
+        self.base_url = f"http://{self.stack.compose('port', 'app', '8000').splitlines()[-1]}"
+
+        def ready() -> bool:
+            try:
+                with self.open("/readyz") as response:
+                    body = json.load(response)
+            except OSError:
+                return False
+            return all(body.get(part) is True for part in ("db", "storage", "redis"))
+
+        wait_for("ready answer from /readyz", 90, ready)
+
+    def set_up(self) -> None:
+        settings = self.stack.settings
+        login = {"identifier": settings["BOOTSTRAP_ADMIN_USERNAME"], "password": settings["BOOTSTRAP_ADMIN_PASSWORD"]}
+        self.admin_token = self.call("/api/v1/auth/login", payload=login)["access_token"]
+        provider = self.call(
+            "/api/v1/admin/providers",
+            token=self.admin_token,
+            payload={
+                "slug": "server-check",
+                "name": "Server check",
+                "protocol": "openai_compatible",
+                "base_url": f"http://fake-provider:{PORT}/v1",
+                "peak_rpm": 60,
+            },
+        )
+        self.call(
+            f"/api/v1/admin/providers/{provider['id']}/keys",
+            token=self.admin_token,
+            payload={"raw_key": settings["SERVER_CHECK_PROVIDER_KEY"]},
+        )
+        model = self.call(
+            "/api/v1/admin/models",
+            token=self.admin_token,
+            payload={"provider_id": provider["id"], "model_id": MODEL_ID, "label": "Server check", "tier": "lite"},
+        )
+        self.model_row_id = model["id"]
+
+    def balance(self) -> int:
+        return int(self.call("/api/v1/auth/me", token=self.token)["credit_balance"])
+
+    def submit_batch(self) -> None:
+        account = {"email": "contributor@example.com", "username": "contributor", "password": secrets.token_hex(16)}
+        self.token = self.call("/api/v1/auth/register", payload=account)["access_token"]
+        balance = self.balance()
+        expect(balance == TRIAL_CREDITS, f"a new Contributor has {balance} Credits, not {TRIAL_CREDITS}")
+        asset = self.call("/api/v1/assets", token=self.token, body=JPEG)
+        files = self.transit_files()
+        expect(len(files) == 1, f"expected one Temporary Preview in Transit, found {files}")
+        batch = {"input_mode": "media", "model_row_id": self.model_row_id, "asset_ids": [asset["id"]]}
+        self.batch_id = self.call("/api/v1/batches", token=self.token, payload=batch)["id"]
+
+    def progress_stream(self) -> None:
+        # `item` events reach the web process only through Redis, so they prove the worker is connected to it.
+        deadline = time.monotonic() + BATCH_SECONDS
+        item_events = 0
+        with self.open(f"/api/v1/batches/{self.batch_id}/events", token=self.token) as stream:
+            for line in stream:
+                expect(time.monotonic() < deadline, f"the Batch did not finish in {BATCH_SECONDS}s")
+                if not line.startswith(b"data:"):
+                    continue
+                event = json.loads(line[len(b"data:") :])
+                if event["type"] == "item":
+                    item_events += 1
+                elif event["type"] == "batch" and event["status"] in FINAL_BATCH_STATUSES:
+                    expect(event["status"] == "completed", f"the Batch ended as {event['status']}")
+                    expect(item_events > 0, "no `item` event arrived before the Batch ended")
+                    return
+        raise CheckFailed("the progress stream closed before the Batch ended")
+
+    def result(self) -> None:
+        item = self.call(f"/api/v1/batches/{self.batch_id}", token=self.token)["items"][0]
+        for field in ("title", "keywords", "category"):
+            expect(item[field] == METADATA[field], f"Item {field} is {item[field]!r}, not {METADATA[field]!r}")
+
+    def credits(self) -> None:
+        balance = self.balance()
+        expect(balance == TRIAL_CREDITS - LITE_COST, f"the balance is {balance}, not {TRIAL_CREDITS - LITE_COST}")
+
+    def purge(self) -> None:
+        files = self.transit_files()
+        expect(not files, f"Temporary Previews left in Transit: {files}")
+
+    def scheduler(self) -> None:
+        def redis(*args: str) -> str:
+            return self.stack.compose("exec", "-T", "redis", "redis-cli", *args)
+
+        def handled() -> bool:
+            # Recovery also runs at worker startup and in the web watchdog, but never through the stream.
+            if "recover_stale_jobs" not in redis("XRANGE", "taskiq", "-", "+"):
+                return False
+            groups = json.loads(redis("--json", "XINFO", "GROUPS", "taskiq"))
+            return any(g["name"] == "taskiq" and g["pending"] == 0 and g["lag"] == 0 for g in groups)
+
+        wait_for("scheduled task handled by the worker", SCHEDULER_SECONDS, handled)
+
+    def clean_run(self) -> None:
+        # A running container is not enough: `taskiq worker` restarts dead child processes by itself.
+        for service in ("app", "worker", "scheduler"):
+            state = self.stack.container_state(service, "{{.State.Status}} {{.RestartCount}}")
+            expect(state == "running 0", f"{service} is '{state}' (status, restarts), not 'running 0'")
+        worker_log = self.stack.compose("logs", "--no-color", "worker")
+        faults = [fault for fault in WORKER_FAULTS if fault in worker_log]
+        expect(not faults, f"the worker log contains {faults}")
+        rows = self.call("/api/v1/admin/logs?limit=500", token=self.admin_token)["items"]
+        failed = [row["message"] for row in rows if row["message"].startswith("Periodic sweep failed")]
+        expect(not failed, f"the Admin log has {failed}")
+
+    def run_steps(self) -> bool:
+        steps = [
+            ("start: build, migrate, /readyz", self.start),
+            ("set up Provider, API key and Model", self.set_up),
+            ("upload a Temporary Preview and submit a Batch", self.submit_batch),
+            ("progress stream", self.progress_stream),
+            ("generated metadata", self.result),
+            ("Credits charged", self.credits),
+            ("Temporary Preview purged", self.purge),
+            ("scheduler sends a task and the worker finishes it", self.scheduler),
+            ("clean run: no restarts or failed sweeps", self.clean_run),
+        ]
+        for name, step in steps:
+            started = time.monotonic()
+            try:
+                step()
+            except Exception as exc:
+                reason = str(exc) if isinstance(exc, CheckFailed) else f"{type(exc).__name__}: {exc}"
+                print(reason)
+                print(f"FAIL {name} ({time.monotonic() - started:.0f}s)", flush=True)
+                self.stack.print_logs()
+                return False
+            print(f"PASS {name} ({time.monotonic() - started:.0f}s)", flush=True)
+        return True
+
+
+def check_server(*, full: bool) -> bool:
+    if shutil.which("docker") is None:
+        print("FAIL server: docker is not installed")
+        return False
+    # Docker prints characters that a redirected Windows console cannot encode.
+    sys.stdout.reconfigure(errors="replace")  # type: ignore[union-attr]
+    with tempfile.TemporaryDirectory(prefix="stockmeta-server-") as work_dir:
+        stack = Stack(Path(work_dir), full=full)
+        try:
+            passed = ServerCheck(stack).run_steps()
+        finally:
+            cleaned = stack.down()
+    return passed and cleaned

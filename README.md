@@ -35,4 +35,5 @@ Users can connect **9Router** (`http://localhost:20128/v1` or public gateway URL
 ```bash
 python scripts/check.py           # ruff, mypy, JS tests, pytest
 python scripts/check.py postgres  # migrations on a temporary PostgreSQL 18 (needs Docker)
+python scripts/check.py server    # Production Mode stack with a fake Provider (needs Docker)
 ```
