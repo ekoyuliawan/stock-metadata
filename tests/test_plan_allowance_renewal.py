@@ -44,7 +44,7 @@ from app.models.enums import (
 )
 from app.repositories import credit_repo, generation_repo, user_repo
 from app.services import billing_service
-from app.worker.main import renew_due_subscriptions_job
+from app.worker.main import broker
 from tests.conftest import (
     alembic_config_for,
     bootstrap_sqlite_schema,
@@ -648,11 +648,10 @@ async def test_local_mode_startup_and_watchdog_renew_due_subscriptions_with_faul
             while True:
                 async with app3.state.container.session_factory() as session:
                     item = await generation_repo.get_item(session, watchdog_stale_item_id)
-                    if item is not None and item.status == ItemStatus.FAILED:
+                    # Recovery runs before renewal within a tick, so wait for both.
+                    if item is not None and item.status == ItemStatus.FAILED and renewal_attempts >= 2:
                         break
                 await asyncio.sleep(0.01)
-
-        assert renewal_attempts >= 2
 
 
 async def test_production_mode_skips_web_renewal_and_runs_via_taskiq_scheduled_task(
@@ -719,14 +718,20 @@ async def test_production_mode_skips_web_renewal_and_runs_via_taskiq_scheduled_t
             contrib_after_watchdog = await user_repo.get_user(session, contributor_id)
             assert contrib_after_watchdog is not None
             assert contrib_after_watchdog.credit_balance == balance_before
-        assert await container.renew_due_subscriptions() == 0
+        await container.periodic_sweeps.run_web_startup()
+        await container.periodic_sweeps.run_due()
+        async with container.session_factory() as session:
+            contrib_after_sweeps = await user_repo.get_user(session, contributor_id)
+            assert contrib_after_sweeps is not None
+            assert contrib_after_sweeps.credit_balance == balance_before
 
         # Verify Taskiq task registration & schedule metadata, then run it as Production Mode scheduler/worker.
-        assert renew_due_subscriptions_job.task_name == "renew_due_subscriptions"
-        assert renew_due_subscriptions_job.labels.get("schedule") == [{"cron": "0 * * * *"}]
+        renewal_task = broker.find_task("renew_due_subscriptions")
+        assert renewal_task is not None
+        assert renewal_task.labels.get("schedule") == [{"cron": "0 * * * *"}]
 
         fake_context = cast(Context, SimpleNamespace(state=SimpleNamespace(container=container)))
-        worker_renewed = await renew_due_subscriptions_job.original_func(context=fake_context)
+        worker_renewed = await renewal_task.original_func(context=fake_context)
         assert worker_renewed == 1
 
         async with container.session_factory() as session:

@@ -10,7 +10,7 @@ from taskiq_redis import RedisStreamBroker
 from app.container import Container, build_container
 from app.core.config import get_settings
 from app.core.logging import configure_logging, get_logger
-from app.services import admin_service, billing_service
+from app.services.periodic_sweeps import SWEEPS
 
 log = get_logger("worker")
 
@@ -26,7 +26,7 @@ async def startup(state: TaskiqState) -> None:
     configure_logging(settings.log_level)
     container = await build_container(settings, enqueue_via_taskiq=False)
     state.container = container
-    await container.batches.recover_stale()
+    await container.periodic_sweeps.run_worker_startup()
     log.info("worker_started")
 
 
@@ -43,39 +43,17 @@ async def process_batch_job(batch_id: str, context: TaskiqContext = _TASKIQ_CONT
     await container.processor.process_batch(uuid.UUID(batch_id))
 
 
-@broker.task(task_name="cleanup_expired_assets", schedule=[{"cron": "*/15 * * * *"}])
-async def cleanup_expired_assets(context: TaskiqContext = _TASKIQ_CONTEXT) -> int:
-    container: Container = context.state.container
-    async with container.session_factory() as session:
-        count: int = await container.previews.expire(session)
-    if count:
-        log.info("temporary_previews_expired", count=count)
-    return count
+def _register_sweep(task_name: str, cron: str) -> None:
+    async def run_sweep(context: TaskiqContext = _TASKIQ_CONTEXT) -> int:
+        container: Container = context.state.container
+        return await container.periodic_sweeps.run(task_name)
+
+    run_sweep.__name__ = task_name
+    broker.register_task(run_sweep, task_name=task_name, schedule=[{"cron": cron}])
 
 
-@broker.task(task_name="recover_stale_jobs", schedule=[{"cron": "*/5 * * * *"}])
-async def recover_stale_jobs(context: TaskiqContext = _TASKIQ_CONTEXT) -> int:
-    container: Container = context.state.container
-    count: int = await container.batches.recover_stale()
-    return count
-
-
-@broker.task(task_name="prune_expired_records", schedule=[{"cron": "15 3 * * *"}])
-async def prune_expired_records(context: TaskiqContext = _TASKIQ_CONTEXT) -> int:
-    container: Container = context.state.container
-    async with container.session_factory() as session:
-        counts = await admin_service.housekeep_records(session)
-        await session.commit()
-    total = counts["auth_records"] + counts["logs"]
-    if total:
-        log.info("db_housekeeping_completed", **counts)
-    return total
-
-
-@broker.task(task_name="renew_due_subscriptions", schedule=[{"cron": "0 * * * *"}])
-async def renew_due_subscriptions_job(context: TaskiqContext = _TASKIQ_CONTEXT) -> int:
-    container: Container = context.state.container
-    return await billing_service.renew_due_subscriptions(container.session_factory)
+for _sweep in SWEEPS:
+    _register_sweep(_sweep.task_name, _sweep.cron)
 
 
 scheduler = TaskiqScheduler(broker=broker, sources=[LabelScheduleSource(broker)])

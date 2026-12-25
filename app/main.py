@@ -42,21 +42,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     await seed_database(session, cfg)
             except Exception as exc:
                 log.warning("startup_seed_skipped", reason=type(exc).__name__)
-        try:
-            await container.batches.recover_stale(
-                fail_all_inflight=(cfg.task_queue_backend == "inprocess")
-            )
-        except Exception as exc:
-            log.warning("startup_recovery_skipped", reason=type(exc).__name__)
-        if cfg.task_queue_backend != "taskiq":
-            try:
-                await container.expire_temporary_previews()
-            except Exception as exc:
-                log.warning("startup_expiry_skipped", reason=type(exc).__name__)
-            try:
-                await container.renew_due_subscriptions()
-            except Exception as exc:
-                log.warning("startup_renewal_skipped", reason=type(exc).__name__)
+        await container.periodic_sweeps.run_web_startup()
         container.start_watchdog()
         yield
         await container.close()

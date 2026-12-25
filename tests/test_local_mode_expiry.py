@@ -28,6 +28,7 @@ from app.models.enums import BatchStatus, InputMode, ItemStatus, KeySource, Prev
 from app.repositories import credit_repo, generation_repo, user_repo
 from app.schemas.provider import ApiKeyIn, ProviderUpdate
 from app.services.catalog_service import ScopedCatalog
+from app.services.periodic_sweeps import PeriodicSweeps
 from app.services.transit_storage import LocalTransitStorage
 from app.worker.queue import InProcessTaskQueue
 from tests.conftest import (
@@ -443,9 +444,10 @@ async def test_local_mode_expiry_uses_commit_with_retry_and_isolates_errors_from
                 monkeypatch.setattr(session, "commit", _commit_once_locked)
                 yield session
 
-        container1.session_factory = _flaky_commit_session
-        expired_count = await container1.expire_temporary_previews()
-        container1.session_factory = real_session_factory
+        flaky_sweeps = PeriodicSweeps(
+            container1.settings, _flaky_commit_session, container1.previews, container1.batches  # type: ignore[arg-type]
+        )
+        expired_count = await flaky_sweeps.run("cleanup_expired_assets")
 
         assert expired_count >= 1
         assert commit_attempts == 2
@@ -510,11 +512,11 @@ async def test_local_mode_expiry_uses_commit_with_retry_and_isolates_errors_from
             while True:
                 async with container2.session_factory() as session:
                     item = await generation_repo.get_item(session, watchdog_item_id)
-                    if item is not None and item.status == ItemStatus.FAILED:
+                    # Recovery runs before Expiry within a tick, so wait for both.
+                    if item is not None and item.status == ItemStatus.FAILED and sweep_fault_calls >= 2:
                         break
                 await asyncio.sleep(0.01)
 
-        assert sweep_fault_calls >= 2
         async with container2.session_factory() as session:
             recovered_item = await generation_repo.get_item(session, watchdog_item_id)
             assert recovered_item is not None
@@ -632,4 +634,7 @@ async def test_production_mode_skips_expiry_on_web_startup_and_watchdog(
         assert await container.storage.get(pending_key) == VALID_PNG_BYTES
         assert stale_orphan.exists()
 
-        assert await container.expire_temporary_previews() == 0
+        await container.periodic_sweeps.run_web_startup()
+        await container.periodic_sweeps.run_due()
+        assert await container.storage.get(uploaded_key) == VALID_PNG_BYTES
+        assert await container.storage.get(pending_key) == VALID_PNG_BYTES
