@@ -32,17 +32,5 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev]"
 
-      - name: Lint (ruff)
-        run: ruff check app tests alembic
-
-      - name: Typecheck (mypy)
-        run: mypy app tests
-
-      - name: Python tests (pytest)
-        run: pytest -v
-
-      - name: Frontend controller tests (node --test)
-        run: |
-          if [ -d tests/js ]; then
-            node --test tests/js/*.test.mjs
-          fi
+      - name: Lint, typecheck, JS tests and pytest
+        run: python scripts/check.py --full

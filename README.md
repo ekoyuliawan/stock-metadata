@@ -33,8 +33,6 @@ Users can connect **9Router** (`http://localhost:20128/v1` or public gateway URL
 
 ## Quality & Tests
 ```bash
-ruff check app tests alembic
-mypy app
-node --test tests/js/metadata_controllers.test.mjs
-pytest -v
+python scripts/check.py           # ruff, mypy, JS tests, pytest
+python scripts/check.py postgres  # migrations on a temporary PostgreSQL 18 (needs Docker)
 ```

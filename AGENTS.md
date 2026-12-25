@@ -5,16 +5,18 @@
 - Antigravity's built-in `research` subagent is read-only with no network access (use it for codebase walks and `code-review` with inline `git log`/`git diff`); for Matt Pocock's `research` skill (external web/MCP docs + writing Markdown), spawn `invoke_subagent` with `TypeName: "self"`.
 
 ## Delivery Workflow (Issues, Features & Bugfixes)
-- **Before editing code** for any GitHub issue, ticket, feature, or bugfix—whether invoked via `/implement`, `/implement-spec`, or a general request—read `docs/agents/delivery-workflow.md` and complete the full lifecycle: feature branch → pre-agreed seams & `tdd` (`red → green`) → verification → commit → two-axis `code-review` (with fixes/refactoring) → `pr` → contextual next-step recommendation (`/retro`, `/improve-codebase-architecture`, `/handoff`, or fresh session).
+- **Before editing code** for any GitHub issue, ticket, feature, or bugfix—whether invoked via `/implement`, `/implement-spec`, or a general request—read `docs/agents/delivery-workflow.md` and complete the full lifecycle: feature branch → pre-agreed seams & `tdd` (`red → green`) → verification → commit → two-axis `code-review` (self-review unless the diff touches Credits, login, security, or migrations; with fixes/refactoring) → `pr` → contextual next-step recommendation (`/retro`, `/improve-codebase-architecture`, `/handoff`, or fresh session).
 - For in-repo feature shaping/design interviews, always use `/grill-with-docs` (`grilling` + `domain-modeling` together, never stateless `/grill-me`); for unisolated bug reports, run `diagnosing-bugs` before completing `docs/agents/delivery-workflow.md`.
 
 ## Verification Commands
 - Bootstrap `.venv` (only if `.venv\Scripts\python.exe` is missing): `py -3.14 -m venv .venv` then `.venv\Scripts\python.exe -m pip install -e ".[dev]"`
-- Lint: `.venv\Scripts\ruff.exe check app tests alembic`
-- Typecheck (strict): `.venv\Scripts\mypy.exe app tests`
-- Single Python test: `.venv\Scripts\pytest.exe <path-to-test-file> -v`
-- Full Python test suite: `.venv\Scripts\pytest.exe -v`
-- Frontend JS tests: `node --test tests/js/metadata_controllers.test.mjs`
+- Run checks only through `scripts/check.py`, which prints one line per passing step and the end of the output for a failing one. Do not pipe it through `grep`, `sed` or `tail`; put `--full` before the command when you need everything.
+  - Before committing (ruff, mypy, JS tests, full pytest): `.venv\Scripts\python.exe scripts/check.py`
+  - One test while working: `.venv\Scripts\python.exe scripts/check.py test tests/test_x.py -k name`
+  - Flaky test: `.venv\Scripts\python.exe scripts/check.py repeat 20 tests/test_x.py -k name`
+  - Migrations or race conditions on PostgreSQL 18 (needs Docker running): `.venv\Scripts\python.exe scripts/check.py postgres tests`
+  - Linux (cloud, CI): the same commands with `python` or `.venv/bin/python`. In a worktree without its own `.venv`, use the main checkout's Python by full path.
+- Do not write throwaway test scripts, debug test files or temporary database containers. Exception: when these commands cannot cover the situation, write one outside the repository, delete it afterwards and say why it was needed. If the need will recur, add it to `scripts/check.py` instead.
 
 ## Coding Standards
 - **Coding standards** (`CODING_STANDARDS.md`): hard invariants for tenant/BYOK security, CAS credit ledger, dual-runtime twins, layer seams, and tests — read before editing `app/`, `alembic/`, or `tests/`, or when reviewing a diff.

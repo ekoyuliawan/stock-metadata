@@ -1,3 +1,6 @@
+# Agent worktrees
+.claude/worktrees/
+
 # Python / Virtualenvs / Caches
 .venv/
 venv/

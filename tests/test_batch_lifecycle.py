@@ -56,8 +56,10 @@ from app.worker.queue import InProcessTaskQueue
 from tests.conftest import (
     SAMPLE_TEXT_CONCEPT,
     FakeProviderAdapter,
+    database_url_for,
     install_fake_adapter,
     register_contributor,
+    reset_schema,
 )
 
 
@@ -102,12 +104,15 @@ async def _lifecycle_harness(
         BatchLifecycle,
     ]
 ]:
-    db_url = f"sqlite+aiosqlite:///{db_path.as_posix()}" if db_path is not None else "sqlite+aiosqlite:///:memory:"
+    db_url = database_url_for(db_path) if db_path is not None else "sqlite+aiosqlite:///:memory:"
     settings = Settings(database_url=db_url)
     engine: AsyncEngine = create_engine(settings)
     sf = create_session_factory(engine)
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+    if db_path is not None:
+        await reset_schema(settings)
+    else:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
     async with sf() as session:
         await seed_database(session, settings)
         catalog = ScopedCatalog(session, PLATFORM_SCOPE, settings)
