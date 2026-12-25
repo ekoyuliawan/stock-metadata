@@ -37,10 +37,7 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
     ...window.Metadata.createCopyTracker(),
 
     async init() {
-      const def = this.models.find((m) => m.is_default && !m.locked && !m.cooling_down)
-        || this.models.find((m) => !m.locked && !m.cooling_down)
-        || this.models.find((m) => m.is_default && !m.locked)
-        || this.models.find((m) => !m.locked);
+      const def = this.defaultModel();
       if (def) this.selectedModelId = def.id;
       if (this.$refs?.fallbackDialog) _workspaceRoot.Metadata.setupDialogBackdropDismiss(this.$refs.fallbackDialog);
       if (this.$refs?.regenerateDialog) _workspaceRoot.Metadata.setupDialogBackdropDismiss(this.$refs.regenerateDialog);
@@ -75,6 +72,33 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
     },
     selectedModel() {
       return this.models.find((m) => m.id === this.selectedModelId) || null;
+    },
+    canUseModel(m, inputMode = this.inputMode) {
+      return !m.locked && (inputMode !== 'media' || Boolean(m.supports_vision));
+    },
+    usableModels(inputMode = this.inputMode) {
+      return this.models.filter((m) => this.canUseModel(m, inputMode));
+    },
+    defaultModel() {
+      const usable = this.usableModels();
+      return usable.find((m) => m.is_default && !m.cooling_down)
+        || usable.find((m) => !m.cooling_down)
+        || usable.find((m) => m.is_default)
+        || usable[0]
+        || null;
+    },
+    setInputMode(inputMode) {
+      this.inputMode = inputMode;
+      const selected = this.selectedModel();
+      if (!selected || this.canUseModel(selected)) return;
+      const next = this.defaultModel();
+      this.selectedModelId = next?.id || '';
+      window.Metadata.toast(
+        next
+          ? `${selected.label} is text-only. Switched to ${next.label}.`
+          : 'No available model can read images.',
+        'info',
+      );
     },
     requiredCredits() {
       const m = this.selectedModel();
@@ -191,7 +215,9 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
       return asset.id;
     },
     _validateSubmission() {
-      if (!this.selectedModelId) return 'Please select an active model.';
+      const model = this.selectedModel();
+      if (!model || model.locked) return 'Please select an active model.';
+      if (!this.canUseModel(model)) return 'This model is text-only and cannot read images. Choose a vision-capable model.';
       if (this.insufficientCredits()) return 'Insufficient platform credits for this run.';
       if (this.inputMode === 'media' && this.files.length === 0) return 'Drop at least one media file.';
       if (this.inputMode === 'text' && this.textInput.trim().length < 15) return 'Text concept must be at least 15 characters.';
@@ -334,7 +360,7 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
     manualFallbackChoices() {
       const firstFailed = (this.activeBatch?.items || []).find((i) => i.status === 'failed' && i.available_fallbacks?.length);
       if (firstFailed) return firstFailed.available_fallbacks;
-      return this.models.filter((m) => !m.locked);
+      return this.usableModels(this.activeBatch?.input_mode);
     },
     canRetryFailed() {
       const b = this.activeBatch;
@@ -346,7 +372,7 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
     openFallbackModal() {
       if (!this.canRetryFailed()) return;
       const choices = this.manualFallbackChoices();
-      this.fallbackModelId = choices[0]?.id || this.selectedModelId;
+      this.fallbackModelId = choices[0]?.id || '';
       if (this.$refs.fallbackDialog && !this.$refs.fallbackDialog.open) this.$refs.fallbackDialog.showModal();
     },
     closeFallbackModal() {
@@ -396,7 +422,7 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
       return regenerable > 0 && regenerable < total;
     },
     regenerateChoices() {
-      return this.models.filter((m) => !m.locked);
+      return this.usableModels(this.activeBatch?.input_mode);
     },
     openRegenerateModal() {
       if (!this.canRegenerate()) return;

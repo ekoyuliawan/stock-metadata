@@ -173,7 +173,13 @@ class BatchLifecycle:
             user = await self._require_user(session, user_id)
             cfg = await provider_repo.get_settings_row(session)
             now = self._clock()
-            access = await model_access.resolve(session, user, payload.model_row_id, now=now)
+            access = await model_access.resolve(
+                session,
+                user,
+                payload.model_row_id,
+                needs_vision=payload.input_mode == InputMode.MEDIA,
+                now=now,
+            )
             previews: list[TemporaryPreview] = []
             if payload.input_mode == InputMode.MEDIA:
                 if len(payload.asset_ids) > cfg.max_bulk_files:
@@ -273,7 +279,11 @@ class BatchLifecycle:
         now: datetime,
     ) -> BatchOut:
         access = await model_access.resolve(
-            session, user, model_row_id or batch.model_row_id or uuid.UUID(int=0), now=now
+            session,
+            user,
+            model_row_id or batch.model_row_id or uuid.UUID(int=0),
+            needs_vision=batch.input_mode == InputMode.MEDIA,
+            now=now,
         )
         claimed = await generation_repo.claim_batch_for_requeue(
             session,

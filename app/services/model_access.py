@@ -7,7 +7,7 @@ from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError
+from app.core.exceptions import ConflictError, DomainValidationError, ForbiddenError, NotFoundError
 from app.models import AIModel, AIProvider, AppSettings, Plan, User
 from app.models.enums import KeySource, ModelTier, PlanSlug, UserRole
 from app.repositories import provider_repo, user_repo
@@ -15,6 +15,7 @@ from app.services import billing_service
 
 PAID_PLANS = {PlanSlug.PRO, PlanSlug.AGENCY}
 _UNAVAILABLE = "Selected model is not available."
+_TEXT_ONLY = "This model is text-only and cannot read images. Choose a vision-capable model."
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,7 +29,9 @@ class ModelAccess:
     cooling_down: bool  # every active API key is cooling down
 
 
-async def resolve(session: AsyncSession, user: User, model_row_id: uuid.UUID, *, now: datetime) -> ModelAccess:
+async def resolve(
+    session: AsyncSession, user: User, model_row_id: uuid.UUID, *, needs_vision: bool, now: datetime
+) -> ModelAccess:
     """The Model a Batch command is about to reserve Credits for, or the error that rejects it."""
     pair = await provider_repo.get_model_with_provider(session, model_row_id)
     if pair is None or not _is_visible(user, *pair):
@@ -41,6 +44,8 @@ async def resolve(session: AsyncSession, user: User, model_row_id: uuid.UUID, *,
     access = results[0]
     if not access.allowed:
         raise ForbiddenError(access.reason)
+    if needs_vision and not access.model.supports_vision:
+        raise DomainValidationError(_TEXT_ONLY)
     return access
 
 

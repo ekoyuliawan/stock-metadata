@@ -45,6 +45,7 @@ function createWorkspaceHarness({ boot = {}, apiFetchImpl = null } = {}) {
   const apiCalls = [];
   let wakeStarts = 0;
   let wakeStops = 0;
+  const toasts = [];
   const startedTrackIds = [];
   const headerEl = { textContent: '' };
 
@@ -84,7 +85,9 @@ function createWorkspaceHarness({ boot = {}, apiFetchImpl = null } = {}) {
         if (apiFetchImpl) return apiFetchImpl(url, opts);
         return {};
       },
-      toast() {},
+      toast(message, type) {
+        toasts.push({ message, type });
+      },
       formatLabel(_g, v) {
         return String(v || '');
       },
@@ -124,6 +127,7 @@ function createWorkspaceHarness({ boot = {}, apiFetchImpl = null } = {}) {
     regenerateDialog,
     backdropBound,
     apiCalls,
+    toasts,
     startedTrackIds,
     headerEl,
     getWakeCounts: () => ({ wakeStarts, wakeStops }),
@@ -239,9 +243,9 @@ test('showPurgedMediaNote displays only for terminal media batches with zero reg
 
 test('openRegenerateModal selects batch model when accessible, falls back when locked, and binds backdrop dismiss', async () => {
   const models = [
-    { id: 'm-lite', label: 'Gemini Lite', provider_name: 'Google Gemini', tier: 'lite', locked: false, is_default: true, platform: true, credit_cost: 1 },
-    { id: 'm-flash', label: 'Gemini Flash', provider_name: 'Google Gemini', tier: 'flash', locked: false, is_default: false, platform: true, credit_cost: 2 },
-    { id: 'm-pro', label: 'Claude Pro', provider_name: 'Anthropic', tier: 'pro', locked: true, is_default: false, platform: true, credit_cost: 5 },
+    { id: 'm-lite', label: 'Gemini Lite', provider_name: 'Google Gemini', tier: 'lite', locked: false, is_default: true, platform: true, credit_cost: 1, supports_vision: true },
+    { id: 'm-flash', label: 'Gemini Flash', provider_name: 'Google Gemini', tier: 'flash', locked: false, is_default: false, platform: true, credit_cost: 2, supports_vision: true },
+    { id: 'm-pro', label: 'Claude Pro', provider_name: 'Anthropic', tier: 'pro', locked: true, is_default: false, platform: true, credit_cost: 5, supports_vision: true },
   ];
   const { app, fallbackDialog, regenerateDialog, backdropBound } = createWorkspaceHarness({
     boot: { models, userCredits: 20 },
@@ -288,7 +292,7 @@ test('openRegenerateModal selects batch model when accessible, falls back when l
 
 test('submitRegenerate posts model_row_id, closes modal, starts tracking, refreshes credits, and handles 409', async () => {
   const models = [
-    { id: 'm-lite', label: 'Gemini Lite', provider_name: 'Google Gemini', tier: 'lite', locked: false, is_default: true, platform: true, credit_cost: 1 },
+    { id: 'm-lite', label: 'Gemini Lite', provider_name: 'Google Gemini', tier: 'lite', locked: false, is_default: true, platform: true, credit_cost: 1, supports_vision: true },
   ];
   let failWith409 = false;
   const { app, regenerateDialog, apiCalls, startedTrackIds, headerEl, getWakeCounts } = createWorkspaceHarness({
@@ -474,4 +478,99 @@ test('formatError describes the 30-minute preview lifetime and server storage ac
     formatError('storage_error', ''),
     'Temporary preview storage is unavailable. Any reserved credits were automatically refunded — please retry shortly.',
   );
+});
+
+const textOnly = {
+  id: 'm-text', label: 'Text Only', provider_name: 'Mine', tier: 'flash', locked: false, is_default: true,
+  platform: false, credit_cost: 0, supports_vision: false,
+};
+const vision = {
+  id: 'm-vision', label: 'Vision', provider_name: 'Google Gemini', tier: 'flash', locked: false, is_default: false,
+  platform: true, credit_cost: 2, supports_vision: true,
+};
+
+test('initial selection skips a text-only default Model', async () => {
+  const { app } = createWorkspaceHarness({ boot: { models: [textOnly, vision] } });
+  await app.init();
+  assert.equal(app.selectedModelId, 'm-vision');
+});
+
+test('switching to media moves a text-only selection with a notice; Text Concept keeps it', async () => {
+  const { app, toasts } = createWorkspaceHarness({ boot: { models: [textOnly, vision] } });
+  await app.init();
+
+  app.setInputMode('text');
+  app.selectedModelId = 'm-text';
+  assert.equal(app.canUseModel(textOnly), true);
+  app.setInputMode('media');
+  assert.equal(app.inputMode, 'media');
+  assert.equal(app.selectedModelId, 'm-vision');
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0].type, 'info');
+  assert.match(toasts[0].message, /Vision/);
+
+  app.setInputMode('text');
+  assert.equal(app.selectedModelId, 'm-vision');
+  assert.equal(toasts.length, 1);
+});
+
+test('switching to media clears the selection when no Model can read images', async () => {
+  const { app, toasts } = createWorkspaceHarness({ boot: { models: [textOnly, { ...vision, locked: true }] } });
+  await app.init();
+  assert.equal(app.selectedModelId, '');
+
+  app.setInputMode('text');
+  app.selectedModelId = 'm-text';
+  app.setInputMode('media');
+  assert.equal(app.selectedModelId, '');
+  assert.match(toasts[0].message, /no available model can read images/i);
+});
+
+test('submit validation blocks a text-only Model before any API call', async () => {
+  const { app, apiCalls } = createWorkspaceHarness({ boot: { models: [textOnly, vision] } });
+  app.selectedModelId = 'm-text';
+  app.files = [{ file: { name: 'a.png' } }];
+
+  await app.startGeneration();
+
+  assert.match(app.errorMsg, /text-only/i);
+  assert.equal(apiCalls.length, 0);
+});
+
+test('Retry and Regenerate choices follow the input mode of the Batch, not of the form', async () => {
+  const { app } = createWorkspaceHarness({ boot: { models: [textOnly, vision], userCredits: 20 } });
+  await app.init();
+  const ids = (models) => models.map((m) => m.id);
+  const batch = {
+    id: 'b-1', input_mode: 'media', status: 'failed', failed_items: 1, retryable_items: 1,
+    regenerable_items: 1, can_regenerate: true, model_row_id: 'm-text',
+  };
+
+  app.setInputMode('text');
+  app.selectedModelId = 'm-text';
+  app.activeBatch = { ...batch };
+  assert.deepEqual(ids(app.manualFallbackChoices()), ['m-vision']);
+  assert.deepEqual(ids(app.regenerateChoices()), ['m-vision']);
+  app.openRegenerateModal();
+  assert.equal(app.regenerateModelId, 'm-vision');
+
+  app.setInputMode('media');
+  app.activeBatch = { ...batch, input_mode: 'text' };
+  assert.deepEqual(ids(app.manualFallbackChoices()), ['m-text', 'm-vision']);
+  assert.deepEqual(ids(app.regenerateChoices()), ['m-text', 'm-vision']);
+
+  // Offers on a failed Item were already filtered by the server and carry no supports_vision.
+  const offers = [{ id: 'm-offer', label: 'Offer', tier: 'flash' }];
+  app.activeBatch = { ...batch, items: [{ status: 'failed', available_fallbacks: offers }] };
+  assert.deepEqual(app.manualFallbackChoices(), offers);
+});
+
+test('Retry does not preselect a Model that cannot be used for the Batch', () => {
+  const { app } = createWorkspaceHarness({ boot: { models: [textOnly] } });
+  app.selectedModelId = 'm-text';
+  app.activeBatch = { id: 'b-1', input_mode: 'media', status: 'failed', failed_items: 1, retryable_items: 1 };
+
+  app.openFallbackModal();
+
+  assert.equal(app.fallbackModelId, '');
 });
