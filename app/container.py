@@ -9,13 +9,12 @@ import httpx
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
-from app.core.logging import get_logger
 from app.core.rate_limit import RateLimiter, RedisSlidingWindowLimiter, SlidingWindowLimiter
 from app.db.session import create_engine, create_session_factory
-from app.services import billing_service
 from app.services.batch_lifecycle import BatchLifecycle
 from app.services.events import EventBus, InMemoryEventBus, RedisEventBus
 from app.services.model_dispatcher import ModelDispatcher
+from app.services.periodic_sweeps import PeriodicSweeps
 from app.services.rpm_pacer import InMemoryRpmPacer, RedisRpmPacer, RpmPacer
 from app.services.temporary_previews import TemporaryPreviews
 from app.services.transit_storage import TransitStorage, build_storage
@@ -23,8 +22,6 @@ from app.services.turnstile_service import TurnstileService
 from app.services.url_guard import install_ssrf_network_guard
 from app.worker.processor import BatchProcessor
 from app.worker.queue import InProcessTaskQueue, TaskiqTaskQueue, TaskQueue
-
-log = get_logger("container")
 
 
 @dataclass
@@ -43,22 +40,9 @@ class Container:
     processor: BatchProcessor
     turnstile: TurnstileService
     limiter: RateLimiter
+    periodic_sweeps: PeriodicSweeps
     redis: Any = None
     watchdog_task: asyncio.Task[None] | None = None
-
-    async def expire_temporary_previews(self) -> int:
-        if self.settings.task_queue_backend == "taskiq":
-            return 0
-        async with self.session_factory() as session:
-            count = await self.previews.expire(session)
-        if count:
-            log.info("temporary_previews_expired", count=count)
-        return count
-
-    async def renew_due_subscriptions(self) -> int:
-        if self.settings.task_queue_backend == "taskiq":
-            return 0
-        return await billing_service.renew_due_subscriptions(self.session_factory)
 
     def start_watchdog(self, interval_seconds: float = 60.0) -> None:
         if self.watchdog_task is not None and not self.watchdog_task.done():
@@ -67,19 +51,7 @@ class Container:
         async def _loop() -> None:
             while True:
                 await asyncio.sleep(interval_seconds)
-                if self.settings.task_queue_backend != "taskiq":
-                    try:
-                        await self.expire_temporary_previews()
-                    except Exception as exc:
-                        log.warning("watchdog_expiry_error", error=type(exc).__name__)
-                    try:
-                        await self.renew_due_subscriptions()
-                    except Exception as exc:
-                        log.warning("watchdog_renewal_error", error=type(exc).__name__)
-                try:
-                    await self.batches.recover_stale()
-                except Exception as exc:
-                    log.warning("watchdog_recovery_error", error=type(exc).__name__)
+                await self.periodic_sweeps.run_due()
 
         self.watchdog_task = asyncio.create_task(_loop())
 
@@ -163,5 +135,6 @@ async def build_container(settings: Settings, *, enqueue_via_taskiq: bool | None
         processor=processor,
         turnstile=turnstile,
         limiter=limiter,
+        periodic_sweeps=PeriodicSweeps(settings, factory, previews, batches),
         redis=redis,
     )

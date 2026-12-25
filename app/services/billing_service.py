@@ -75,6 +75,45 @@ class _RenewalCandidate:
     expected_period_end: datetime
 
 
+class SubscriptionRenewalError(RuntimeError):
+    """A renewal sweep finished, but some Subscriptions could not be renewed."""
+
+    def __init__(self, *, renewed: int, failed: int) -> None:
+        super().__init__(f"{failed} subscription renewal(s) failed, {renewed} renewed")
+        self.renewed = renewed
+        self.failed = failed
+
+
+async def _renew_subscription(
+    session_factory: async_sessionmaker[AsyncSession], cand: _RenewalCandidate, ref_now: datetime
+) -> bool:
+    """Claim the due period and grant its allowance in one transaction."""
+    next_end = next_billing_period_end(cand.expected_period_end, ref_now)
+    async with session_factory() as session:
+        claimed = await user_repo.advance_subscription_period_cas(
+            session,
+            cand.subscription_id,
+            expected_period_end=cand.expected_period_end,
+            next_period_end=next_end,
+            now=ref_now,
+        )
+        if not claimed:
+            return False
+        plan = await user_repo.get_plan(session, cand.plan_id)
+        if plan is None or not plan.is_active or plan.monthly_credits <= 0:
+            await session.rollback()
+            return False
+        await credit_repo.grant(
+            session,
+            cand.user_id,
+            plan.monthly_credits,
+            CreditReason.PLAN_ALLOWANCE,
+            note=f"Plan {plan.slug} allowance renewal",
+        )
+        await commit_with_retry(session)
+        return True
+
+
 async def renew_due_subscriptions(
     session_factory: async_sessionmaker[AsyncSession],
     *,
@@ -104,34 +143,22 @@ async def renew_due_subscriptions(
             )
         ]
 
-    renewed = 0
+    renewed = failed = 0
     for cand in candidates:
-        next_end = next_billing_period_end(cand.expected_period_end, ref_now)
-        async with session_factory() as session:
-            claimed = await user_repo.advance_subscription_period_cas(
-                session,
-                cand.subscription_id,
-                expected_period_end=cand.expected_period_end,
-                next_period_end=next_end,
-                now=ref_now,
+        try:
+            if await _renew_subscription(session_factory, cand, ref_now):
+                renewed += 1
+        except Exception as exc:
+            failed += 1
+            log.warning(
+                "subscription_renewal_failed",
+                subscription_id=str(cand.subscription_id),
+                error=type(exc).__name__,
             )
-            if not claimed:
-                continue
-            plan = await user_repo.get_plan(session, cand.plan_id)
-            if plan is None or not plan.is_active or plan.monthly_credits <= 0:
-                await session.rollback()
-                continue
-            await credit_repo.grant(
-                session,
-                cand.user_id,
-                plan.monthly_credits,
-                CreditReason.PLAN_ALLOWANCE,
-                note=f"Plan {plan.slug} allowance renewal",
-            )
-            await commit_with_retry(session)
-            renewed += 1
     if renewed:
         log.info("subscriptions_renewed", count=renewed)
+    if failed:
+        raise SubscriptionRenewalError(renewed=renewed, failed=failed)
     return renewed
 
 
