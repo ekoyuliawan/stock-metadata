@@ -5,7 +5,7 @@
 - Antigravity's built-in `research` subagent is read-only with no network access (use it for codebase walks and `code-review` with inline `git log`/`git diff`); for Matt Pocock's `research` skill (external web/MCP docs + writing Markdown), spawn `invoke_subagent` with `TypeName: "self"`.
 
 ## Delivery Workflow (Issues, Features & Bugfixes)
-- **Before editing code** for any GitHub issue, ticket, feature, or bugfix—whether invoked via `/implement`, `/implement-spec`, or a general request—read `docs/agents/delivery-workflow.md` and complete the full lifecycle: feature branch → pre-agreed seams & `tdd` (`red → green`) → verification → commit → two-axis `code-review` (with fixes/refactoring) → `pr` → contextual next-step recommendation (`/retro`, `/improve-codebase-architecture`, `/handoff`, or fresh session).
+- **Before editing code** for any GitHub issue, ticket, feature, or bugfix—whether invoked via `/implement`, `/implement-spec`, or a general request—read `docs/agents/delivery-workflow.md` and complete the full lifecycle: feature branch → pre-agreed seams & `tdd` (`red → green`) → verification → commit → two-axis `code-review` (self-review unless the diff touches Credits, login, security, or migrations; with fixes/refactoring) → `pr` → contextual next-step recommendation (`/retro`, `/improve-codebase-architecture`, `/handoff`, or fresh session).
 - For in-repo feature shaping/design interviews, always use `/grill-with-docs` (`grilling` + `domain-modeling` together, never stateless `/grill-me`); for unisolated bug reports, run `diagnosing-bugs` before completing `docs/agents/delivery-workflow.md`.
 
 ## Verification Commands

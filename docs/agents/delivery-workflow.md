@@ -22,7 +22,8 @@ Applies to every code change for a GitHub issue, ticket, feature, or bugfix—wh
 
 4. **Two-axis `code-review` & refactor:**
    - Read `code-review` (`SKILL.md`) and review all commits made in this session since the recorded base commit (`main`).
-   - Spawn two parallel read-only `research` subagents (Standards + Spec). Because `research` subagents have no shell access, paste `git log <base>..HEAD --oneline`, `git diff --merge-base <base>`, untracked files, the spec/issue text, `CODING_STANDARDS.md` (or pointer), and the full Fowler smell baseline directly into their prompts; for large diffs that risk stdout truncation, pass `git diff --stat --merge-base <base>`, inline hunks for smaller modified files, and explicit `read_file` paths for new/large files (or write the full diff to `<Artifact Directory Path>/scratch/`). If subagent spawning is unavailable, run each axis sequentially.
+   - **Who reviews:** use subagents only when the diff touches Credits, login, security, or migrations. For every other change, review it yourself along the same two axes without spawning subagents; this overrides the parallel sub-agents that the `code-review` skill asks for.
+   - For those risky changes, spawn two parallel read-only `research` subagents (Standards + Spec). Because `research` subagents have no shell access, paste `git log <base>..HEAD --oneline`, `git diff --merge-base <base>`, untracked files, the spec/issue text, `CODING_STANDARDS.md` (or pointer), and the full Fowler smell baseline directly into their prompts; for large diffs that risk stdout truncation, pass `git diff --stat --merge-base <base>`, inline hunks for smaller modified files, and explicit `read_file` paths for new/large files (or write the full diff to `<Artifact Directory Path>/scratch/`). If subagent spawning is unavailable, run each axis sequentially.
    - Address findings and perform any justified refactoring, re-run verification commands, and commit fixes on top of the feature branch.
 
 5. **Pull Request (`/pr`):**
@@ -45,7 +46,7 @@ When orchestrating a multi-ticket task graph via `/implement-spec`:
 - **Exploration notes:** save shared markdown notes in `<Artifact Directory Path>/scratch/` (outside the repo) and pass file paths as context pointers to implementer subagents.
 - **Parallel implementer worktrees:** map each ticket's isolated worktree to `invoke_subagent` with `TypeName: "self"` and `Workspace: "share"` (or `"branch"` when full clone isolation is needed). Each implementer subagent reads `tdd` (`SKILL.md`), confirms its branch is based on the integration branch, implements its ticket, and merges the integration branch tip before reporting done.
 - **Merging & cleanup:** integrate each completed implementer branch onto the integration branch *before* calling `manage_subagents` (`kill`), because killing a subagent deletes its `share`/`branch` workspace.
-- **Closing review & PR:** once all tickets land on the integration branch, run one two-axis `code-review` over the integration branch, fix any findings in a single fresh subagent, and update/open the PR using `pr` (`SKILL.md`) via `--body-file`.
+- **Closing review & PR:** once all tickets land on the integration branch, run one two-axis `code-review` over the integration branch (subagents only under the **Who reviews** rule in step 4), fix any findings in a single fresh subagent, and update/open the PR using `pr` (`SKILL.md`) via `--body-file`.
 
 **Antigravity subagent mapping (`research` vs `self`):**
 - Built-in `TypeName: "research"` runs in a **read-only sandbox with no network access**—use it for read-only codebase walks and parallel `code-review` axes (pasting `git log` / `git diff` into its prompt).
