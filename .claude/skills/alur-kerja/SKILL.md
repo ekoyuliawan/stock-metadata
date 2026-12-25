@@ -14,10 +14,12 @@ Aturan di sini menang atas skill lain di `.claude/skills/` bila berbeda.
 | Perencanaan atau analisis berat: perencanaan, bug-fixing, `improve-codebase-architecture`, grilling, `to-spec` | Opus | Medium atau High, sesuai kesulitan |
 | Eksekusi dengan instruksi yang jelas, misalnya ticket atau issue | Sonnet | Medium atau High |
 
+- Tentukan effort sebelum pekerjaan dimulai dengan menilai tingkat kesulitannya. Tugas yang cukup sulit langsung memakai High, karena mencoba Medium lalu mengulang dengan High berarti bekerja dua kali.
 - Periksa model yang benar-benar dipakai sebelum eksekusi dimulai. Kalau tidak sesuai tabel, beri tahu Eko dan tunggu.
 - Pertahankan model yang sama dari awal sampai akhir thread.
 - Pisahkan rencana dan eksekusi: Opus menulis issue, lalu setiap eksekusi dikerjakan di thread (sesi) baru dengan Sonnet.
-- Satu issue dikerjakan di satu thread.
+- Satu issue dikerjakan di satu thread. Perbaikan kecil hasil review tetap di sesi PR tersebut.
+- Issue untuk eksekusi memuat: keputusan yang sudah diambil, file terkait, perintah tes, kriteria selesai, serta model dan effort.
 
 ## Tes
 
@@ -41,6 +43,8 @@ Satu ronde: kirim semua pertanyaan sekaligus, masing-masing dengan saran jawaban
 Tanya Eko sebelum memakai server atau kredensial miliknya (SSH key, password, token), termasuk untuk pemeriksaan yang hanya membaca.
 
 ## Keluhan Eko
+
+Jaga daftar aturan tetap pendek: gabungkan catatan yang mirip dan hapus yang usang.
 
 Setiap hal penting yang dikeluhkan Eko dicatat di repository pada thread yang sama, tidak hanya di memory: di skill terkait bila skill itu milik proyek, atau di sini. Skill Matt Pocock (daftar di `.claude/skills/THIRD_PARTY_NOTICES.md`) adalah salinan vendor yang bisa tertimpa saat diperbarui, jadi keluhan tentang skill itu dicatat di sini. Satu baris per keluhan: apa yang terjadi, lalu aturan yang mencegahnya.
 
