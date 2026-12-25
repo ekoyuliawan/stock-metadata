@@ -29,6 +29,9 @@ TRANSIT_DIR = "/var/tmp/stock-metadata-transit"
 TRIAL_CREDITS = 20
 LITE_COST = 2
 BATCH_SECONDS = 90
+# Docker gives its first verdict within the start period plus three 30-second intervals.
+HEALTH_SECONDS = 150
+HEALTH_TEMPLATE = "{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}"
 # The most frequent cron is every 5 minutes.
 SCHEDULER_SECONDS = 360
 # What the worker logs when its child process dies or a task blows up.
@@ -273,6 +276,19 @@ class ServerCheck:
 
         wait_for("scheduled task handled by the worker", SCHEDULER_SECONDS, handled)
 
+    def container_health(self) -> None:
+        # A health check that does not fit the service leaves it "unhealthy" after about two minutes.
+        for service, expected in (("app", "healthy"), ("worker", "none"), ("scheduler", "none")):
+            self.expect_health(service, expected)
+
+    def expect_health(self, service: str, expected: str) -> None:
+        def settled() -> bool:
+            return self.stack.container_state(service, HEALTH_TEMPLATE) != "starting"
+
+        wait_for(f"health verdict for {service}", HEALTH_SECONDS, settled)
+        health = self.stack.container_state(service, HEALTH_TEMPLATE)
+        expect(health == expected, f"{service} health is '{health}', not '{expected}'")
+
     def clean_run(self) -> None:
         # A running container is not enough: `taskiq worker` restarts dead child processes by itself.
         for service in ("app", "worker", "scheduler"):
@@ -295,6 +311,7 @@ class ServerCheck:
             ("Credits charged", self.credits),
             ("Temporary Preview purged", self.purge),
             ("scheduler sends a task and the worker finishes it", self.scheduler),
+            ("container health", self.container_health),
             ("clean run: no restarts or failed sweeps", self.clean_run),
         ]
         for name, step in steps:

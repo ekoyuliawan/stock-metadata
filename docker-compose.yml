@@ -46,6 +46,9 @@ services:
   worker:
     build: .
     command: ["taskiq", "worker", "app.worker.main:broker", "--workers", "1", "--max-async-tasks", "20"]
+    # The image health check asks the web server, which this service does not run.
+    healthcheck:
+      disable: true
     env_file: .env
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-metadata}:${POSTGRES_PASSWORD:-metadata_dev_password}@postgres:5432/${POSTGRES_DB:-metadata}
@@ -64,6 +67,9 @@ services:
   scheduler:
     build: .
     command: ["taskiq", "scheduler", "app.worker.main:scheduler"]
+    # The image health check asks the web server, which this service does not run.
+    healthcheck:
+      disable: true
     env_file: .env
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-metadata}:${POSTGRES_PASSWORD:-metadata_dev_password}@postgres:5432/${POSTGRES_DB:-metadata}

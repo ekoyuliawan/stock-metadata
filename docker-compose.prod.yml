@@ -91,6 +91,9 @@ services:
     image: stock-metadata:prod
     restart: unless-stopped
     command: ["taskiq", "worker", "app.worker.main:broker", "--workers", "1", "--max-async-tasks", "20"]
+    # The image health check asks the web server, which this service does not run.
+    healthcheck:
+      disable: true
     env_file: .env
     environment:
       APP_ENV: production
@@ -118,6 +121,9 @@ services:
     image: stock-metadata:prod
     restart: unless-stopped
     command: ["taskiq", "scheduler", "app.worker.main:scheduler"]
+    # The image health check asks the web server, which this service does not run.
+    healthcheck:
+      disable: true
     env_file: .env
     environment:
       APP_ENV: production
