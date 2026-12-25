@@ -42,10 +42,10 @@
           <p class="text-[13px] ds-muted mt-0.5">Up to <span class="ds-mono font-semibold">{{ cfg.max_bulk_files }}</span> assets per batch &middot; Original assets stay on your device</p>
         </div>
         <div class="ds-segmented shrink-0" role="tablist" aria-label="Input mode">
-          <button type="button" role="tab" :aria-selected="inputMode==='media'" @click="inputMode='media'"
+          <button type="button" role="tab" :aria-selected="inputMode==='media'" @click="setInputMode('media')"
                   :class="inputMode==='media' ? 'is-active' : ''"
                   class="ds-segmented-btn">Media Files</button>
-          <button type="button" role="tab" :aria-selected="inputMode==='text'" @click="inputMode='text'"
+          <button type="button" role="tab" :aria-selected="inputMode==='text'" @click="setInputMode('text')"
                   :class="inputMode==='text' ? 'is-active' : ''"
                   class="ds-segmented-btn">Text Concept</button>
         </div>
@@ -131,8 +131,8 @@
         <label class="ds-label">Select Model</label>
         <div x-show="models.length > 0" class="grid grid-cols-1 gap-2 max-h-80 overflow-y-auto pr-1 ds-scroll">
           <template x-for="m in models" :key="m.id">
-            <button type="button" @click="if(!m.locked) selectedModelId = m.id"
-                    :disabled="m.locked"
+            <button type="button" @click="if(canUseModel(m)) selectedModelId = m.id"
+                    :disabled="!canUseModel(m)"
                     :class="selectedModelId === m.id ? 'is-selected' : ''"
                     class="ds-option-card">
               <div class="flex items-center justify-between gap-3">
@@ -144,6 +144,7 @@
               <div class="text-xs ds-muted mt-1 flex justify-between items-center gap-2">
                 <span class="truncate" x-text="m.provider_name"></span>
                 <div class="flex items-center gap-1.5 shrink-0">
+                  <span x-show="inputMode==='media' && !m.supports_vision" x-cloak class="ds-badge ds-badge-neutral">Text-only</span>
                   <span x-show="m.cooling_down" x-cloak class="ds-badge ds-badge-warning">Cooling down</span>
                   <span class="font-semibold ds-mono" x-text="m.locked ? 'Locked' : window.Metadata.formatLabel('tier', m.tier)"></span>
                 </div>
@@ -407,7 +408,7 @@
       </div>
       <div class="flex justify-end gap-2.5 pt-1">
         <button type="button" @click="closeFallbackModal()" autofocus class="ds-btn ds-btn-secondary ds-btn-md">Close</button>
-        <button type="button" @click="submitRetryFailed()" :disabled="retryingFailed" :aria-busy="retryingFailed" class="ds-btn ds-btn-primary ds-btn-md">
+        <button type="button" @click="submitRetryFailed()" :disabled="retryingFailed || !fallbackModelId" :aria-busy="retryingFailed" class="ds-btn ds-btn-primary ds-btn-md">
           <span x-show="retryingFailed" class="ds-spinner"></span>
           <span x-text="retryingFailed ? 'Retrying...' : 'Retry Now'"></span>
         </button>

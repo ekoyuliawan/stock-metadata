@@ -14,7 +14,7 @@ from app.models import User
 from app.models.enums import UserRole
 from app.services import web_context_service
 
-ASSET_VERSION = "20261224r1"
+ASSET_VERSION = "20261225r1"
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 templates.env.filters["ui_label"] = format_ui_label

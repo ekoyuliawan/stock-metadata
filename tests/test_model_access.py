@@ -13,7 +13,7 @@ from app.domain.catalog_scope import PLATFORM_SCOPE
 from app.models import ProviderApiKey
 from app.models.enums import ModelTier, ProviderProtocol
 from app.repositories import credit_repo, user_repo
-from app.schemas.provider import ApiKeyIn, ModelIn, ProviderIn
+from app.schemas.provider import ApiKeyIn, ModelIn, ModelUpdate, ProviderIn
 from app.services.catalog_service import ScopedCatalog
 from app.worker.queue import InProcessTaskQueue
 from tests.conftest import (
@@ -27,6 +27,12 @@ from tests.conftest import (
 EMAIL = "access@test.example"
 NOT_AVAILABLE = "Selected model is not available."
 NO_ACTIVE_KEY = "This connection has no active API key. Add one in API Connections."
+TEXT_ONLY = "This model is text-only and cannot read images. Choose a vision-capable model."
+PNG = (
+    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+    b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0"
+    b"\x00\x00\x03\x01\x01\x00\xc9\xfe\x92\xef\x00\x00\x00\x00IEND\xaeB`\x82"
+)
 
 
 @pytest.fixture
@@ -224,3 +230,105 @@ async def test_model_with_every_key_cooling_down_is_still_listed_and_accepted(
 
     assert listed["cooling_down"] is True
     assert res.status_code == 201, res.text
+
+
+async def _add_text_only_model(app: FastAPI) -> uuid.UUID:
+    """A text-only Flash Model on the seeded Provider, so the seeded Gemini Flash could stand in for it."""
+    async with app.state.container.session_factory() as session:
+        catalog = ScopedCatalog(session, PLATFORM_SCOPE, app.state.container.settings)
+        seeded = next(m for m in await catalog.list_models() if m.tier == ModelTier.FLASH and m.supports_vision)
+        model = await catalog.create_model(
+            ModelIn(
+                provider_id=seeded.provider_id,
+                model_id="text-only-flash",
+                label="Text Only Flash",
+                tier=ModelTier.FLASH,
+                supports_vision=False,
+            )
+        )
+        await session.commit()
+        return model.id
+
+
+async def _vision_flash_model_id(client: httpx.AsyncClient, headers: dict[str, str]) -> str:
+    models = (await client.get("/api/v1/config/public", headers=headers)).json()["models"]
+    return str(next(m["id"] for m in models if m["platform"] and m["tier"] == "flash" and m["supports_vision"]))
+
+
+async def _submit_media(client: httpx.AsyncClient, headers: dict[str, str], model_row_id: object) -> httpx.Response:
+    asset = await client.post("/api/v1/assets", headers={**headers, "X-Original-Filename": "mug.png"}, content=PNG)
+    assert asset.status_code == 201, asset.text
+    return await client.post(
+        "/api/v1/batches",
+        headers=headers,
+        json={"input_mode": "media", "model_row_id": str(model_row_id), "asset_ids": [asset.json()["id"]]},
+    )
+
+
+async def test_media_submit_rejects_a_text_only_model_before_any_reservation(
+    test_app: FastAPI, client: httpx.AsyncClient, headers: dict[str, str]
+) -> None:
+    model_id = await _add_text_only_model(test_app)
+    before = await _money_and_batches(test_app, client, headers)
+
+    res = await _submit_media(client, headers, model_id)
+
+    assert res.status_code == 422, res.text
+    assert res.json()["error"]["message"] == TEXT_ONLY
+    assert await _money_and_batches(test_app, client, headers) == before
+
+
+async def test_text_concept_submit_accepts_a_text_only_model(
+    test_app: FastAPI, client: httpx.AsyncClient, headers: dict[str, str]
+) -> None:
+    res = await _submit(client, headers, await _add_text_only_model(test_app))
+
+    assert res.status_code == 201, res.text
+
+
+@pytest.mark.parametrize("command", ["retry-failed", "regenerate"])
+async def test_media_retry_and_regenerate_reject_a_text_only_model(
+    test_app: FastAPI, client: httpx.AsyncClient, headers: dict[str, str], command: str
+) -> None:
+    install_fake_adapter(test_app, FakeProviderAdapter(fail=True))
+    queue = test_app.state.container.queue
+    assert isinstance(queue, InProcessTaskQueue)
+    text_only_id = await _add_text_only_model(test_app)
+    own_id = await _vision_flash_model_id(client, headers)
+    submitted = await _submit_media(client, headers, own_id)
+    assert submitted.status_code == 201, submitted.text
+    batch_url = f"/api/v1/batches/{submitted.json()['id']}"
+    await queue.drain()
+    batch_before = (await client.get(batch_url, headers=headers)).json()
+    assert batch_before["status"] == "failed"
+    money_before = await _money_and_batches(test_app, client, headers)
+
+    async def rejected(body: dict[str, str]) -> None:
+        res = await client.post(f"{batch_url}/{command}", headers=headers, json=body)
+        assert res.status_code == 422, res.text
+        assert res.json()["error"]["message"] == TEXT_ONLY
+        assert (await client.get(batch_url, headers=headers)).json() == batch_before
+        assert await _money_and_batches(test_app, client, headers) == money_before
+
+    await rejected({"model_row_id": str(text_only_id)})
+
+    async with test_app.state.container.session_factory() as session:
+        catalog = ScopedCatalog(session, PLATFORM_SCOPE, test_app.state.container.settings)
+        await catalog.update_model(uuid.UUID(own_id), ModelUpdate(supports_vision=False))
+        await session.commit()
+    await rejected({})
+
+
+async def test_media_submit_on_another_contributors_text_only_model_answers_not_found(
+    test_app: FastAPI, client: httpx.AsyncClient, headers: dict[str, str]
+) -> None:
+    owner = await register_contributor(client, email="owner@test.example", username="model_owner")
+    provider_id, model_id = await _add_byok_model(client, owner)
+    await _add_byok_key(client, owner, provider_id)
+    flagged = await client.patch(f"/api/v1/byok/models/{model_id}", headers=owner, json={"supports_vision": False})
+    assert flagged.status_code == 200, flagged.text
+
+    res = await _submit_media(client, headers, model_id)
+
+    assert res.status_code == 404, res.text
+    assert res.json()["error"]["message"] == NOT_AVAILABLE
