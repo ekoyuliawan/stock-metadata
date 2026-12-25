@@ -123,7 +123,7 @@ class PeriodicSweeps:
         # At Local Mode startup nothing else can still be processing an Item.
         return await self._batches.recover_stale(fail_all_inflight=True)
 
-    async def _expire_previews(self) -> int:
+    async def _expire_temporary_previews(self) -> int:
         async with self._sf() as session:
             count = await self._previews.expire(session)
         if count:
@@ -154,7 +154,7 @@ SWEEPS: tuple[Sweep, ...] = (
         in_production_web=True,
         at_worker_startup=True,
     ),
-    Sweep("expiry", "cleanup_expired_assets", PeriodicSweeps._expire_previews, cron="*/15 * * * *"),
+    Sweep("expiry", "cleanup_expired_assets", PeriodicSweeps._expire_temporary_previews, cron="*/15 * * * *"),
     Sweep("subscription_renewal", "renew_due_subscriptions", PeriodicSweeps._renew_subscriptions, cron="0 * * * *"),
     Sweep(
         "record_pruning",

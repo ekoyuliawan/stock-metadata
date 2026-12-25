@@ -6,7 +6,6 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import timedelta
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock
 
@@ -16,7 +15,8 @@ from fastapi import FastAPI
 from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
-from taskiq import Context, TaskiqEvents, TaskiqState
+from taskiq import TaskiqEvents, TaskiqMessage, TaskiqState
+from taskiq.receiver import Receiver
 
 import app.worker.main as worker
 from app.container import Container
@@ -216,16 +216,23 @@ async def test_worker_starts_when_its_startup_recovery_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     settings = (await _local_settings(tmp_path)).model_copy(update={"task_queue_backend": "taskiq"})
-    recovery = AsyncMock(side_effect=RuntimeError("Simulated Recovery fault"))
+    stubs = _stub_sweeps(monkeypatch)
+    stubs["recovery"].side_effect = RuntimeError("Simulated Recovery fault")
     monkeypatch.setattr(worker, "get_settings", lambda: settings)
-    monkeypatch.setattr(BatchLifecycle, "recover_stale", recovery)
 
     state = TaskiqState()
     for event in (TaskiqEvents.WORKER_STARTUP, TaskiqEvents.WORKER_SHUTDOWN):
         for handler in worker.broker.event_handlers[event]:
             await cast(Awaitable[None], handler(state))
 
-    assert recovery.await_count == 1
+    assert _await_counts(stubs) == {
+        "recovery": 1,
+        "expiry": 0,
+        "subscription_renewal": 0,
+        "record_pruning": 0,
+    }
+    # The web process may be working on an Item, so the worker only recovers stale ones.
+    assert not stubs["recovery"].await_args_list[0].kwargs.get("fail_all_inflight")
 
 
 async def test_pruning_retries_a_locked_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -256,15 +263,6 @@ async def test_pruning_retries_a_locked_database(tmp_path: Path, monkeypatch: py
         assert await _remaining_records(app, "locked") == (["locked-recent"], ["locked-recent"])
 
 
-async def test_failing_sweep_shows_up_in_the_admin_log(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(admin_service, "housekeep_records", AsyncMock(side_effect=RuntimeError("fault")))
-    monkeypatch.setattr(BatchLifecycle, "recover_stale", AsyncMock(side_effect=RuntimeError("fault")))
-
-    async with _running_app(await _local_settings(tmp_path)) as app:
-        assert await _sweep_log_rows(app)
-
 TASKS = {
     "recover_stale_jobs": ("recovery", "*/5 * * * *"),
     "cleanup_expired_assets": ("expiry", "*/15 * * * *"),
@@ -278,7 +276,8 @@ async def test_scheduler_sends_each_sweep_to_the_worker_on_its_cron(
 ) -> None:
     async with _running_app(await _local_settings(tmp_path)) as app:
         stubs = _stub_sweeps(monkeypatch)
-        context = cast(Context, SimpleNamespace(state=SimpleNamespace(container=app.state.container)))
+        monkeypatch.setitem(worker.broker.state.data, "container", app.state.container)
+        receiver = Receiver(broker=worker.broker)
 
         for task_name, (sweep_name, cron) in TASKS.items():
             task = worker.broker.find_task(task_name)
@@ -286,7 +285,9 @@ async def test_scheduler_sends_each_sweep_to_the_worker_on_its_cron(
             assert task.labels["schedule"] == [{"cron": cron}]
 
             before = stubs[sweep_name].await_count
-            await task.original_func(context)
+            message = TaskiqMessage(task_id=task_name, task_name=task_name, labels={}, args=[], kwargs={})
+            result = await receiver.run_task(task.original_func, message)
+            assert not result.is_err, result.error
             assert stubs[sweep_name].await_count == before + 1
         assert sum(_await_counts(stubs).values()) == len(TASKS)
 

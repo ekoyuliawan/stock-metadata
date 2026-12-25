@@ -1,7 +1,6 @@
 """Taskiq worker & scheduler entrypoint (`taskiq worker app.worker.main:broker`)."""
 
 import uuid
-from typing import Annotated
 
 from taskiq import Context, TaskiqDepends, TaskiqEvents, TaskiqScheduler, TaskiqState
 from taskiq.schedule_sources import LabelScheduleSource
@@ -16,7 +15,6 @@ log = get_logger("worker")
 
 broker = RedisStreamBroker(url=get_settings().redis_url)
 _TASKIQ_CONTEXT: Context = TaskiqDepends()
-type TaskiqContext = Annotated[Context, TaskiqDepends()]
 
 
 @broker.on_event(TaskiqEvents.WORKER_STARTUP)
@@ -38,13 +36,13 @@ async def shutdown(state: TaskiqState) -> None:
 
 
 @broker.task(task_name="process_batch_job")
-async def process_batch_job(batch_id: str, context: TaskiqContext = _TASKIQ_CONTEXT) -> None:
+async def process_batch_job(batch_id: str, context: Context = _TASKIQ_CONTEXT) -> None:
     container: Container = context.state.container
     await container.processor.process_batch(uuid.UUID(batch_id))
 
 
 def _register_sweep(task_name: str, cron: str) -> None:
-    async def run_sweep(context: TaskiqContext = _TASKIQ_CONTEXT) -> int:
+    async def run_sweep(context: Context = _TASKIQ_CONTEXT) -> int:
         container: Container = context.state.container
         return await container.periodic_sweeps.run(task_name)
 
