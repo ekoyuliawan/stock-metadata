@@ -34,3 +34,7 @@ jobs:
 
       - name: Lint, typecheck, JS tests and pytest
         run: python scripts/check.py --full
+
+      # Starts a temporary PostgreSQL 18 container, the production version.
+      - name: Migrations and pytest on PostgreSQL 18
+        run: python scripts/check.py --full postgres tests
