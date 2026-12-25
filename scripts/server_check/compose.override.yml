@@ -1,0 +1,29 @@
+# Laid over docker-compose.prod.yml by `python scripts/check.py server`. Paths are relative to the repository root.
+# `!override` replaces a list instead of appending to it, so `.env` and port 8000 stay untouched.
+services:
+  migrate:
+    image: stock-metadata:server-check
+    env_file: !override ["${SERVER_CHECK_ENV_FILE:?}"]
+
+  app:
+    image: stock-metadata:server-check
+    env_file: !override ["${SERVER_CHECK_ENV_FILE:?}"]
+    ports: !override ["127.0.0.1::8000"]
+
+  worker:
+    image: stock-metadata:server-check
+    env_file: !override ["${SERVER_CHECK_ENV_FILE:?}"]
+
+  scheduler:
+    image: stock-metadata:server-check
+    env_file: !override ["${SERVER_CHECK_ENV_FILE:?}"]
+
+  fake-provider:
+    image: stock-metadata:server-check
+    command: ["python", "/srv/fake_provider.py"]
+    environment:
+      FAKE_PROVIDER_KEY: ${SERVER_CHECK_PROVIDER_KEY:?}
+    volumes:
+      - ./scripts/server_check/fake_provider.py:/srv/fake_provider.py:ro
+    healthcheck:
+      disable: true

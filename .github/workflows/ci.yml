@@ -38,3 +38,19 @@ jobs:
       # Starts a temporary PostgreSQL 18 container, the production version.
       - name: Migrations and pytest on PostgreSQL 18
         run: python scripts/check.py --full postgres tests
+
+  # Separate from `verify` so the two run in parallel. Standard library only, so nothing to install.
+  server:
+    name: Production Mode Server Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Start docker-compose.prod.yml and process one Batch
+        run: python scripts/check.py server

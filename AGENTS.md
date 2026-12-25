@@ -18,6 +18,7 @@
   - One test while working: `.venv\Scripts\python.exe scripts/check.py test tests/test_x.py -k name`
   - Flaky test: `.venv\Scripts\python.exe scripts/check.py repeat 20 tests/test_x.py -k name`
   - Migrations or race conditions on PostgreSQL 18 (needs Docker running): `.venv\Scripts\python.exe scripts/check.py postgres tests`
+  - Production Mode stack, one Batch and the scheduler (needs Docker running, about 5 minutes): `.venv\Scripts\python.exe scripts/check.py server`
   - Linux (cloud, CI): the same commands with `python` or `.venv/bin/python`. In a worktree without its own `.venv`, use the main checkout's Python by full path.
 - Do not write throwaway test scripts, debug test files or temporary database containers. Exception: when these commands cannot cover the situation, write one outside the repository, delete it afterwards and say why it was needed. If the need will recur, add it to `scripts/check.py` instead.
 
