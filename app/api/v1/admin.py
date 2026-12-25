@@ -84,7 +84,8 @@ async def test_default_connection(
     session: DbSession,
     container: ContainerDep,
 ) -> ConnectionTestResponse:
-    return await container.model_dispatcher.probe_default_platform(session, payload.prompt, payload.model_id)
+    await session.commit()  # give the connection back to the pool while the Provider is called
+    return await container.model_dispatcher.probe_default_platform(payload.prompt, payload.model_id)
 
 
 @router.get("/users", response_model=list[AdminUserOut])

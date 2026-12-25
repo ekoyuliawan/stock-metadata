@@ -17,6 +17,10 @@ from app.core.exceptions import AuthError
 _hasher = PasswordHash.recommended()
 
 
+class SecretDecryptError(AuthError):
+    """A stored secret was not encrypted with the current key."""
+
+
 def hash_password(password: str) -> str:
     return _hasher.hash(password)
 
@@ -98,7 +102,7 @@ def decrypt_secret(token: str, settings: Settings | None = None) -> str:
     try:
         return _fernet(settings).decrypt(token.encode("utf-8")).decode("utf-8")
     except InvalidToken as exc:
-        raise AuthError("Stored secret cannot be decrypted (wrong ENCRYPTION_KEY?).") from exc
+        raise SecretDecryptError("Stored secret cannot be decrypted (wrong ENCRYPTION_KEY?).") from exc
 
 
 def mask_key(key: str) -> str:

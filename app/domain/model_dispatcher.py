@@ -118,7 +118,6 @@ class ProbeOutcome:
     success: bool
     response_text: str
     error: str
-    poison_key_error: bool
 
 
 def decide_key_fault(
@@ -131,25 +130,28 @@ def decide_key_fault(
     attempt: int,
     max_attempts: int,
 ) -> FaultDecision:
-    """Compute cooldown and retry policy without I/O side effects."""
+    """Compute cooldown and retry policy without I/O side effects.
+
+    A key cools down only when the app gives up on it, so a decision that retries never carries a cooldown.
+    """
     is_single_key = key_count <= 1
     is_ai_gateway = topology == ProviderTopology.AI_GATEWAY
+    retry_wait: float | None = None
+    if attempt < max_attempts - 1 and kind != "bad_request":
+        if kind == "bad_output":
+            retry_wait = 0.0
+        elif kind == "transient" and is_ai_gateway:
+            retry_wait = min(retry_after_seconds + 0.5, 6.0) if retry_after_seconds is not None else 1.0
+        elif kind in ("transient", "rate_limit") and retry_after_seconds is not None and retry_after_seconds <= 8.0:
+            retry_wait = min(retry_after_seconds + 0.5, 6.0)
+    if retry_wait is not None:
+        return FaultDecision(False, 0, True, retry_wait)
     apply_cooldown = kind == "auth" or (
         base_cooldown_seconds > 0
         and not (is_single_key and is_ai_gateway)
         and not (is_single_key and kind == "transient")
     )
-    cooldown_s = base_cooldown_seconds if apply_cooldown else 0
-    if attempt >= max_attempts - 1 or kind == "bad_request":
-        return FaultDecision(apply_cooldown, cooldown_s, False, 0.0)
-    if kind == "bad_output":
-        return FaultDecision(apply_cooldown, cooldown_s, True, 0.0)
-    if kind == "transient" and is_ai_gateway:
-        wait_s = min(retry_after_seconds + 0.5, 6.0) if retry_after_seconds is not None else 1.0
-        return FaultDecision(apply_cooldown, cooldown_s, True, wait_s)
-    if kind in ("transient", "rate_limit") and retry_after_seconds is not None and retry_after_seconds <= 8.0:
-        return FaultDecision(apply_cooldown, cooldown_s, True, min(retry_after_seconds + 0.5, 6.0))
-    return FaultDecision(apply_cooldown, cooldown_s, False, 0.0)
+    return FaultDecision(apply_cooldown, base_cooldown_seconds if apply_cooldown else 0, False, 0.0)
 
 
 def select_auto_fallbacks(models: Sequence[ModelPair], primary: ModelPair, needs_vision: bool) -> list[ModelPair]:
@@ -203,9 +205,9 @@ def evaluate_zero_model_probe(
             if discovered_count
             else "Connected — endpoint reachable. Register a model ID below."
         )
-        return ProbeOutcome(HealthProbeStatus.HEALTHY, True, msg, "", False)
+        return ProbeOutcome(HealthProbeStatus.HEALTHY, True, msg, "")
     err_msg = (discovery_err_msg or "Add a model ID or check your endpoint URL.")[:500]
-    return ProbeOutcome(HealthProbeStatus.FAILED, False, "", err_msg, True)
+    return ProbeOutcome(HealthProbeStatus.FAILED, False, "", err_msg)
 
 
 def evaluate_ping_probe(
@@ -218,7 +220,7 @@ def evaluate_ping_probe(
     ping_err_msg: str | None,
 ) -> ProbeOutcome:
     if ping_err_kind is None and response_text is not None:
-        return ProbeOutcome(HealthProbeStatus.HEALTHY, True, response_text[:500], "", False)
+        return ProbeOutcome(HealthProbeStatus.HEALTHY, True, response_text[:500], "")
     human_err = (ping_err_msg or "Upstream provider request failed.")[:500]
     if discovery_ok and ping_err_kind != "auth":
         degraded_msg = (
@@ -226,5 +228,5 @@ def evaluate_ping_probe(
             f"but test ping to '{chosen_model}' failed: {human_err} "
             "Try pinging or selecting another model."
         )[:500]
-        return ProbeOutcome(HealthProbeStatus.DEGRADED, False, "", degraded_msg, False)
-    return ProbeOutcome(HealthProbeStatus.FAILED, False, "", human_err, True)
+        return ProbeOutcome(HealthProbeStatus.DEGRADED, False, "", degraded_msg)
+    return ProbeOutcome(HealthProbeStatus.FAILED, False, "", human_err)

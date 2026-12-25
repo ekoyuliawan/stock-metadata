@@ -235,7 +235,7 @@ async def test_model_dispatcher_preserves_ai_gateway_and_direct_attempt_limits(
     async def _noop_sleep(_seconds: float) -> None:
         return None
 
-    monkeypatch.setattr("app.services._ai_key_pool.asyncio.sleep", _noop_sleep)
+    monkeypatch.setattr("app.services.provider_calls.asyncio.sleep", _noop_sleep)
 
     transport = httpx.ASGITransport(app=test_app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
