@@ -8,6 +8,7 @@ import pytest
 from fastapi import FastAPI
 
 from app.services.turnstile_service import TurnstileService
+from app.services.url_guard import SafeMockTransport
 from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD, bearer_headers
 
 LOGIN = ("/api/v1/auth/login", {"identifier": "someone@test.example", "password": "StrongPassword123!"})
@@ -53,6 +54,21 @@ async def test_missing_turnstile_keys_block_the_attempt_and_leave_an_audit_log(
     assert await _audit_log(client, admin) == [(403, "Turnstile enabled but keys are missing (fail-closed).")]
 
 
+async def test_a_turnstile_secret_that_no_longer_decrypts_is_audited_as_misconfigured(
+    test_app: FastAPI, client: httpx.AsyncClient
+) -> None:
+    admin = await _enable_turnstile(client, turnstile_site_key="site-key", turnstile_secret="secret-key")
+    container = test_app.state.container
+    changed = container.settings.model_copy(update={"encryption_key": "another-encrypt-key-at-least-32-chars!!"})
+    container.turnstile = TurnstileService(container.session_factory, container.http, changed)
+    res = await client.post(LOGIN[0], json={**LOGIN[1], "cf_turnstile_response": "token"})
+    assert res.status_code == 403
+    assert res.json()["error"]["code"] == "turnstile_failed"
+    assert await _audit_log(client, admin) == [
+        (403, "Turnstile secret cannot be decrypted, ENCRYPTION_KEY may have changed (fail-closed).")
+    ]
+
+
 def _unreachable(_request: httpx.Request) -> httpx.Response:
     raise httpx.ConnectError("connection refused")
 
@@ -78,7 +94,7 @@ async def test_only_a_check_that_could_not_run_is_logged(
 ) -> None:
     admin = await _enable_turnstile(client, turnstile_site_key="site-key", turnstile_secret="secret-key")
     container = test_app.state.container
-    async with httpx.AsyncClient(transport=httpx.MockTransport(cloudflare)) as cloudflare_http:
+    async with httpx.AsyncClient(transport=SafeMockTransport(httpx.MockTransport(cloudflare))) as cloudflare_http:
         container.turnstile = TurnstileService(container.session_factory, cloudflare_http, container.settings)
         res = await client.post(LOGIN[0], json={**LOGIN[1], "cf_turnstile_response": "token"})
     assert res.status_code == 403

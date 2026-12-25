@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
 from app.core.constants import TURNSTILE_VERIFY_URL
-from app.core.exceptions import TurnstileError
+from app.core.exceptions import AuthError, TurnstileError
 from app.core.logging import get_logger
 from app.core.security import decrypt_secret
 from app.db.session import commit_with_retry
@@ -67,7 +67,13 @@ class TurnstileService:
         self._cleared.pop(identity, None)
         if not token:
             raise TurnstileError("Please complete the security check.")
-        secret = decrypt_secret(cfg.turnstile_secret_encrypted, self._settings)
+        try:
+            secret = decrypt_secret(cfg.turnstile_secret_encrypted, self._settings)
+        except AuthError as exc:
+            await self._audit(
+                "Turnstile secret cannot be decrypted, ENCRYPTION_KEY may have changed (fail-closed).", 403
+            )
+            raise TurnstileError("Security check is misconfigured. Access is blocked.") from exc
         try:
             resp = await self._client.post(
                 TURNSTILE_VERIFY_URL,

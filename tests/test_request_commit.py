@@ -40,7 +40,7 @@ def failing_commits(app: FastAPI) -> Iterator[None]:
         event.remove(engine, "commit", _refuse)
 
 
-async def test_upload_is_not_reported_created_when_the_commit_fails(
+async def test_temporary_preview_is_not_reported_created_when_the_commit_fails(
     test_app: FastAPI, client: httpx.AsyncClient
 ) -> None:
     headers = await register_contributor(client, email="up@test.example", username="up_u")
@@ -112,3 +112,20 @@ async def test_reset_email_is_sent_only_once_its_link_is_saved(
         "/api/v1/auth/reset-password", json={"token": token, "password": "EvenStronger456!"}
     )
     assert res.status_code == 200, res.text
+
+
+async def test_readiness_reports_degraded_when_the_database_connection_drops(
+    test_app: FastAPI, client: httpx.AsyncClient
+) -> None:
+    def _drop(*_args: object) -> None:
+        # aiosqlite's wording for a lost connection, which SQLAlchemy treats as a disconnect.
+        raise sqlite3.OperationalError("no active connection")
+
+    engine = test_app.state.container.engine.sync_engine
+    event.listen(engine, "do_execute", _drop)
+    try:
+        res = await client.get("/readyz")
+    finally:
+        event.remove(engine, "do_execute", _drop)
+    assert res.status_code == 503
+    assert res.json() == {"status": "degraded", "db": False, "storage": True, "redis": True}
