@@ -131,6 +131,7 @@ def build_scoped_catalog_router(
         session: DbSession,
         container: ContainerDep,
     ) -> ConnectionTestResponse:
-        return await container.model_dispatcher.probe(session, scope, provider_id, payload.prompt, payload.model_id)
+        await session.commit()  # give the connection back to the pool while the Provider is called
+        return await container.model_dispatcher.probe(scope, provider_id, payload.prompt, payload.model_id)
 
     return router

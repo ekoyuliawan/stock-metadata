@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import ColumnElement, delete, func, or_, select, update
+from sqlalchemy import ColumnElement, case, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.constants import DEFAULT_BASE_PROMPT
@@ -141,15 +141,21 @@ async def record_key_result(
     key_id: uuid.UUID,
     *,
     failed: bool,
+    now: datetime,
     cooldown_until: datetime | None = None,
     error: str | None = None,
 ) -> None:
-    values: dict[str, object] = {"total_requests": ProviderApiKey.total_requests + 1}
+    values: dict[str, object] = {"total_requests": ProviderApiKey.total_requests + 1, "updated_at": now}
     if failed:
         values["total_failures"] = ProviderApiKey.total_failures + 1
         values["last_error"] = (error or "")[:500]
         if cooldown_until is not None:
             values["cooldown_until"] = cooldown_until
+    else:
+        # A cooldown still running was set by another Item that was just rejected, so it stays with its error.
+        cooling = ProviderApiKey.cooldown_until > now
+        values["cooldown_until"] = case((cooling, ProviderApiKey.cooldown_until), else_=None)
+        values["last_error"] = case((cooling, ProviderApiKey.last_error), else_=None)
     await session.execute(update(ProviderApiKey).where(ProviderApiKey.id == key_id).values(**values))
 
 
@@ -161,7 +167,7 @@ async def clear_key_health(session: AsyncSession, key_id: uuid.UUID) -> None:
     )
 
 
-async def set_key_probe_error(session: AsyncSession, key_id: uuid.UUID, error: str) -> None:
+async def set_key_error(session: AsyncSession, key_id: uuid.UUID, error: str) -> None:
     await session.execute(
         update(ProviderApiKey)
         .where(ProviderApiKey.id == key_id)
