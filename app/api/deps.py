@@ -31,7 +31,8 @@ async def get_db(container: ContainerDep) -> AsyncIterator[AsyncSession]:
         yield session
 
 
-type DbSession = Annotated[AsyncSession, Depends(get_db)]
+# scope="function" commits before the response is sent, so a success status means the data is saved.
+type DbSession = Annotated[AsyncSession, Depends(get_db, scope="function")]
 
 
 def client_ip(request: Request) -> str | None:

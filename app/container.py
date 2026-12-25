@@ -129,7 +129,7 @@ async def build_container(settings: Settings, *, enqueue_via_taskiq: bool | None
         pacer, events, limiter = InMemoryRpmPacer(), InMemoryEventBus(), SlidingWindowLimiter()
     model_dispatcher = ModelDispatcher(factory, http, pacer, settings)
     previews = TemporaryPreviews(storage)
-    turnstile = TurnstileService(http, settings)
+    turnstile = TurnstileService(factory, http, settings)
     queue: TaskQueue
     inproc: InProcessTaskQueue | None = None
     if use_redis and (enqueue_via_taskiq is None or enqueue_via_taskiq):

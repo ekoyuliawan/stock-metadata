@@ -4,7 +4,7 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from app.api.deps import ContainerDep, DbSession
+from app.api.deps import ContainerDep
 
 router = APIRouter(tags=["health"])
 
@@ -15,13 +15,12 @@ async def healthz() -> dict[str, str]:
 
 
 @router.get("/readyz")
-async def readyz(
-    session: DbSession,
-    container: ContainerDep,
-) -> JSONResponse:
+async def readyz(container: ContainerDep) -> JSONResponse:
     db_ok = False
     try:
-        await session.execute(text("SELECT 1"))
+        # Not DbSession: committing after a dropped connection would replace the 503 with a 500.
+        async with container.session_factory() as session:
+            await session.execute(text("SELECT 1"))
         db_ok = True
     except Exception:
         db_ok = False

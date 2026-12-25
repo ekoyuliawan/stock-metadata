@@ -28,7 +28,6 @@ from app.models.enums import CreditReason, PlanSlug, UserRole
 from app.repositories import credit_repo, provider_repo, user_repo
 from app.schemas.auth import CreditTransactionOut, UserProfile
 from app.services import billing_service
-from app.services.turnstile_service import TurnstileService
 
 log = get_logger("auth")
 _DUMMY_HASH = hash_password("dummy-password-for-timing")
@@ -177,6 +176,8 @@ async def request_password_reset(session: AsyncSession, settings: Settings, emai
         return
     raw = generate_token(32)
     await user_repo.create_reset_token(session, user.id, sha256_hex(raw), utcnow() + timedelta(hours=1))
+    # Commit first: an email cannot be recalled if saving its token then fails.
+    await session.commit()
     link = f"{settings.app_url.rstrip('/')}/reset-password?token={raw}"
     await _send_email(settings, user.email, "Reset your password", f"Open this link within 1 hour:\n{link}")
 
@@ -189,17 +190,6 @@ async def confirm_password_reset(session: AsyncSession, token: str, new_password
     user.password_hash = hash_password(new_password)
     row.used_at = utcnow()
     await user_repo.revoke_all_sessions(session, user.id)
-
-
-async def verify_auth_turnstile(
-    session: AsyncSession,
-    turnstile: TurnstileService,
-    token: str | None,
-    ip: str | None,
-    identity: str,
-) -> None:
-    cfg = await provider_repo.get_settings_row(session)
-    await turnstile.verify(session, cfg, token, ip, identity=identity)
 
 
 async def get_user_profile(session: AsyncSession, user: User) -> UserProfile:

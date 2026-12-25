@@ -131,7 +131,7 @@ async def _lifecycle_harness(
         TemporaryPreviews(storage, clock=fake_clock),
         events,
         queue,
-        TurnstileService(http, settings),
+        TurnstileService(sf, http, settings),
         clock=fake_clock,
     )
     try:
@@ -271,7 +271,7 @@ def test_domain_surface_and_lifecycle_scaffolding() -> None:
         TemporaryPreviews(storage),
         InMemoryEventBus(),
         InProcessTaskQueue(),
-        TurnstileService(client, settings),
+        TurnstileService(sf, client, settings),
         clock=utcnow,
     )
     assert lifecycle is not None
