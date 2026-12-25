@@ -116,6 +116,8 @@ docker compose -f docker-compose.prod.yml logs -n 40 migrate app worker schedule
 curl -fsS http://127.0.0.1:8000/healthz
 curl -fsS http://127.0.0.1:8000/readyz
 ```
+`app` harus tampil `healthy`. `worker` dan `scheduler` tidak punya healthcheck (keduanya tidak melayani HTTP), jadi cukup tampil `Up`; periksa log-nya bila ragu.
+
 Target output `/readyz`: `{"status":"ready","db":true,"storage":true,"redis":true}`.
 
 > Setelah login Admin pertama kali dan mengganti/memverifikasi akun admin, Anda bisa mengubah `BOOTSTRAP_ADMIN_PASSWORD=` (kosong) atau membiarkan idempotent, serta menjaga `SEED_ON_STARTUP=true` hanya jika ingin sinkronisasi plan/preset awal otomatis.
