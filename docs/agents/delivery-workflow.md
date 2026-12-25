@@ -17,7 +17,7 @@ Applies to every code change for a GitHub issue, ticket, feature, or bugfix—wh
    - **Well-scoped issue, Agent Brief, or feature ticket:** read `tdd` (`SKILL.md`). Confirm the public test seams before writing tests whenever the issue/Agent Brief/parent spec does not already specify them (give a one-line note on what each seam catches and misses, with a `(Recommended)` option). Build in vertical slices: one failing test at a confirmed seam → minimal code to pass → repeat. Keep refactoring out of the red → green loop (refactoring belongs to Step 4).
 
 3. **Verify & commit:**
-   - Run fast Verification Commands from `AGENTS.md` first (`ruff`, `mypy`, and `node --test` when touching `app/static/js/`), then run the full `pytest -v` suite once fast checks pass (single test file regularly during slices).
+   - Use the Verification Commands from `AGENTS.md`: `scripts/check.py test <file>` regularly during slices, then `scripts/check.py` (fast checks, then the full suite) before committing.
    - Commit the verified work to the feature branch with a clear message referencing `#<n>`.
 
 4. **Two-axis `code-review` & refactor:**

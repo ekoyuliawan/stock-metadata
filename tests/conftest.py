@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import json
+import os
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -160,6 +161,20 @@ def build_local_file_settings(
     )
 
 
+def database_url_for(db_path: Path) -> str:
+    """File-backed SQLite, or the throwaway PostgreSQL that `scripts/check.py postgres` provides."""
+    return os.environ.get("TEST_DATABASE_URL") or f"sqlite+aiosqlite:///{db_path.as_posix()}"
+
+
+async def reset_schema(settings: Settings) -> None:
+    """Empty schema on either dialect, so tests sharing one PostgreSQL database stay independent."""
+    engine = create_engine(settings)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+        await conn.run_sync(Base.metadata.create_all)
+    await engine.dispose()
+
+
 async def bootstrap_sqlite_schema(settings: Settings) -> None:
     engine = create_engine(settings)
     async with engine.begin() as conn:
@@ -185,10 +200,8 @@ def alembic_config_for(db_path: Path) -> Config:
 @pytest.fixture
 async def test_app(tmp_path: Path) -> AsyncIterator[FastAPI]:
     # File-backed, not ":memory:": StaticPool would hand requests and background Item tasks one shared connection.
-    settings = build_test_settings().model_copy(
-        update={"database_url": f"sqlite+aiosqlite:///{(tmp_path / 'test_app.db').as_posix()}"}
-    )
-    await bootstrap_sqlite_schema(settings)
+    settings = build_test_settings().model_copy(update={"database_url": database_url_for(tmp_path / "test_app.db")})
+    await reset_schema(settings)
     app = create_app(settings)
     async with app.router.lifespan_context(app):
         container = app.state.container

@@ -10,11 +10,13 @@
 
 ## Verification Commands
 - Bootstrap `.venv` (only if `.venv\Scripts\python.exe` is missing): `py -3.14 -m venv .venv` then `.venv\Scripts\python.exe -m pip install -e ".[dev]"`
-- Lint: `.venv\Scripts\ruff.exe check app tests alembic`
-- Typecheck (strict): `.venv\Scripts\mypy.exe app tests`
-- Single Python test: `.venv\Scripts\pytest.exe <path-to-test-file> -v`
-- Full Python test suite: `.venv\Scripts\pytest.exe -v`
-- Frontend JS tests: `node --test tests/js/metadata_controllers.test.mjs`
+- Run checks only through `scripts/check.py`, which prints one line per passing step and the end of the output for a failing one. Do not pipe it through `grep`, `sed` or `tail`; put `--full` before the command when you need everything.
+  - Before committing (ruff, mypy, JS tests, full pytest): `.venv\Scripts\python.exe scripts/check.py`
+  - One test while working: `.venv\Scripts\python.exe scripts/check.py test tests/test_x.py -k name`
+  - Flaky test: `.venv\Scripts\python.exe scripts/check.py repeat 20 tests/test_x.py -k name`
+  - Migrations or race conditions on PostgreSQL 18 (needs Docker running): `.venv\Scripts\python.exe scripts/check.py postgres tests`
+  - Linux (cloud, CI): the same commands with `python` or `.venv/bin/python`. In a worktree without its own `.venv`, use the main checkout's Python by full path.
+- Do not write throwaway test scripts, debug test files or temporary database containers. Exception: when these commands cannot cover the situation, write one outside the repository, delete it afterwards and say why it was needed. If the need will recur, add it to `scripts/check.py` instead.
 
 ## Coding Standards
 - **Coding standards** (`CODING_STANDARDS.md`): hard invariants for tenant/BYOK security, CAS credit ledger, dual-runtime twins, layer seams, and tests — read before editing `app/`, `alembic/`, or `tests/`, or when reviewing a diff.
