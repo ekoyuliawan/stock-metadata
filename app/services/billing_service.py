@@ -1,4 +1,4 @@
-"""Plan / trial / BYOK access rules, tier pricing and payment-gateway abstraction."""
+"""Plans, Trial Window, tier pricing and payment-gateway abstraction."""
 
 import uuid
 from dataclasses import dataclass
@@ -12,21 +12,11 @@ from app.core.logging import get_logger
 from app.db.base import utcnow
 from app.db.session import commit_with_retry
 from app.domain.billing import initial_period_end, is_subscription_renewal_eligible, next_billing_period_end
-from app.models import AIModel, AIProvider, AppSettings, CreditTransaction, Plan, User
-from app.models.enums import CreditReason, KeySource, ModelTier, PlanSlug, UserRole
+from app.models import AppSettings, CreditTransaction, Plan, User
+from app.models.enums import CreditReason, ModelTier, PlanSlug
 from app.repositories import credit_repo, user_repo
 
 log = get_logger("billing")
-PAID_PLANS = {PlanSlug.PRO, PlanSlug.AGENCY}
-_UNSET = object()
-
-
-@dataclass(frozen=True)
-class Access:
-    allowed: bool
-    reason: str
-    cost: int
-    key_source: str  # platform | byok
 
 
 def tier_cost(cfg: AppSettings, tier: str) -> int:
@@ -51,55 +41,6 @@ async def list_credit_transactions(
     session: AsyncSession, user_id: uuid.UUID, *, limit: int = 50
 ) -> list[CreditTransaction]:
     return await credit_repo.list_transactions(session, user_id, limit=limit)
-
-
-async def check_model_access(
-    session: AsyncSession,
-    user: User,
-    cfg: AppSettings,
-    model: AIModel,
-    provider: AIProvider,
-    *,
-    plan: Plan | object | None = _UNSET,
-) -> Access:
-    resolved_plan = await user_repo.get_plan(session, user.plan_id) if plan is _UNSET else plan
-    assert resolved_plan is None or isinstance(resolved_plan, Plan)
-    slug = resolved_plan.slug if resolved_plan else PlanSlug.TRIAL
-    if provider.owner_user_id is not None:
-        if provider.owner_user_id != user.id:
-            return Access(False, "This connection belongs to another account.", 0, KeySource.BYOK)
-        ok = cfg.allow_free_byok or slug in PAID_PLANS or user.role == UserRole.ADMIN or trial_active(user)
-        return Access(ok, "" if ok else "BYOK requires an active plan.", 0, KeySource.BYOK)
-    cost = tier_cost(cfg, model.tier)
-    if user.role == UserRole.ADMIN:
-        return Access(True, "", cost, KeySource.PLATFORM)
-    if slug == PlanSlug.BYOK_FREE:
-        return Access(
-            False,
-            (
-                "The BYOK Free plan is limited to BYOK Connections and does not include "
-                "Platform Catalog models. Use a BYOK Connection in API Connections or "
-                "upgrade to a paid plan."
-            ),
-            cost,
-            KeySource.PLATFORM,
-        )
-    if slug == PlanSlug.TRIAL:
-        if not trial_active(user):
-            return Access(
-                False,
-                (
-                    "Your trial has ended. Connect your own API key in API Connections (BYOK) "
-                    "or contact an administrator to upgrade."
-                ),
-                cost,
-                KeySource.PLATFORM,
-            )
-        if model.tier == ModelTier.PRO:
-            return Access(False, "Pro models are not available during the trial.", cost, KeySource.PLATFORM)
-    elif model.tier == ModelTier.PRO and resolved_plan is not None and not resolved_plan.allow_pro_tier:
-        return Access(False, "Your plan does not include Pro models.", cost, KeySource.PLATFORM)
-    return Access(True, "", cost, KeySource.PLATFORM)
 
 
 async def activate_plan(

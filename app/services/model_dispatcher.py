@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
 from app.core.exceptions import DomainValidationError, NotFoundError
+from app.db.base import utcnow
 from app.domain.catalog_scope import CatalogScope, scope_from_owner
 from app.domain.model_dispatcher import (
     AssetInput,
@@ -27,7 +28,7 @@ from app.models.enums import ProviderProtocol
 from app.repositories import provider_repo, user_repo
 from app.schemas.ai import GeneratedMetadata
 from app.schemas.provider import ConnectionTestResponse
-from app.services import _ai_key_pool, billing_service, prompt_service
+from app.services import _ai_key_pool, model_access, prompt_service
 from app.services.ai_adapters.base import AdapterError, ProviderAdapter
 from app.services.ai_adapters.registry import get_adapter
 from app.services.model_dispatcher_probe import probe_default_platform, probe_provider
@@ -247,21 +248,18 @@ class ModelDispatcher:
         async with self._sf() as session:
             scope = scope_from_owner(primary[1].owner_user_id)
             models = await provider_repo.list_models(session, scope, active_only=True)
-            ready_ids = await provider_repo.active_key_provider_ids(session, list({p.id for _, p in models}))
-            cfg = await provider_repo.get_settings_row(session)
             user = await user_repo.get_user(session, user_id)
-            plan = await user_repo.get_plan(session, user.plan_id) if user is not None else None
-            offers: list[dict[str, Any]] = []
+            if user is None:
+                return []
+            pool: list[ModelPair] = []
             for m, p in manual_fallback_pool(models, primary, attempted, needs_vision):
-                if p.id not in ready_ids:
-                    continue
                 if needs_vision and p.protocol == ProviderProtocol.OPENAI_COMPATIBLE:
                     cached = self._cap_cache.get((p.owner_user_id, p.base_url.rstrip("/")))
                     if cached is not None and cached[1].get(m.model_id) is False:
                         continue
-                if user is not None:
-                    access = await billing_service.check_model_access(session, user, cfg, m, p, plan=plan)
-                    if not access.allowed:
-                        continue
-                offers.append({"id": str(m.id), "label": m.label, "tier": m.tier, "provider": p.name})
-            return offers
+                pool.append((m, p))
+            return [
+                {"id": str(a.model.id), "label": a.model.label, "tier": a.model.tier, "provider": a.provider.name}
+                for a in await model_access.evaluate_many(session, user, pool, now=utcnow())
+                if a.allowed
+            ]

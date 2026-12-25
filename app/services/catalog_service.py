@@ -23,7 +23,7 @@ from app.domain.catalog_scope import (
 from app.domain.temporary_preview import clamp_preview_limit_mb
 from app.models import AIModel, AIProvider, ProviderApiKey, User
 from app.models.enums import ProviderProtocol
-from app.repositories import provider_repo, user_repo
+from app.repositories import provider_repo
 from app.schemas.provider import (
     ApiKeyIn,
     ApiKeyOut,
@@ -35,7 +35,7 @@ from app.schemas.provider import (
     ProviderOut,
     ProviderUpdate,
 )
-from app.services import billing_service
+from app.services import model_access
 from app.services.url_guard import assert_public_url
 
 
@@ -251,21 +251,13 @@ class ScopedCatalog:
 
 async def models_for_user(session: AsyncSession, user: User) -> list[ModelOut]:
     """Platform models plus the user's own BYOK models with at least one active API key."""
-    cfg = await provider_repo.get_settings_row(session)
-    plan = await user_repo.get_plan(session, user.plan_id)
     pairs = await provider_repo.list_models(session, PLATFORM_SCOPE, active_only=True)
     pairs += await provider_repo.list_models(session, ByokUserScope(user.id), active_only=True)
-    provider_ids = list({p.id for _, p in pairs})
-    ready_ids = await provider_repo.active_key_provider_ids(session, provider_ids)
-    usable_ids = await provider_repo.usable_key_provider_ids(session, provider_ids, utcnow())
     out: list[ModelOut] = []
-    for model, provider in pairs:
-        if provider.id not in ready_ids:
-            continue
-        access = await billing_service.check_model_access(session, user, cfg, model, provider, plan=plan)
-        item = serialize_model_out(model, provider.name, platform=(provider.owner_user_id is None))
+    for access in await model_access.evaluate_many(session, user, pairs, now=utcnow()):
+        item = serialize_model_out(access.model, access.provider.name, platform=(access.provider.owner_user_id is None))
         item.locked = not access.allowed
-        item.cooling_down = provider.id not in usable_ids
+        item.cooling_down = access.cooling_down
         item.credit_cost = access.cost
         out.append(item)
     return out
