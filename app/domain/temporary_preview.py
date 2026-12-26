@@ -1,6 +1,7 @@
 """Pure media temporary preview policy, magic-byte sniffing, and transit path invariants."""
 
 import re
+import unicodedata
 from datetime import timedelta
 from enum import StrEnum
 from pathlib import Path
@@ -21,6 +22,7 @@ MAX_PREVIEW_UPLOAD_MB_CAP: Final[int] = 10
 MAX_INLINE_MEDIA_BYTES: Final[int] = MAX_PREVIEW_UPLOAD_MB_CAP * 1024 * 1024
 PREVIEW_TTL: Final[timedelta] = timedelta(minutes=30)
 HEADER_BYTES: Final[int] = 64
+MAX_FILENAME_CHARS: Final[int] = 255  # the original_filename columns are String(255)
 
 VIDEO_EXTENSIONS: Final[frozenset[str]] = frozenset({".mp4", ".mov", ".webm"})
 VECTOR_EXTENSIONS: Final[frozenset[str]] = frozenset({".svg"})
@@ -40,7 +42,7 @@ def infer_source_media_kind(original_filename: str | None, *, has_image: bool = 
         return SourceMediaKind.TEXT
     if not original_filename or not original_filename.strip():
         return SourceMediaKind.RASTER
-    suffix = Path(sanitize_original_filename(original_filename)).suffix.lower()
+    suffix = Path(clean_original_filename(original_filename)).suffix.lower()
     if suffix in VIDEO_EXTENSIONS:
         return SourceMediaKind.VIDEO
     if suffix in VECTOR_EXTENSIONS:
@@ -57,9 +59,30 @@ def clamp_preview_limit_mb(configured_mb: int | None) -> int:
     return max(1, min(int(configured_mb), MAX_PREVIEW_UPLOAD_MB_CAP))
 
 
+def clean_original_filename(raw: str | None) -> str:
+    """Return the Contributor's real file name, for storing, showing and CSV export.
+
+    Agencies match a CSV row to an upload by exact name, so only what cannot be part of a file name is
+    removed: any path, control characters and surrounding whitespace. A long name is cut in the stem.
+    """
+    basename = (raw or "").replace("\\", "/").rsplit("/", 1)[-1]
+    name = "".join(c for c in basename if unicodedata.category(c) != "Cc").strip()
+    if name in {"", ".", ".."}:
+        return "preview.jpg"
+    if len(name) <= MAX_FILENAME_CHARS:
+        return name
+    suffix = Path(name).suffix
+    if len(suffix) >= MAX_FILENAME_CHARS:
+        return name[:MAX_FILENAME_CHARS]
+    return name[: MAX_FILENAME_CHARS - len(suffix)] + suffix
+
+
 def sanitize_original_filename(raw: str | None) -> str:
-    """Strip paths/control characters from the client-supplied original filename."""
-    candidate = (raw or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
+    """Return the restricted form of a file name that is safe to put in a prompt.
+
+    Never store or export this form; use ``clean_original_filename`` for that.
+    """
+    candidate = clean_original_filename(raw)
     cleaned = _UNSAFE_FILENAME_CHARS.sub("_", candidate).strip(" .")
     if not cleaned:
         return "preview.jpg"

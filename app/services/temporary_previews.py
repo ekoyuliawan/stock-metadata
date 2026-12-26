@@ -18,7 +18,7 @@ from app.domain.temporary_preview import (
     MAX_INLINE_MEDIA_BYTES,
     PREVIEW_TTL,
     clamp_preview_limit_mb,
-    sanitize_original_filename,
+    clean_original_filename,
     validate_preview_magic_bytes,
 )
 from app.models import TemporaryPreview, User
@@ -69,14 +69,14 @@ class TemporaryPreviews:
         if len(data) > max_mb * 1024 * 1024:
             raise DomainValidationError(f"The temporary preview exceeds the {max_mb} MB limit.")
         mime_type = validate_preview_magic_bytes(data[:HEADER_BYTES])
-        safe_name = sanitize_original_filename(filename)
+        stored_name = clean_original_filename(filename)
         preview_id = uuid.uuid7()
         key = f"u/{user.id}/{preview_id}"
         await self._storage.put(key, data, mime_type)
         preview = TemporaryPreview(
             id=preview_id,
             user_id=user.id,
-            original_filename=safe_name,
+            original_filename=stored_name,
             mime_type=mime_type,
             size_bytes=len(data),
             storage_key=key,
