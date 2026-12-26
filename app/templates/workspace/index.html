@@ -7,7 +7,7 @@
 {% endif %}
 {% endblock %}
 {% block content %}
-<div x-data="workspaceApp()" x-init="init()" class="space-y-6">
+<div x-data="workspaceApp()" class="space-y-6">
   <!-- Trial banner -->
   {% if plan_slug == 'trial' %}
   <div class="ds-alert {{ 'ds-alert-accent' if trial_active else 'ds-alert-warning' }}">
@@ -23,12 +23,13 @@
   {% endif %}
 
   <!-- Error alert -->
-  <div x-show="errorMsg" x-cloak class="ds-alert ds-alert-danger justify-between" role="alert">
+  <div x-show="bannerMessage()" x-cloak class="ds-alert ds-alert-danger justify-between" role="alert">
     <div class="flex items-start gap-3">
       <svg class="w-5 h-5 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M10.29 3.86l-7.5 13A1 1 0 003.65 18.5h16.7a1 1 0 00.86-1.5l-7.5-13a1 1 0 00-1.72 0z"/></svg>
-      <span x-text="errorMsg"></span>
+      <span x-text="bannerMessage()"></span>
+      <a x-show="batchSession.signedOut" href="/login" class="underline font-semibold shrink-0">Sign in</a>
     </div>
-    <button type="button" @click="errorMsg = ''" class="ds-chip-action" aria-label="Dismiss error">
+    <button type="button" @click="dismissBanner()" class="ds-chip-action" aria-label="Dismiss error">
       <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
     </button>
   </div>
@@ -392,19 +393,20 @@
     <div class="p-6 space-y-5">
       <div>
         <h3 id="fallback-modal-title" class="ds-section-title">Retry Failed Items</h3>
-        <p class="text-[13px] ds-muted mt-1">Select an available fallback model to retry failed items.</p>
+        <p class="text-[13px] ds-muted mt-1">Choose a model to retry the failed items.</p>
         <p x-show="isPartialRetry()" class="text-[13px] ds-muted mt-1">
           Only <span class="ds-mono font-semibold text-[var(--text-primary)]" x-text="activeBatch?.retryable_items || 0"></span> of
           <span class="ds-mono font-semibold text-[var(--text-primary)]" x-text="activeBatch?.failed_items || 0"></span> failed items can be retried; the other temporary previews are gone.
         </p>
       </div>
       <div class="ds-field">
-        <label for="fallback-model-select" class="ds-label">Fallback Model</label>
+        <label for="fallback-model-select" class="ds-label">Model</label>
         <select id="fallback-model-select" x-model="fallbackModelId" class="ds-select">
           <template x-for="m in manualFallbackChoices()" :key="m.id">
-            <option :value="m.id" x-text="`${m.label} (${m.provider_name || m.provider}) [${window.Metadata.formatLabel('tier', m.tier)}]`"></option>
+            <option :value="m.id" x-text="modelOptionLabel(m)"></option>
           </template>
         </select>
+        <p class="ds-help ds-mono" x-text="retryCostLabel()"></p>
       </div>
       <div class="flex justify-end gap-2.5 pt-1">
         <button type="button" @click="closeFallbackModal()" autofocus class="ds-btn ds-btn-secondary ds-btn-md">Close</button>
@@ -434,7 +436,7 @@
         <label for="regenerate-model-select" class="ds-label">Model</label>
         <select id="regenerate-model-select" x-model="regenerateModelId" autofocus class="ds-select">
           <template x-for="m in regenerateChoices()" :key="m.id">
-            <option :value="m.id" x-text="`${m.label} (${m.provider_name}) [${window.Metadata.formatLabel('tier', m.tier)} · ${m.platform ? `${m.credit_cost} credits` : 'BYOK'}]`"></option>
+            <option :value="m.id" x-text="modelOptionLabel(m)"></option>
           </template>
         </select>
       </div>
@@ -452,6 +454,6 @@
 {% block scripts %}
 <script id="metadata-boot-data" type="application/json">{{ boot_data|tojson }}</script>
 <script src="/static/js/media-prep.js?v={{ ASSET_VERSION }}"></script>
-<script src="/static/js/batch-tracker.js?v={{ ASSET_VERSION }}"></script>
+<script src="/static/js/batch-session.js?v={{ ASSET_VERSION }}"></script>
 <script src="/static/js/pages/metadata.js?v={{ ASSET_VERSION }}"></script>
 {% endblock %}

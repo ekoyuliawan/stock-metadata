@@ -1134,6 +1134,32 @@ async def test_asgi_and_ssr_routes_wire_through_container_batches(test_app: Fast
         assert history_res.status_code == 200
 
 
+async def test_batch_detail_reports_when_the_run_started_and_whether_cancel_was_requested(
+    test_app: FastAPI,
+) -> None:
+    container = test_app.state.container
+    install_fake_adapter(test_app, FakeProviderAdapter(fail=False))
+    async with container.session_factory() as session:
+        models = await ScopedCatalog(session, PLATFORM_SCOPE, container.settings).list_models()
+        model_id = str(next(m.id for m in models if m.tier == "flash" and m.is_active))
+    payload = {"input_mode": "text", "model_row_id": model_id, "text_input": SAMPLE_TEXT_CONCEPT}
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=test_app), base_url="http://test") as client:
+        headers = await register_contributor(client, email="run_state@example.com", username="run_state")
+
+        ran_id = (await client.post("/api/v1/batches", headers=headers, json=payload)).json()["id"]
+        await container.queue.drain()
+        ran = (await client.get(f"/api/v1/batches/{ran_id}", headers=headers)).json()
+        assert datetime.fromisoformat(ran["started_at"]).tzinfo is not None
+        assert ran["cancel_requested"] is False
+
+        waiting_id = (await client.post("/api/v1/batches", headers=headers, json=payload)).json()["id"]
+        await client.post(f"/api/v1/batches/{waiting_id}/cancel", headers=headers)
+        canceled = (await client.get(f"/api/v1/batches/{waiting_id}", headers=headers)).json()
+        assert canceled["cancel_requested"] is True
+        await container.queue.drain()
+
+
 async def test_submit_rejects_expired_preview_before_reserving_credits() -> None:
     async with _lifecycle_harness() as (sf, storage, _events, queue, clock, lifecycle):
         user_id, model_id = await _create_contributor(sf, email="late@example.com", username="late", credits=10)

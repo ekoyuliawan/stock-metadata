@@ -474,5 +474,5 @@ async def test_workspace_retry_dialog_copy_allows_any_available_fallback_model(
         )
         res = await client.get("/", headers=headers)
         assert res.status_code == 200
-        assert "Select an available fallback model to retry failed items." in res.text
+        assert "Choose a model to retry the failed items." in res.text
         assert "same-tier or lower-tier" not in res.text

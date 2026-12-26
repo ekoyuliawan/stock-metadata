@@ -6,6 +6,7 @@ import vm from 'node:vm';
 
 const METADATA_JS_PATH = path.resolve(process.cwd(), 'app/static/js/pages/metadata.js');
 const WORKSPACE_JS_PATH = path.resolve(process.cwd(), 'app/static/js/workspace.js');
+const SESSION_JS_PATH = path.resolve(process.cwd(), 'app/static/js/batch-session.js');
 
 function loadWorkspaceMetadata() {
   const source = fs.readFileSync(WORKSPACE_JS_PATH, 'utf8');
@@ -49,6 +50,14 @@ function createWorkspaceHarness({ boot = {}, apiFetchImpl = null } = {}) {
   const startedTrackIds = [];
   const headerEl = { textContent: '' };
 
+  class StubEventSource {
+    constructor(url) {
+      startedTrackIds.push(url.split('/').at(-2));
+    }
+
+    close() {}
+  }
+
   class StubWakeLockGuard {
     async start() {
       wakeStarts += 1;
@@ -60,6 +69,7 @@ function createWorkspaceHarness({ boot = {}, apiFetchImpl = null } = {}) {
 
   const windowObj = {
     addEventListener() {},
+    EventSource: StubEventSource,
     Metadata: {
       readJsonScript() {
         return boot;
@@ -70,15 +80,6 @@ function createWorkspaceHarness({ boot = {}, apiFetchImpl = null } = {}) {
       },
       setupDialogBackdropDismiss(dialog) {
         backdropBound.push(dialog);
-      },
-      createBatchStreamTracker() {
-        return {
-          start(id) {
-            startedTrackIds.push(id);
-          },
-          stop() {},
-          applyEvent() {},
-        };
       },
       async apiFetch(url, opts) {
         apiCalls.push({ url, opts });
@@ -108,10 +109,14 @@ function createWorkspaceHarness({ boot = {}, apiFetchImpl = null } = {}) {
       setItem() {},
       removeItem() {},
     },
-    setTimeout,
-    clearTimeout,
+    // Timers never fire here; `batch_session.test.mjs` drives the clock.
+    setTimeout: () => 1,
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
   };
 
+  vm.runInNewContext(fs.readFileSync(SESSION_JS_PATH, 'utf8'), sandbox, { filename: SESSION_JS_PATH });
   vm.runInNewContext(source, sandbox, { filename: METADATA_JS_PATH });
   const app = windowObj.workspaceApp();
   const fallbackDialog = createDialogStub();
@@ -139,7 +144,7 @@ test('canRegenerate and remainingRegenerations reflect batch eligibility states'
   assert.equal(app.remainingRegenerations(), 0);
 
   // Running text batch -> false even if flag were true
-  app.activeBatch = {
+  app.batchSession.adopt({
     id: 'b-run',
     input_mode: 'text',
     status: 'processing',
@@ -148,12 +153,12 @@ test('canRegenerate and remainingRegenerations reflect batch eligibility states'
     max_regenerations: 3,
     regenerable_items: 1,
     can_regenerate: false,
-  };
+  });
   assert.equal(app.canRegenerate(), false);
   assert.equal(app.remainingRegenerations(), 3);
 
   // Completed text batch with 2 regenerations used -> 1 left
-  app.activeBatch = {
+  app.batchSession.adopt({
     id: 'b-text',
     input_mode: 'text',
     status: 'completed',
@@ -162,7 +167,7 @@ test('canRegenerate and remainingRegenerations reflect batch eligibility states'
     max_regenerations: 3,
     regenerable_items: 1,
     can_regenerate: true,
-  };
+  });
   assert.equal(app.canRegenerate(), true);
   assert.equal(app.remainingRegenerations(), 1);
   assert.equal(app.isPartialRegenerate(), false);
@@ -174,7 +179,7 @@ test('canRegenerate and remainingRegenerations reflect batch eligibility states'
   assert.equal(app.remainingRegenerations(), 0);
 
   // Partial media batch with 1 live preview out of 3
-  app.activeBatch = {
+  app.batchSession.adopt({
     id: 'b-partial',
     input_mode: 'media',
     status: 'partial_failure',
@@ -183,7 +188,7 @@ test('canRegenerate and remainingRegenerations reflect batch eligibility states'
     max_regenerations: 3,
     regenerable_items: 1,
     can_regenerate: true,
-  };
+  });
   assert.equal(app.canRegenerate(), true);
   assert.equal(app.remainingRegenerations(), 2);
   assert.equal(app.isPartialRegenerate(), true);
@@ -193,7 +198,7 @@ test('showPurgedMediaNote displays only for terminal media batches with zero reg
   const { app } = createWorkspaceHarness();
 
   // Completed media batch (all Temporary Previews Purged) -> true
-  app.activeBatch = {
+  app.batchSession.adopt({
     input_mode: 'media',
     status: 'completed',
     total_items: 2,
@@ -201,7 +206,7 @@ test('showPurgedMediaNote displays only for terminal media batches with zero reg
     max_regenerations: 3,
     regenerable_items: 0,
     can_regenerate: false,
-  };
+  });
   assert.equal(app.showPurgedMediaNote(), true);
 
   // Failed/canceled media batch where all previews reached Expiry -> true
@@ -226,7 +231,7 @@ test('showPurgedMediaNote displays only for terminal media batches with zero reg
   assert.equal(app.showPurgedMediaNote(), false);
 
   // Text Concept batch -> false
-  app.activeBatch = {
+  app.batchSession.adopt({
     input_mode: 'text',
     status: 'completed',
     total_items: 1,
@@ -234,7 +239,7 @@ test('showPurgedMediaNote displays only for terminal media batches with zero reg
     max_regenerations: 3,
     regenerable_items: 0,
     can_regenerate: false,
-  };
+  });
   assert.equal(app.showPurgedMediaNote(), false);
 });
 
@@ -257,7 +262,7 @@ test('openRegenerateModal selects batch model when accessible, falls back when l
   );
 
   // When not regenerable, openRegenerateModal is a no-op.
-  app.activeBatch = {
+  app.batchSession.adopt({
     id: 'b-purged',
     input_mode: 'media',
     status: 'completed',
@@ -266,7 +271,7 @@ test('openRegenerateModal selects batch model when accessible, falls back when l
     regenerable_items: 0,
     regen_count: 0,
     max_regenerations: 3,
-  };
+  });
   app.openRegenerateModal();
   assert.equal(regenerateDialog.open, false);
 
@@ -330,7 +335,7 @@ test('submitRegenerate posts model_row_id, closes modal, starts tracking, refres
     },
   });
 
-  app.activeBatch = {
+  app.batchSession.adopt({
     id: 'b-1',
     input_mode: 'text',
     status: 'completed',
@@ -339,7 +344,7 @@ test('submitRegenerate posts model_row_id, closes modal, starts tracking, refres
     max_regenerations: 3,
     regenerable_items: 1,
     can_regenerate: true,
-  };
+  });
   app.openRegenerateModal();
   assert.equal(regenerateDialog.open, true);
 
@@ -357,7 +362,7 @@ test('submitRegenerate posts model_row_id, closes modal, starts tracking, refres
 
   // 409 conflict path: closes modal, sets errorMsg, stops wakeLock, reloads batch to sync eligibility.
   failWith409 = true;
-  app.activeBatch = {
+  app.batchSession.adopt({
     id: 'b-1',
     input_mode: 'media',
     status: 'failed',
@@ -366,7 +371,7 @@ test('submitRegenerate posts model_row_id, closes modal, starts tracking, refres
     max_regenerations: 3,
     regenerable_items: 1,
     can_regenerate: true,
-  };
+  });
   app.openRegenerateModal();
   await app.submitRegenerate();
   assert.equal(regenerateDialog.open, false);
@@ -443,18 +448,18 @@ test('Retry is offered only for failed Items whose source is still available', a
     regen_count: 0, max_regenerations: 3,
   };
 
-  app.activeBatch = { ...batch };
+  app.batchSession.adopt({ ...batch });
   assert.equal(app.canRetryFailed(), true);
   assert.equal(app.isPartialRetry(), true);
   assert.equal(app.showPurgedMediaNote(), false);
 
-  app.activeBatch = { ...batch, retryable_items: 3 };
+  app.batchSession.adopt({ ...batch, retryable_items: 3 });
   assert.equal(app.isPartialRetry(), false);
-  app.activeBatch = { ...batch, status: 'processing' };
+  app.batchSession.adopt({ ...batch, status: 'processing' });
   assert.equal(app.canRetryFailed(), false);
 
   // Previews expired while the page was open: the 409 refreshes the Batch and hides Retry.
-  app.activeBatch = { ...batch };
+  app.batchSession.adopt({ ...batch });
   latest = { ...batch, retryable_items: 0, regenerable_items: 0, regen_count: 3 };
   app.openFallbackModal();
   assert.equal(fallbackDialog.open, true);
@@ -533,7 +538,7 @@ test('submit validation blocks a text-only Model before any API call', async () 
 test('Retry and Regenerate choices follow the input mode of the Batch, not of the form', async () => {
   const { app } = createWorkspaceHarness({ boot: { models: [textOnly, vision], userCredits: 20 } });
   await app.init();
-  const ids = (models) => models.map((m) => m.id);
+  const ids = (models) => Array.from(models, (m) => m.id);
   const batch = {
     id: 'b-1', input_mode: 'media', status: 'failed', failed_items: 1, retryable_items: 1,
     regenerable_items: 1, can_regenerate: true, model_row_id: 'm-text',
@@ -541,29 +546,128 @@ test('Retry and Regenerate choices follow the input mode of the Batch, not of th
 
   app.setInputMode('text');
   app.selectedModelId = 'm-text';
-  app.activeBatch = { ...batch };
+  app.batchSession.adopt({ ...batch });
   assert.deepEqual(ids(app.manualFallbackChoices()), ['m-vision']);
   assert.deepEqual(ids(app.regenerateChoices()), ['m-vision']);
   app.openRegenerateModal();
   assert.equal(app.regenerateModelId, 'm-vision');
 
   app.setInputMode('media');
-  app.activeBatch = { ...batch, input_mode: 'text' };
+  app.batchSession.adopt({ ...batch, input_mode: 'text' });
   assert.deepEqual(ids(app.manualFallbackChoices()), ['m-text', 'm-vision']);
   assert.deepEqual(ids(app.regenerateChoices()), ['m-text', 'm-vision']);
 
-  // Offers on a failed Item were already filtered by the server and carry no supports_vision.
-  const offers = [{ id: 'm-offer', label: 'Offer', tier: 'flash' }];
-  app.activeBatch = { ...batch, items: [{ status: 'failed', available_fallbacks: offers }] };
-  assert.deepEqual(app.manualFallbackChoices(), offers);
 });
 
 test('Retry does not preselect a Model that cannot be used for the Batch', () => {
   const { app } = createWorkspaceHarness({ boot: { models: [textOnly] } });
   app.selectedModelId = 'm-text';
-  app.activeBatch = { id: 'b-1', input_mode: 'media', status: 'failed', failed_items: 1, retryable_items: 1 };
+  app.batchSession.adopt({ id: 'b-1', input_mode: 'media', status: 'failed', failed_items: 1, retryable_items: 1 });
 
   app.openFallbackModal();
 
   assert.equal(app.fallbackModelId, '');
+});
+
+const retryModels = [
+  { id: 'm-lite', label: 'Lite', provider_name: 'Google Gemini', tier: 'lite', locked: false, platform: true, credit_cost: 1, supports_vision: true },
+  { id: 'm-flash', label: 'Flash', provider_name: 'Google Gemini', tier: 'flash', locked: false, platform: true, credit_cost: 2, supports_vision: true },
+  { id: 'm-own', label: 'My Key', provider_name: 'My Proxy', tier: 'flash', locked: false, platform: false, credit_cost: 0, supports_vision: true },
+];
+
+function retryBatch(offers) {
+  return {
+    id: 'b-1', input_mode: 'media', status: 'partial_failure', model_row_id: 'm-flash', total_items: 4,
+    completed_items: 1, failed_items: 3, retryable_items: 2,
+    items: [{ id: 'i-1', status: 'failed', available_fallbacks: offers }],
+  };
+}
+
+// The shape the server stores: no price, and the Provider under `provider`.
+const offer = (id) => ({ id, label: 'Stored label', tier: 'flash', provider: 'Stored provider' });
+const ids = (models) => Array.from(models, (m) => m.id);
+
+function openRetry(offers, models = retryModels) {
+  const harness = createWorkspaceHarness({ boot: { models } });
+  harness.app.batchSession.adopt(retryBatch(offers));
+  harness.app.openFallbackModal();
+  return harness.app;
+}
+
+test('Retry starts with the Model of the Batch, then the Models of the Fallback Offer', () => {
+  const app = openRetry([offer('m-own')]);
+
+  assert.deepEqual(ids(app.manualFallbackChoices()), ['m-flash', 'm-own']);
+  assert.equal(app.fallbackModelId, 'm-flash');
+});
+
+test('Retry shows Provider, Tier, Credits per Item and the total for the Items that can be retried', () => {
+  const app = openRetry([offer('m-own')]);
+  const [own, byok] = app.manualFallbackChoices();
+
+  assert.equal(app.modelOptionLabel(own), 'Flash (Google Gemini) [flash · 2 credits]');
+  assert.equal(app.modelOptionLabel(byok), 'My Key (My Proxy) [flash · BYOK]');
+  assert.equal(app.retryCostLabel(), 'Total: 4 credits for 2 items');
+  app.fallbackModelId = 'm-own';
+  assert.equal(app.retryCostLabel(), 'Total: 0 credits (BYOK) for 2 items');
+});
+
+test('Retry leaves out an offered Model that no longer exists', () => {
+  const app = openRetry([offer('m-deleted'), offer('m-lite')]);
+
+  assert.deepEqual(ids(app.manualFallbackChoices()), ['m-flash', 'm-lite']);
+});
+
+test('Retry offers every usable Model when there is no Fallback Offer', () => {
+  const app = openRetry([], [...retryModels, { ...retryModels[0], id: 'm-locked', locked: true }]);
+
+  assert.deepEqual(ids(app.manualFallbackChoices()), ['m-flash', 'm-lite', 'm-own']);
+});
+
+test('a Retry that works clears the error of an earlier try', async () => {
+  let works = false;
+  const running = { ...retryBatch([]), status: 'pending' };
+  const { app } = createWorkspaceHarness({
+    boot: { models: retryModels },
+    apiFetchImpl(url) {
+      if (url.endsWith('/retry-failed')) {
+        if (!works) throw Object.assign(new Error('Not enough credits.'), { status: 402 });
+        return running;
+      }
+      return url === '/api/v1/batches/b-1' ? retryBatch([]) : {};
+    },
+  });
+  app.batchSession.adopt(retryBatch([]));
+  app.openFallbackModal();
+  await app.submitRetryFailed();
+  assert.equal(app.bannerMessage(), 'Not enough credits.');
+
+  works = true;
+  app.openFallbackModal();
+  await app.submitRetryFailed();
+
+  assert.equal(app.bannerMessage(), '');
+  assert.equal(app.activeBatch.status, 'pending');
+});
+
+test('a canceled Batch says so only when it is finished', async () => {
+  const running = { id: 'b-1', input_mode: 'text', status: 'processing', total_items: 1 };
+  let latest = { ...running, cancel_requested: true };
+  const { app, toasts } = createWorkspaceHarness({
+    apiFetchImpl(url) {
+      return url.startsWith('/api/v1/batches/b-1') ? latest : {};
+    },
+  });
+  await app.init();
+  app.batchSession.adopt(running);
+  await app.batchSession.cancel();
+  assert.equal(app.cancelingBatch, true);
+  assert.equal(toasts.length, 0);
+
+  latest = { ...latest, status: 'canceled' };
+  await app.batchSession.cancel(); // a second click does nothing
+  await app.batchSession.resume('b-1');
+
+  assert.equal(app.cancelingBatch, false);
+  assert.deepEqual(toasts.map((t) => t.message), ['Batch canceled']);
 });

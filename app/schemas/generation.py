@@ -80,10 +80,12 @@ class BatchOut(ORMModel):
     failed_items: int
     canceled_items: int
     regen_count: int
+    cancel_requested: bool
     can_regenerate: bool = False
     regenerable_items: int = 0
     retryable_items: int = 0
     max_regenerations: int = MAX_REGENERATE
     created_at: datetime
+    started_at: datetime | None
     completed_at: datetime | None
     items: list[ItemOut] = Field(default_factory=list)
