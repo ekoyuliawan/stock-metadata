@@ -256,7 +256,7 @@ class BatchLifecycle:
             async with asyncio.timeout(ENQUEUE_TIMEOUT_SECONDS):
                 await self._queue.enqueue_batch(detail.id)
         except Exception as exc:
-            log.error("batch_enqueue_failed", batch_id=str(detail.id), error=f"{type(exc).__name__}: {exc}")
+            log.exception("batch_enqueue_failed", batch_id=str(detail.id), error=f"{type(exc).__name__}: {exc}")
         else:
             return detail
 
