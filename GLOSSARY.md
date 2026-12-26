@@ -73,7 +73,7 @@ An **Item** marked failed by **Recovery** or worker teardown because its process
 _Avoid_: stuck item, zombie item
 
 **Recovery**:
-The sweep that finds **Items** stranded mid-processing and turns them into **Interrupted Items**.
+The sweep that finds **Items** stranded mid-processing, or still waiting in a **Batch** that stopped running, and turns them into **Interrupted Items**.
 _Avoid_: watchdog, cleanup
 
 **Retry**:

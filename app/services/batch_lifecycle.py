@@ -20,6 +20,7 @@ from app.db.base import utcnow
 from app.db.session import commit_or_conflict, commit_with_retry, flush_or_conflict
 from app.domain import item_failure
 from app.domain.batch_lifecycle import (
+    MAX_ITEM_TIMEOUT,
     STALE_PROCESSING,
     TERMINAL_ITEM_STATUSES,
     ClaimedItem,
@@ -30,6 +31,7 @@ from app.domain.batch_lifecycle import (
     SourceCounts,
     compute_can_regenerate,
     derive_batch_status,
+    last_run_activity,
 )
 from app.domain.item_failure import ItemFailureCode
 from app.models import GenerationBatch, GenerationItem, TemporaryPreview, User
@@ -528,6 +530,16 @@ class BatchLifecycle:
             if batch is None or batch.status not in RUNNING_BATCH_STATUSES or batch.cancel_requested:
                 return None
             stale = now - STALE_PROCESSING
+            if batch.status == BatchStatus.PROCESSING:
+                items = await generation_repo.list_items(session, batch_id)
+                if last_run_activity(batch.started_at or batch.updated_at, items) >= stale:
+                    # A queue may deliver a Batch again while its first run is still working on it.
+                    log.info("batch_already_running", batch_id=str(batch_id))
+                    return None
+            if not await generation_repo.claim_batch_run(
+                session, batch_id, status=batch.status, started_at=batch.started_at, now=now
+            ):
+                return None
             for item in await generation_repo.items_by_status(session, batch_id, [ItemStatus.PROCESSING]):
                 if item.updated_at < stale:
                     await generation_repo.transition_item_cas(
@@ -537,9 +549,6 @@ class BatchLifecycle:
                         values={"status": ItemStatus.PENDING},
                         now=now,
                     )
-            batch.status = BatchStatus.PROCESSING
-            batch.started_at = batch.started_at or now
-            batch.updated_at = now
             pending = [
                 i.id for i in await generation_repo.items_by_status(session, batch_id, [ItemStatus.PENDING])
             ]
@@ -588,7 +597,10 @@ class BatchLifecycle:
             timeout_s = (
                 timeout_override
                 if timeout_override is not None
-                else max(float(cfg.api_timeout_seconds) * 2.5, DEFAULT_ITEM_TIMEOUT_FLOOR)
+                else min(
+                    max(float(cfg.api_timeout_seconds) * 2.5, DEFAULT_ITEM_TIMEOUT_FLOOR),
+                    MAX_ITEM_TIMEOUT.total_seconds(),
+                )
             )
             claimed = ClaimedItem(
                 batch_id=batch_id,
@@ -797,13 +809,13 @@ class BatchLifecycle:
         fail_all_inflight: bool,
         now: datetime,
     ) -> tuple[int, list[dict[str, Any]]]:
-        active = await generation_repo.items_by_status(
-            session, batch.id, [ItemStatus.PENDING, ItemStatus.PROCESSING]
-        )
+        items = await generation_repo.list_items(session, batch.id)
+        active = [i for i in items if i.status in (ItemStatus.PENDING, ItemStatus.PROCESSING)]
+        activity = last_run_activity(batch.started_at or batch.updated_at, items)
         recovered = 0
         events_out: list[dict[str, Any]] = []
         for item in active:
-            ref_time = batch.started_at or batch.updated_at if item.status == ItemStatus.PENDING else item.updated_at
+            ref_time = activity if item.status == ItemStatus.PENDING else item.updated_at
             if not fail_all_inflight and ref_time >= cutoff:
                 continue
             won, err_msg = await self._fail_item_cas(
@@ -826,8 +838,7 @@ class BatchLifecycle:
                         batch.id, item.id, ItemStatus.FAILED, item.original_filename, err_msg
                     )
                 )
-        batch_ref = batch.started_at or batch.updated_at
-        if not (recovered or fail_all_inflight or (not active and batch_ref < cutoff)):
+        if not (recovered or fail_all_inflight or (not active and activity < cutoff)):
             return recovered, events_out
         counts, terminal_payload = await self._complete_if_settled(session, batch, now=now)
         if terminal_payload is not None:

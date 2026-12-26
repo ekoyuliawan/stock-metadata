@@ -11,6 +11,7 @@ from pathlib import Path
 import httpx
 import pytest
 from fastapi import FastAPI
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
@@ -34,7 +35,7 @@ from app.domain.batch_lifecycle import (
 )
 from app.domain.catalog_scope import PLATFORM_SCOPE, ByokUserScope
 from app.domain.item_failure import ItemFailureCode
-from app.models import GenerationItem, TemporaryPreview, User
+from app.models import GenerationBatch, GenerationItem, TemporaryPreview, User
 from app.models.enums import (
     BatchStatus,
     CreditReason,
@@ -847,6 +848,214 @@ async def test_run_batch_midflight_cancel_race_and_stale_reset_and_recovery(tmp_
             u = await user_repo.get_user(session, alice_id)
             assert u is not None
             assert u.credit_balance == 30  # 35 - 5 (only completed item in batch 1 kept charge)
+
+
+def _completed(model_id: uuid.UUID) -> CompleteItem:
+    return CompleteItem(
+        metadata=_sample_metadata(),
+        model_id=model_id,
+        model_label="Gemini Flash",
+        provider_name="Gemini",
+        fallback_chain=(),
+        elapsed_ms=10,
+    )
+
+
+async def test_recovery_keeps_waiting_items_of_a_long_running_batch(tmp_path: Path) -> None:
+    async with _lifecycle_harness(db_path=tmp_path / "long.db") as (sf, storage, _events, _queue, clock, lifecycle):
+        user_id, model_id = await _create_contributor(sf, email="long@example.com", username="long_u", credits=50)
+        batch_id = await _seed_media_batch_with_item_statuses(
+            sf, lifecycle, user_id, model_id, storage, [ItemStatus.PENDING] * 10, now=clock()
+        )
+
+        async def _exec(_item: ClaimedItem) -> CompleteItem:
+            clock.advance(timedelta(minutes=2))
+            await lifecycle.recover_stale()
+            return _completed(model_id)
+
+        await lifecycle.run_batch(batch_id, _exec, concurrency=1)
+
+        detail = await lifecycle.detail(user_id, batch_id)
+        assert detail.status == BatchStatus.COMPLETED
+        assert detail.completed_items == 10
+        async with sf() as session:
+            user = await user_repo.get_user(session, user_id)
+            assert user is not None
+            assert user.credit_balance == 0
+
+
+async def test_second_delivery_of_a_running_batch_does_nothing(tmp_path: Path) -> None:
+    async with _lifecycle_harness(db_path=tmp_path / "twice.db") as (sf, storage, _events, _queue, clock, lifecycle):
+        user_id, model_id = await _create_contributor(sf, email="twice@example.com", username="twice_u", credits=10)
+        batch_id = await _seed_media_batch_with_item_statuses(
+            sf, lifecycle, user_id, model_id, storage, [ItemStatus.PENDING] * 2, now=clock()
+        )
+        entered, release = asyncio.Event(), asyncio.Event()
+        second_calls: list[uuid.UUID] = []
+
+        async def _first(_item: ClaimedItem) -> CompleteItem:
+            entered.set()
+            await release.wait()
+            return _completed(model_id)
+
+        async def _second(item: ClaimedItem) -> CompleteItem:
+            second_calls.append(item.item_id)
+            return _completed(model_id)
+
+        first_run = asyncio.create_task(lifecycle.run_batch(batch_id, _first, concurrency=1))
+        await asyncio.wait_for(entered.wait(), timeout=2.0)
+        await asyncio.wait_for(lifecycle.run_batch(batch_id, _second, concurrency=1), timeout=2.0)
+        release.set()
+        await asyncio.wait_for(first_run, timeout=2.0)
+
+        assert second_calls == []
+        detail = await lifecycle.detail(user_id, batch_id)
+        assert detail.status == BatchStatus.COMPLETED
+        assert detail.completed_items == 2
+
+
+async def _mark_batch_running(
+    sf: async_sessionmaker[AsyncSession], batch_id: uuid.UUID, *, at: datetime
+) -> None:
+    """A run that started at `at`, with every Item last touched then."""
+    async with sf() as session:
+        await session.execute(
+            update(GenerationBatch)
+            .where(GenerationBatch.id == batch_id)
+            .values(status=BatchStatus.PROCESSING, started_at=at, updated_at=at)
+        )
+        await session.execute(
+            update(GenerationItem).where(GenerationItem.batch_id == batch_id).values(updated_at=at)
+        )
+        await session.commit()
+
+
+async def test_recovery_fails_and_refunds_a_stopped_batch_once() -> None:
+    async with _lifecycle_harness() as (sf, storage, _events, _queue, clock, lifecycle):
+        user_id, model_id = await _create_contributor(sf, email="dead@example.com", username="dead_u", credits=15)
+        batch_id = await _seed_media_batch_with_item_statuses(
+            sf,
+            lifecycle,
+            user_id,
+            model_id,
+            storage,
+            [ItemStatus.PROCESSING, ItemStatus.PENDING, ItemStatus.PENDING],
+            now=clock(),
+        )
+        await _mark_batch_running(sf, batch_id, at=clock())
+        clock.advance(timedelta(minutes=11))
+
+        assert await lifecycle.recover_stale() == 3
+        assert await lifecycle.recover_stale() == 0
+
+        detail = await lifecycle.detail(user_id, batch_id)
+        assert detail.status == BatchStatus.FAILED
+        assert [i.error_code for i in detail.items] == ["interrupted"] * 3
+        async with sf() as session:
+            user = await user_repo.get_user(session, user_id)
+            assert user is not None
+            assert user.credit_balance == 15
+
+
+async def test_recovering_a_stalled_item_does_not_prolong_a_stopped_batch() -> None:
+    async with _lifecycle_harness() as (sf, storage, _events, _queue, clock, lifecycle):
+        user_id, model_id = await _create_contributor(sf, email="stall@example.com", username="stall_u", credits=15)
+        batch_id = await _seed_media_batch_with_item_statuses(
+            sf,
+            lifecycle,
+            user_id,
+            model_id,
+            storage,
+            [ItemStatus.PROCESSING, ItemStatus.COMPLETED, ItemStatus.PENDING],
+            now=clock(),
+        )
+        started = clock()
+        await _mark_batch_running(sf, batch_id, at=started)
+        async with sf() as session:
+            rows = await generation_repo.list_items(session, batch_id)
+            rows[1].updated_at = started + timedelta(minutes=10)
+            await session.commit()
+
+        clock.advance(timedelta(minutes=11))
+        assert await lifecycle.recover_stale() == 1  # only the stalled Item; the run moved 1 minute ago
+        clock.advance(timedelta(minutes=9, seconds=30))
+        assert await lifecycle.recover_stale() == 1  # the waiting Item, 10.5 minutes after real progress
+
+        detail = await lifecycle.detail(user_id, batch_id)
+        assert detail.status == BatchStatus.PARTIAL
+        assert [i.status for i in detail.items] == ["failed", "completed", "failed"]
+
+
+async def test_stopped_batch_is_taken_over_by_one_delivery_only(tmp_path: Path) -> None:
+    async with _lifecycle_harness(db_path=tmp_path / "takeover.db") as (
+        sf,
+        storage,
+        events,
+        _queue,
+        clock,
+        lifecycle,
+    ):
+        user_id, model_id = await _create_contributor(sf, email="take@example.com", username="take_u", credits=10)
+        batch_id = await _seed_media_batch_with_item_statuses(
+            sf, lifecycle, user_id, model_id, storage, [ItemStatus.PROCESSING, ItemStatus.PENDING], now=clock()
+        )
+        await _mark_batch_running(sf, batch_id, at=clock())
+        clock.advance(timedelta(minutes=11))
+        calls: list[uuid.UUID] = []
+
+        async def _exec(item: ClaimedItem) -> CompleteItem:
+            calls.append(item.item_id)
+            return _completed(model_id)
+
+        batch_events_seen: list[object] = []
+        async with events.subscribe(str(batch_id)) as sub:
+            await asyncio.gather(
+                lifecycle.run_batch(batch_id, _exec, concurrency=1),
+                lifecycle.run_batch(batch_id, _exec, concurrency=1),
+            )
+            while (ev := await sub.get(wait_seconds=0.2)) is not None:
+                if ev["type"] == "batch":
+                    batch_events_seen.append(ev["status"])
+
+        assert batch_events_seen == [BatchStatus.PROCESSING, BatchStatus.COMPLETED]
+        assert len(calls) == len(set(calls)) == 2
+        detail = await lifecycle.detail(user_id, batch_id)
+        assert detail.completed_items == 2
+
+
+@pytest.mark.parametrize(("api_timeout", "item_limit"), [(85, 212.5), (300, 540.0)])
+async def test_item_time_limit_stays_below_the_stalled_threshold(api_timeout: int, item_limit: float) -> None:
+    async with _lifecycle_harness() as (sf, storage, _events, _queue, clock, lifecycle):
+        user_id, model_id = await _create_contributor(sf, email="limit@example.com", username="limit_u")
+        async with sf() as session:
+            cfg = await provider_repo.get_settings_row(session)
+            cfg.api_timeout_seconds = api_timeout
+            await session.commit()
+        batch_id = await _seed_media_batch_with_item_statuses(
+            sf, lifecycle, user_id, model_id, storage, [ItemStatus.PENDING], now=clock()
+        )
+        limits: list[float] = []
+
+        async def _exec(item: ClaimedItem) -> CompleteItem:
+            limits.append(item.timeout_seconds)
+            return _completed(model_id)
+
+        await lifecycle.run_batch(batch_id, _exec)
+
+        assert limits == [item_limit]
+
+
+def test_last_run_activity_ignores_waiting_and_interrupted_items() -> None:
+    started = datetime(2026, 12, 17, 12, 0, tzinfo=UTC)
+
+    def _item(status: str, minutes: int, error_code: str = "") -> GenerationItem:
+        return GenerationItem(status=status, error_code=error_code, updated_at=started + timedelta(minutes=minutes))
+
+    idle = [_item(ItemStatus.PENDING, 9), _item(ItemStatus.FAILED, 8, "interrupted")]
+    assert bl.last_run_activity(started, idle) == started
+    worked = [_item(ItemStatus.PROCESSING, 3), _item(ItemStatus.COMPLETED, 5), _item(ItemStatus.FAILED, 4, "timeout")]
+    moved = [*idle, *worked]
+    assert bl.last_run_activity(started, moved) == started + timedelta(minutes=5)
 
 
 async def test_asgi_and_ssr_routes_wire_through_container_batches(test_app: FastAPI) -> None:
