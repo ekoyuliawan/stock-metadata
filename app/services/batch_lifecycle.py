@@ -822,7 +822,7 @@ class BatchLifecycle:
                 session,
                 batch_id=batch.id,
                 item=item,
-                allowed_statuses=(ItemStatus.PENDING, ItemStatus.PROCESSING),
+                allowed_statuses=(item.status,),  # skip an Item claimed since it was read as waiting
                 failure=FailItem(
                     ItemFailureCode.INTERRUPTED,
                     item_failure.INTERRUPTED,
