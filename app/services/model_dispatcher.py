@@ -143,12 +143,13 @@ class ModelDispatcher:
             )
         else:
             message = item_failure.PLATFORM_EXHAUSTED
+        detailed = failed or text_only
         return GenerationFailure(
             ItemFailureCode.ALL_MODELS_EXHAUSTED,
             message,
             chain,
             offers,
-            log_detail=failed.message if failed else "",
+            log_detail=detailed.message if detailed else "No usable API key is configured for the selected model.",
         )
 
     async def _manual_offers(

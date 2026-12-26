@@ -506,6 +506,7 @@ async def test_no_readable_key_fails_without_raising(test_app: FastAPI, client: 
     result = await _generate(test_app, byok)
     assert isinstance(result, GenerationFailure)
     assert result.message == NO_KEY_MESSAGE
+    assert result.log_detail == "No usable API key is configured for the selected model."
     assert result.fallback_chain == ["Direct BYOK/gpt-4o-mini: no usable key"]
 
 
