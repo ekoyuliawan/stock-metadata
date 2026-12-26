@@ -76,7 +76,8 @@ class FakeProviderAdapter:
         if self.release is not None:
             await self.release.wait()
         if self.fail:
-            raise AdapterError("Upstream unavailable", kind="transient", http_status=503)
+            # It names a long wait, so the app gives up at once and no test waits for a further attempt.
+            raise AdapterError("Upstream unavailable", kind="transient", http_status=503, retry_after_seconds=60.0)
         return VALID_METADATA_JSON
 
 

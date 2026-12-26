@@ -201,7 +201,7 @@ class ProviderCalls:
         topology = topology_for_slug(provider.slug)
         max_attempts = 3 if topology == ProviderTopology.AI_GATEWAY else 2
         last = AdapterError("Provider unavailable.", kind="transient")
-        for key in keys:
+        for position, key in enumerate(keys, start=1):
             async with self._egress(scope, provider, key, cfg) as (adapter, endpoint):
                 for attempt in range(max_attempts):
                     await self._pacer.acquire(f"key:{key.id}", provider.peak_rpm)
@@ -218,6 +218,8 @@ class ProviderCalls:
                             key_count=len(keys),
                             attempt=attempt,
                             max_attempts=max_attempts,
+                            is_last_key=position == len(keys),
+                            timed_out=err.http_status in (408, 504),
                         )
                         await self._record_attempt_failure(
                             pair,
