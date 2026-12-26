@@ -1,6 +1,7 @@
 """Deep Batch & Item lifecycle coordinator (submissions, CAS transitions, worker runs, Recovery)."""
 
 import asyncio
+import contextlib
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -54,6 +55,7 @@ from app.worker.queue import TaskQueue
 log = get_logger("batch_lifecycle")
 DEFAULT_ITEM_TIMEOUT_FLOOR = 120.0
 ENQUEUE_TIMEOUT_SECONDS = 10.0
+SETTLED_PUBLISH_TIMEOUT_SECONDS = 2.0
 type SessionFactory = async_sessionmaker[AsyncSession]
 type Clock = Callable[[], datetime]
 type ItemExecutor = Callable[[ClaimedItem], Awaitable[ItemSettlement]]
@@ -244,15 +246,17 @@ class BatchLifecycle:
             await commit_or_conflict(
                 session, "Could not finalize batch submission due to a concurrent update."
             )
-        return await self._queue_or_settle(detail)
+        return await self._queue_or_settle(detail, queued_at=now)
 
-    async def _queue_or_settle(self, detail: BatchOut, *, is_regenerate: bool = False) -> BatchOut:
+    async def _queue_or_settle(
+        self, detail: BatchOut, *, queued_at: datetime, is_regenerate: bool = False
+    ) -> BatchOut:
         """Queue a committed Batch; if that fails, refund its waiting Items now instead of waiting for Recovery."""
         try:
             async with asyncio.timeout(ENQUEUE_TIMEOUT_SECONDS):
                 await self._queue.enqueue_batch(detail.id)
-        except Exception:
-            log.exception("batch_enqueue_failed", batch_id=str(detail.id))
+        except Exception as exc:
+            log.error("batch_enqueue_failed", batch_id=str(detail.id), error=f"{type(exc).__name__}: {exc}")
         else:
             return detail
 
@@ -260,7 +264,7 @@ class BatchLifecycle:
         outbound: list[dict[str, Any]] = []
         async with self._sf() as session:
             claimed = await generation_repo.claim_unstarted_batch(
-                session, detail.id, undo_regenerate=is_regenerate, now=now
+                session, detail.id, queued_at=queued_at, undo_regenerate=is_regenerate, now=now
             )
             batch = await generation_repo.get_batch(session, detail.id)
             if batch is None:
@@ -291,7 +295,10 @@ class BatchLifecycle:
                     outbound.append(terminal_payload)
             settled = await self._build_batch_detail(session, batch, now=now)
             await commit_with_retry(session)
-        await self._publish_all(detail.id, outbound)
+        # Events usually share the unreachable Redis; the response already carries what they would say.
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(SETTLED_PUBLISH_TIMEOUT_SECONDS):
+                await self._publish_all(detail.id, outbound)
         return settled
 
     async def cancel(self, user_id: uuid.UUID, batch_id: uuid.UUID) -> BatchOut:
@@ -427,7 +434,7 @@ class BatchLifecycle:
             await commit_or_conflict(
                 session, "Could not requeue batch items due to a concurrent state change."
             )
-        return await self._queue_or_settle(detail)
+        return await self._queue_or_settle(detail, queued_at=now)
 
     async def regenerate(
         self,
@@ -463,7 +470,7 @@ class BatchLifecycle:
             await commit_or_conflict(
                 session, "Could not requeue batch items due to a concurrent state change."
             )
-        return await self._queue_or_settle(detail, is_regenerate=True)
+        return await self._queue_or_settle(detail, queued_at=now, is_regenerate=True)
 
     # --- Contributor Read & Export Projections ---
 

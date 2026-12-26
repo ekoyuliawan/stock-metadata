@@ -11,6 +11,7 @@ from typing import Any
 
 import httpx
 import pytest
+import structlog
 from fastapi import FastAPI
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
@@ -1319,10 +1320,13 @@ async def test_submit_that_cannot_be_queued_returns_a_settled_batch_and_retry_wo
         previews = await _seed_uploaded_previews(sf, storage, user_id, ["a.jpg", "b.jpg"], now=clock())
         queue.during_enqueue = _queue_is_down
 
-        batch = await lifecycle.submit(
-            user_id,
-            BatchCreate(input_mode=InputMode.MEDIA, model_row_id=model_id, asset_ids=[aid for aid, _ in previews]),
-        )
+        with structlog.testing.capture_logs() as server_log:
+            batch = await lifecycle.submit(
+                user_id,
+                BatchCreate(input_mode=InputMode.MEDIA, model_row_id=model_id, asset_ids=[aid for aid, _ in previews]),
+            )
+        [logged] = [e for e in server_log if e["event"] == "batch_enqueue_failed"]
+        assert logged["error"] == "ConnectionError: redis://queue.internal:6379 refused the connection"
 
         assert batch.status == BatchStatus.FAILED
         assert [i.status for i in batch.items] == ["failed", "failed"]
@@ -1508,6 +1512,7 @@ async def test_only_one_of_settlement_and_a_worker_claim_wins(
         winner_holds_row = asyncio.Event()
         runs: list[asyncio.Task[None]] = []
         called: list[uuid.UUID] = []
+        run_claims: list[bool] = []
 
         async def _exec(item: ClaimedItem) -> CompleteItem:
             called.append(item.item_id)
@@ -1519,6 +1524,7 @@ async def test_only_one_of_settlement_and_a_worker_claim_wins(
 
         async def _claim_run_first(*args: Any, **kwargs: Any) -> bool:
             won = await claim_run(*args, **kwargs)
+            run_claims.append(won)
             await _hold()
             return won
 
@@ -1537,6 +1543,12 @@ async def test_only_one_of_settlement_and_a_worker_claim_wins(
         if first == "worker":
             monkeypatch.setattr(generation_repo, "claim_batch_run", _claim_run_first)
         else:
+
+            async def _record_run_claim(*args: Any, **kwargs: Any) -> bool:
+                run_claims.append(await claim_run(*args, **kwargs))
+                return run_claims[-1]
+
+            monkeypatch.setattr(generation_repo, "claim_batch_run", _record_run_claim)
             monkeypatch.setattr(generation_repo, "claim_unstarted_batch", _settle_first)
         queue.during_enqueue = _deliver_then_raise
 
@@ -1548,10 +1560,12 @@ async def test_only_one_of_settlement_and_a_worker_claim_wins(
         final = await lifecycle.detail(user_id, out.id)
         balance, refunded = await _balance_and_refunds(sf, user_id)
         if first == "worker":
+            assert run_claims == [True]
             assert final.status == BatchStatus.COMPLETED
             assert len(called) == 1
             assert (balance, refunded) == (5, [])
         else:
+            assert run_claims == [False]  # the worker read it as waiting, then lost the claim
             assert final.status == BatchStatus.FAILED
             assert called == []
             assert (balance, len(refunded)) == (10, 1)
@@ -1579,3 +1593,51 @@ async def test_api_answers_201_with_the_settled_batch_when_the_queue_is_down(
         assert res.json()["status"] == BatchStatus.FAILED
         assert res.json()["items"][0]["error_message"] == _NOT_STARTED
         assert await credit_balance(client, headers) == before
+
+
+async def test_a_late_queue_failure_leaves_a_newer_queueing_alone() -> None:
+    async with _lifecycle_harness() as (sf, _storage, _events, queue, clock, lifecycle):
+        user_id, model_id = await _create_contributor(sf, email="stale@example.com", username="stale_u", credits=30)
+
+        async def _exec(_item: ClaimedItem) -> CompleteItem:
+            return _completed(model_id)
+
+        async def _runs_then_times_out_after_a_regenerate(batch_id: uuid.UUID) -> None:
+            queue.during_enqueue = None
+            await lifecycle.run_batch(batch_id, _exec)
+            clock.advance(timedelta(seconds=5))
+            await lifecycle.regenerate(user_id, batch_id)
+            raise TimeoutError
+
+        queue.during_enqueue = _runs_then_times_out_after_a_regenerate
+
+        out = await lifecycle.submit(
+            user_id, BatchCreate(input_mode=InputMode.TEXT, model_row_id=model_id, text_input=SAMPLE_TEXT_CONCEPT)
+        )
+
+        assert out.status == BatchStatus.PENDING
+        assert out.regen_count == 1
+        assert [i.status for i in out.items] == ["pending"]
+        assert (await _balance_and_refunds(sf, user_id)) == (20, [])
+
+
+async def test_events_that_hang_do_not_hold_back_the_settled_batch(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(batch_lifecycle_service, "SETTLED_PUBLISH_TIMEOUT_SECONDS", 0.05)
+    async with _lifecycle_harness() as (sf, _storage, events, queue, _clock, lifecycle):
+        user_id, model_id = await _create_contributor(sf, email="mute@example.com", username="mute_u", credits=10)
+
+        async def _never_answers(*_args: object) -> None:
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(events, "publish", _never_answers)
+        queue.during_enqueue = _queue_is_down
+
+        out = await asyncio.wait_for(
+            lifecycle.submit(
+                user_id,
+                BatchCreate(input_mode=InputMode.TEXT, model_row_id=model_id, text_input=SAMPLE_TEXT_CONCEPT),
+            ),
+            timeout=5.0,
+        )
+
+        assert out.status == BatchStatus.FAILED

@@ -208,9 +208,12 @@ async def claim_batch_run(
 
 
 async def claim_unstarted_batch(
-    session: AsyncSession, batch_id: uuid.UUID, *, undo_regenerate: bool, now: datetime
+    session: AsyncSession, batch_id: uuid.UUID, *, queued_at: datetime, undo_regenerate: bool, now: datetime
 ) -> bool:
-    """Atomically take a Batch that no run has started, so `claim_batch_run` can no longer win it."""
+    """Atomically take a Batch that no run has started, so `claim_batch_run` can no longer win it.
+
+    `queued_at` is the `updated_at` of the submit or requeue being undone: False for a newer one.
+    """
     values: dict[str, Any] = {"status": BatchStatus.FAILED, "updated_at": now}
     if undo_regenerate:
         values["regen_count"] = GenerationBatch.regen_count - 1
@@ -220,6 +223,7 @@ async def claim_unstarted_batch(
             GenerationBatch.id == batch_id,
             GenerationBatch.status == BatchStatus.PENDING,
             GenerationBatch.started_at.is_(None),
+            GenerationBatch.updated_at == queued_at,
         )
         .values(**values)
         .execution_options(synchronize_session="fetch")
