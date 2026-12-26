@@ -15,6 +15,19 @@ async def get_user(session: AsyncSession, user_id: uuid.UUID) -> User | None:
     return await session.get(User, user_id)
 
 
+async def lock_user(session: AsyncSession, user_id: uuid.UUID) -> None:
+    """Hold the account's row until commit, so its requests that need this take turns.
+
+    Uses a write rather than FOR UPDATE, which SQLite ignores.
+    """
+    await session.execute(
+        update(User)
+        .where(User.id == user_id)
+        .values(updated_at=User.updated_at)
+        .execution_options(synchronize_session=False)
+    )
+
+
 async def get_user_by_email(session: AsyncSession, email: str) -> User | None:
     return await session.scalar(select(User).where(User.email == email.lower()))
 

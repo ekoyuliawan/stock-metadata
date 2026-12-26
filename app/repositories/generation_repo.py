@@ -18,6 +18,17 @@ def _preview_available(now: datetime) -> ColumnElement[bool]:
     return and_(TemporaryPreview.status == PreviewStatus.UPLOADED, TemporaryPreview.expires_at > now)
 
 
+async def active_preview_usage(session: AsyncSession, user_id: uuid.UUID, *, now: datetime) -> tuple[int, int]:
+    """Count and total bytes of the Contributor's still-usable previews."""
+    row = await session.execute(
+        select(func.count(), func.coalesce(func.sum(TemporaryPreview.size_bytes), 0)).where(
+            TemporaryPreview.user_id == user_id, _preview_available(now)
+        )
+    )
+    count, size = row.one()
+    return int(count), int(size)
+
+
 async def get_preview_for_user(
     session: AsyncSession, preview_id: uuid.UUID, user_id: uuid.UUID
 ) -> TemporaryPreview | None:
