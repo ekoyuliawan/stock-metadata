@@ -1,11 +1,14 @@
 """Behavioral tests for the Temporary Preview lifecycle module and its routes (#20)."""
 
 import asyncio
+import csv
+import io
 import sqlite3
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx
 import pytest
@@ -19,9 +22,11 @@ from app.db.base import Base
 from app.db.session import create_engine, create_session_factory
 from app.domain.catalog_scope import PLATFORM_SCOPE
 from app.domain.item_failure import ItemFailureCode
-from app.models import TemporaryPreview, User
-from app.models.enums import ModelTier, PreviewStatus, UserRole
+from app.models import GenerationItem, TemporaryPreview, User
+from app.models.enums import ExportFormat, ItemStatus, ModelTier, PreviewStatus, UserRole
+from app.services import csv_service
 from app.services.catalog_service import ScopedCatalog
+from app.services.prompt_service import build_user_text
 from app.services.temporary_previews import LoadedPreview, PreviewLoadFailure, TemporaryPreviews
 from app.services.transit_storage import MemoryTransitStorage
 from app.worker.queue import InProcessTaskQueue
@@ -216,3 +221,64 @@ def test_alembic_migration_0005_keeps_each_preview_on_its_first_item(tmp_path: P
     command.downgrade(cfg, "0004")
     with sqlite3.connect(db_path) as conn:
         conn.execute("UPDATE generation_items SET asset_id = ? WHERE id = ?", (preview, "b" * 32))
+
+
+@pytest.mark.parametrize(
+    ("sent", "stored"),
+    [
+        ("Tom & Jerry's #1, final+edit@2x.jpg", "Tom & Jerry's #1, final+edit@2x.jpg"),
+        ("Sawah di Ubud, 日本の写真.jpg", "Sawah di Ubud, 日本の写真.jpg"),
+        ("-sunset.jpg", "-sunset.jpg"),
+        (".hidden.jpg", ".hidden.jpg"),
+        ("C:\\photos\\a.jpg", "a.jpg"),
+        ("../../a.jpg", "a.jpg"),
+        ("  a\x00b\r\nc.jpg\t", "abc.jpg"),
+        ("folder/", "preview.jpg"),
+        ("..", "preview.jpg"),
+        ("a" * 296 + ".jpg", "a" * 251 + ".jpg"),
+    ],
+)
+async def test_upload_keeps_the_real_file_name(test_app: FastAPI, sent: str, stored: str) -> None:
+    transport = httpx.ASGITransport(app=test_app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        headers = await register_contributor(client, email="name@test.example", username="name_u")
+        up = await client.post("/api/v1/assets", headers={**headers, "X-Original-Filename": quote(sent)}, content=PNG)
+
+    assert up.status_code == 201, up.text
+    assert up.json()["original_filename"] == stored
+    async with test_app.state.container.session_factory() as session:
+        preview = await session.get(TemporaryPreview, uuid.UUID(up.json()["id"]))
+        assert preview is not None
+        assert preview.original_filename == stored
+
+
+@pytest.mark.parametrize("fmt", list(ExportFormat))
+def test_csv_writes_the_file_name_as_it_is_and_neutralizes_other_cells(fmt: ExportFormat) -> None:
+    names = ["Tom & Jerry's #1, final+edit@2x.jpg", "=1+1.jpg", "-sunset.jpg"]
+    items = [
+        GenerationItem(
+            original_filename=name,
+            status=ItemStatus.COMPLETED,
+            content_type="Photos",
+            category="Graphic Resources",
+            title="=HYPERLINK(1)",
+            keywords="-a, b",
+            model_label_used="Gemini Flash",
+            completed_at=NOON,
+            updated_at=NOON,
+        )
+        for name in names
+    ]
+
+    rows = list(csv.reader(io.StringIO(csv_service.build_csv(items, fmt))))
+
+    assert [row[0] for row in rows[1:]] == names
+    assert rows[1][1:3] == ["'=HYPERLINK(1)", "'-a, b"]
+
+
+def test_prompt_receives_only_the_restricted_file_name() -> None:
+    text = build_user_text(text_input="", user_context="", has_image=True, original_filename="a<x> & <b>.svg")
+
+    assert "<source_filename>a_x_ _ _b_.svg</source_filename>" in text
+    assert "<x>" not in text
+    assert "&" not in text
