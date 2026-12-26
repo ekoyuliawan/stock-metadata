@@ -1,13 +1,10 @@
 """Registration, login, sessions and password reset."""
 
-import asyncio
-import smtplib
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
-from email.message import EmailMessage
 
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
 from app.core.exceptions import AuthError, ConflictError, DomainValidationError, ForbiddenError
@@ -22,12 +19,13 @@ from app.core.security import (
     verify_password,
 )
 from app.db.base import utcnow
-from app.db.session import flush_or_conflict
+from app.db.session import commit_with_retry, flush_or_conflict
 from app.models import User, UserSession
-from app.models.enums import CreditReason, PlanSlug, UserRole
-from app.repositories import credit_repo, provider_repo, user_repo
+from app.models.enums import CreditReason, LogCategory, PlanSlug, UserRole
+from app.repositories import credit_repo, log_repo, provider_repo, user_repo
 from app.schemas.auth import CreditTransactionOut, UserProfile
 from app.services import billing_service
+from app.services.mail import MailSender
 
 log = get_logger("auth")
 _DUMMY_HASH = hash_password("dummy-password-for-timing")
@@ -151,35 +149,36 @@ async def logout(
         await user_repo.revoke_session(session, row)
 
 
-async def _send_email(settings: Settings, to: str, subject: str, body: str) -> None:
-    if not settings.smtp_host:
-        log.warning("email_not_sent_smtp_disabled", subject=subject)
-        return
+async def send_password_reset(
+    session_factory: async_sessionmaker[AsyncSession], settings: Settings, mail: MailSender, email: str
+) -> None:
+    """Run after the response has gone out, so neither its timing nor a failure reveals an account."""
+    try:
+        async with session_factory() as session:
+            user = await user_repo.get_user_by_email(session, email)
+            if user is None or not user.is_active:
+                return
+            to, raw = user.email, generate_token(32)
+            await user_repo.create_reset_token(session, user.id, sha256_hex(raw), utcnow() + timedelta(hours=1))
+            # Commit first: an email cannot be recalled if saving its token then fails.
+            await commit_with_retry(session)
+        link = f"{settings.app_url.rstrip('/')}/reset-password?token={raw}"
+        await mail.send(to, "Reset your password", f"Open this link within 1 hour:\n{link}")
+    except Exception as exc:
+        await _report_reset_failure(session_factory, type(exc).__name__)
 
-    def _send() -> None:
-        msg = EmailMessage()
-        msg["From"], msg["To"], msg["Subject"] = settings.smtp_from, to, subject
-        msg.set_content(body)
-        with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=20) as smtp:
-            smtp.starttls()
-            if settings.smtp_user:
-                smtp.login(settings.smtp_user, settings.smtp_password)
-            smtp.send_message(msg)
 
-    await asyncio.to_thread(_send)
-
-
-async def request_password_reset(session: AsyncSession, settings: Settings, email: str) -> None:
-    """Always succeeds silently to avoid account enumeration."""
-    user = await user_repo.get_user_by_email(session, email)
-    if user is None or not user.is_active:
-        return
-    raw = generate_token(32)
-    await user_repo.create_reset_token(session, user.id, sha256_hex(raw), utcnow() + timedelta(hours=1))
-    # Commit first: an email cannot be recalled if saving its token then fails.
-    await session.commit()
-    link = f"{settings.app_url.rstrip('/')}/reset-password?token={raw}"
-    await _send_email(settings, user.email, "Reset your password", f"Open this link within 1 hour:\n{link}")
+async def _report_reset_failure(session_factory: async_sessionmaker[AsyncSession], error: str) -> None:
+    """Record only the error class: its text can carry the address or the server's reply."""
+    log.error("password_reset_email_failed", error=error)
+    try:
+        async with session_factory() as session:
+            await log_repo.add_log(
+                session, LogCategory.AUTH, "Password reset email could not be sent.", details={"error": error}
+            )
+            await commit_with_retry(session)
+    except Exception as exc:
+        log.warning("password_reset_log_write_failed", error=type(exc).__name__)
 
 
 async def confirm_password_reset(session: AsyncSession, token: str, new_password: str) -> None:

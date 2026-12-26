@@ -41,7 +41,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 async with container.session_factory() as session:
                     await seed_database(session, cfg)
             except Exception as exc:
-                log.warning("startup_seed_skipped", reason=type(exc).__name__)
+                log.warning("startup_seed_skipped", reason=type(exc).__name__, exc_info=exc)
         await container.periodic_sweeps.run_web_startup()
         container.start_watchdog()
         yield

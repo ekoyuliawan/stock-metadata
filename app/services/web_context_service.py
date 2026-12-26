@@ -6,6 +6,7 @@ from typing import Any
 from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import Settings
 from app.domain.catalog_scope import PLATFORM_SCOPE, ByokUserScope
 from app.domain.temporary_preview import clamp_preview_limit_mb
 from app.models import User
@@ -45,6 +46,12 @@ async def auth_page_ctx(
     if include_trial:
         ctx["trial_credits"] = cfg.trial_credits
         ctx["trial_days"] = cfg.trial_days
+    return ctx
+
+
+async def forgot_password_ctx(request: Request, session: AsyncSession, settings: Settings) -> dict[str, Any]:
+    ctx = await base_ctx(request, session, None, "login")
+    ctx["email_enabled"] = settings.email_enabled
     return ctx
 
 

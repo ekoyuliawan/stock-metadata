@@ -30,7 +30,12 @@ class InProcessTaskQueue:
             return
         exc = task.exception()
         if exc is not None:
-            log.error("inprocess_batch_task_failed", batch_id=str(batch_id), error=f"{type(exc).__name__}: {exc}")
+            log.error(
+                "inprocess_batch_task_failed",
+                batch_id=str(batch_id),
+                error=f"{type(exc).__name__}: {exc}",
+                exc_info=exc,
+            )
 
     async def enqueue_batch(self, batch_id: uuid.UUID) -> None:
         if self.processor is None:
