@@ -58,6 +58,7 @@ ALLOWED_MIME_TYPES: Final[frozenset[str]] = ALLOWED_PREVIEW_MIME_TYPES
 
 TIER_ORDER: Final[dict[str, int]] = {"lite": 1, "flash": 2, "pro": 3}
 DEFAULT_GEMINI_PROXY_URL: Final[str] = "https://old-dawn-d91c.ekoyuliawan26.workers.dev"
+REGISTRATION_CLOSED_MESSAGE: Final[str] = "Registration is not open yet. Please try again later."
 TURNSTILE_VERIFY_URL: Final[str] = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
 MAX_REGENERATE: Final[int] = 3
 

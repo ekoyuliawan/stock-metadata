@@ -11,6 +11,7 @@ from app.core.exceptions import AuthError, TurnstileError
 from app.core.logging import get_logger
 from app.core.security import decrypt_secret
 from app.db.session import commit_with_retry
+from app.models import AppSettings
 from app.models.enums import LogCategory
 from app.repositories import log_repo, provider_repo
 
@@ -18,6 +19,10 @@ log = get_logger("turnstile")
 
 CLEARANCE_SECONDS = 15 * 60
 MAX_CLEARED_ENTRIES = 4096
+
+
+def _has_both_keys(cfg: AppSettings) -> bool:
+    return bool(cfg.turnstile_site_key and cfg.turnstile_secret_encrypted)
 
 
 class TurnstileService:
@@ -52,19 +57,29 @@ class TurnstileService:
         except Exception as exc:
             log.warning("turnstile_log_write_failed", error=type(exc).__name__)
 
-    async def verify(self, token: str | None, ip: str | None, *, identity: str) -> None:
-        """Return when the attempt may proceed; raise TurnstileError when it is blocked."""
+    async def is_ready(self) -> bool:
+        """Whether Turnstile is on and has both keys."""
+        async with self._sf() as session:
+            cfg = await provider_repo.get_settings_row(session)
+        return cfg.turnstile_enabled and _has_both_keys(cfg)
+
+    async def verify(self, token: str | None, ip: str | None, *, identity: str | None) -> None:
+        """Return when the attempt may proceed; raise TurnstileError when it is blocked.
+
+        A passed check clears ``identity`` for a while. With ``None`` every attempt needs its own answer.
+        """
         async with self._sf() as session:
             cfg = await provider_repo.get_settings_row(session)
         if not cfg.turnstile_enabled:
             return
-        if not cfg.turnstile_secret_encrypted or not cfg.turnstile_site_key:
+        if not _has_both_keys(cfg):
             await self._audit("Turnstile enabled but keys are missing (fail-closed).", 403)
             raise TurnstileError("Security check is misconfigured. Access is blocked.")
         now = time.monotonic()
-        if self._cleared.get(identity, 0.0) > now:
-            return
-        self._cleared.pop(identity, None)
+        if identity is not None:
+            if self._cleared.get(identity, 0.0) > now:
+                return
+            self._cleared.pop(identity, None)
         if not token:
             raise TurnstileError("Please complete the security check.")
         try:
@@ -86,4 +101,5 @@ class TurnstileService:
             raise TurnstileError("Security check could not be completed. Try again.") from exc
         if not ok:
             raise TurnstileError("Security check failed. Refresh the page and try again.")
-        self._record_clearance(identity, now)
+        if identity is not None:
+            self._record_clearance(identity, now)

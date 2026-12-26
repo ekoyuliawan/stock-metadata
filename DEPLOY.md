@@ -106,6 +106,11 @@ SMTP_FROM=no-reply@aidoforyou.com
    - Port `465` memakai TLS sejak awal; port lain (misalnya `587`) wajib mendukung STARTTLS. Sertifikat server email diperiksa, dan kalau TLS gagal, email tidak dikirim.
    - Sesudah stack berjalan, minta reset password untuk akun sendiri dan pastikan emailnya sampai. Kegagalan kirim tercatat di Admin › Logs (kategori `auth`).
 
+4. **Siapkan kunci Turnstile sebelum situs dibuka untuk umum.** Di Production Mode, pendaftaran tertutup sampai Turnstile aktif dan kedua kuncinya terisi. Login tetap bisa dipakai.
+   - Buat widget Turnstile untuk domain situs di dashboard Cloudflare.
+   - Sesudah stack berjalan, login sebagai Admin, buka Settings › Bot Protection, isi Site Key dan Secret Key, aktifkan, lalu simpan.
+   - Biarkan `ALLOW_REGISTRATION_WITHOUT_TURNSTILE` tidak diisi atau `false`. Nilai `true` hanya untuk pemeriksaan otomatis tanpa kunci.
+
 > **Catatan Shared `tmpfs` Ephemeral Transit:**
 > - Tidak ada bucket S3/R2 pihak ketiga: `app`, `worker`, dan `scheduler` berbagi volume RAM `transit_media` (`tmpfs` `256m,mode=1777`) di `/var/tmp/stock-metadata-transit`.
 > - Hanya temporary preview terkompresi (<= 5 MB default, batas keras 10 MB) yang dikirim ke server; preview milik Item yang gagal otomatis kadaluarsa dalam 30 menit (`1800s`) dan dibersihkan cron GC.

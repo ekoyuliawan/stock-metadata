@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     trusted_proxy_ips: str = ""
     cookie_secure: bool = False
     allow_private_byok_urls: bool = False
+    # For the Production Mode check in CI, which has no Turnstile keys.
+    allow_registration_without_turnstile: bool = False
 
     bootstrap_admin_email: str = "admin@example.com"
     bootstrap_admin_username: str = "admin"
@@ -50,6 +52,14 @@ class Settings(BaseSettings):
         return bool(self.smtp_host.strip())
 
     @property
+    def is_production(self) -> bool:
+        return self.app_env.strip().lower() == "production"
+
+    @property
+    def registration_needs_turnstile(self) -> bool:
+        return self.is_production and not self.allow_registration_without_turnstile
+
+    @property
     def is_sqlite(self) -> bool:
         return self.database_url.startswith("sqlite")
 
@@ -62,7 +72,7 @@ class Settings(BaseSettings):
         return {ip.strip() for ip in self.trusted_proxy_ips.split(",") if ip.strip()}
 
     def validate_production_security(self) -> None:
-        if self.app_env.strip().lower() != "production":
+        if not self.is_production:
             return
         secret = self.secret_key.strip()
         enc = self.encryption_key.strip()

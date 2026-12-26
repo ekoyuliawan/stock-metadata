@@ -26,6 +26,7 @@ from app.repositories import credit_repo, log_repo, provider_repo, user_repo
 from app.schemas.auth import CreditTransactionOut, UserProfile
 from app.services import billing_service
 from app.services.mail import MailSender
+from app.services.turnstile_service import TurnstileService
 
 log = get_logger("auth")
 _DUMMY_HASH = hash_password("dummy-password-for-timing")
@@ -39,6 +40,10 @@ class LoginResult:
     access_token: str
     refresh_token: str
     expires_in: int
+
+
+async def registration_open(settings: Settings, turnstile: TurnstileService) -> bool:
+    return not settings.registration_needs_turnstile or await turnstile.is_ready()
 
 
 async def register(session: AsyncSession, settings: Settings, email: str, username: str, password: str) -> User:

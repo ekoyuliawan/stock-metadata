@@ -16,7 +16,8 @@ from app.api.deps import (
     require_csrf,
 )
 from app.container import Container
-from app.core.exceptions import AuthError
+from app.core.constants import REGISTRATION_CLOSED_MESSAGE
+from app.core.exceptions import AuthError, ForbiddenError
 from app.core.security import decode_token, generate_csrf_token
 from app.schemas.auth import (
     CreditTransactionOut,
@@ -60,7 +61,7 @@ def _set_auth_cookies(response: Response, container: Container, session_token: s
     "/auth/register",
     response_model=TokenResponse,
     status_code=201,
-    dependencies=[Depends(rate_limit("auth_register", 10, 60))],
+    dependencies=[Depends(rate_limit("auth_register", 10, 3600))],
 )
 async def register(
     payload: RegisterRequest,
@@ -69,8 +70,10 @@ async def register(
     session: DbSession,
     container: ContainerDep,
 ) -> TokenResponse:
+    if not await auth_service.registration_open(container.settings, container.turnstile):
+        raise ForbiddenError(REGISTRATION_CLOSED_MESSAGE)
     ip = client_ip(request)
-    await container.turnstile.verify(payload.cf_turnstile_response, ip, identity=f"reg:{ip}")
+    await container.turnstile.verify(payload.cf_turnstile_response, ip, identity=None)
     user = await auth_service.register(
         session, container.settings, payload.email, payload.username, payload.password
     )

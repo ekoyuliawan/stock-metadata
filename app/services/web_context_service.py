@@ -7,17 +7,20 @@ from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
+from app.core.constants import REGISTRATION_CLOSED_MESSAGE
 from app.domain.catalog_scope import PLATFORM_SCOPE, ByokUserScope
 from app.domain.temporary_preview import clamp_preview_limit_mb
 from app.models import User
 from app.services import (
     admin_service,
+    auth_service,
     billing_service,
     catalog_service,
     preset_service,
 )
 from app.services.batch_lifecycle import BatchLifecycle
 from app.services.catalog_service import ScopedCatalog
+from app.services.turnstile_service import TurnstileService
 
 
 async def base_ctx(
@@ -36,16 +39,23 @@ async def base_ctx(
     }
 
 
-async def auth_page_ctx(
-    request: Request, session: AsyncSession, active_nav: str, *, include_trial: bool = False
-) -> dict[str, Any]:
+async def auth_page_ctx(request: Request, session: AsyncSession, active_nav: str) -> dict[str, Any]:
     cfg = await admin_service.get_settings(session)
     ctx = await base_ctx(request, session, None, active_nav)
     ctx["turnstile_enabled"] = cfg.turnstile_enabled
     ctx["turnstile_site_key"] = cfg.turnstile_site_key if cfg.turnstile_enabled else ""
-    if include_trial:
-        ctx["trial_credits"] = cfg.trial_credits
-        ctx["trial_days"] = cfg.trial_days
+    return ctx
+
+
+async def register_page_ctx(
+    request: Request, session: AsyncSession, settings: Settings, turnstile: TurnstileService
+) -> dict[str, Any]:
+    cfg = await admin_service.get_settings(session)
+    ctx = await auth_page_ctx(request, session, "register")
+    ctx["trial_credits"] = cfg.trial_credits
+    ctx["trial_days"] = cfg.trial_days
+    ctx["registration_open"] = await auth_service.registration_open(settings, turnstile)
+    ctx["registration_closed_message"] = REGISTRATION_CLOSED_MESSAGE
     return ctx
 
 
@@ -98,11 +108,14 @@ async def connections_ctx(request: Request, session: AsyncSession, user: User) -
     return ctx
 
 
-async def admin_settings_ctx(request: Request, session: AsyncSession, user: User) -> dict[str, Any]:
+async def admin_settings_ctx(
+    request: Request, session: AsyncSession, user: User, settings: Settings
+) -> dict[str, Any]:
     settings_out = await admin_service.get_settings(session)
     modules = await admin_service.list_prompt_modules(session)
     ctx = await base_ctx(request, session, user, "admin_settings")
     ctx["boot_data"] = {
+        "registrationNeedsTurnstile": settings.registration_needs_turnstile,
         "settings": settings_out.model_dump(mode="json"),
         "modules": [
             {
