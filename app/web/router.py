@@ -63,8 +63,9 @@ async def register_page(
 async def forgot_password_page(
     request: Request,
     session: DbSession,
+    container: ContainerDep,
 ) -> HTMLResponse:
-    ctx = await web_context_service.base_ctx(request, session, None, "login")
+    ctx = await web_context_service.forgot_password_ctx(request, session, container.settings)
     return templates.TemplateResponse(request, "auth/forgot_password.html", ctx)
 
 

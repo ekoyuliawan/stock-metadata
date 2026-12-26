@@ -94,7 +94,17 @@ BOOTSTRAP_ADMIN_USERNAME=admin
 BOOTSTRAP_ADMIN_PASSWORD=<strong-initial-admin-password>
 
 ALLOW_PRIVATE_BYOK_URLS=false
+
+SMTP_HOST=<host SMTP penyedia email>
+SMTP_PORT=587
+SMTP_USER=<user SMTP>
+SMTP_PASSWORD=<password SMTP>
+SMTP_FROM=no-reply@aidoforyou.com
 ```
+
+3. **Siapkan akun SMTP sebelum situs dibuka untuk umum.** Reset password hanya lewat email: tanpa `SMTP_HOST`, halaman *Forgot password* meminta pengguna menghubungi Admin.
+   - Port `465` memakai TLS sejak awal; port lain (misalnya `587`) wajib mendukung STARTTLS. Sertifikat server email diperiksa, dan kalau TLS gagal, email tidak dikirim.
+   - Sesudah stack berjalan, minta reset password untuk akun sendiri dan pastikan emailnya sampai. Kegagalan kirim tercatat di Admin › Logs (kategori `auth`).
 
 > **Catatan Shared `tmpfs` Ephemeral Transit:**
 > - Tidak ada bucket S3/R2 pihak ketiga: `app`, `worker`, dan `scheduler` berbagi volume RAM `transit_media` (`tmpfs` `256m,mode=1777`) di `/var/tmp/stock-metadata-transit`.
