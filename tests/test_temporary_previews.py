@@ -18,6 +18,7 @@ from app.core.exceptions import StorageError
 from app.db.base import Base
 from app.db.session import create_engine, create_session_factory
 from app.domain.catalog_scope import PLATFORM_SCOPE
+from app.domain.item_failure import ItemFailureCode
 from app.models import TemporaryPreview, User
 from app.models.enums import ModelTier, PreviewStatus, UserRole
 from app.services.catalog_service import ScopedCatalog
@@ -37,6 +38,11 @@ NOON = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
 
 class _BrokenDeleteStorage(MemoryTransitStorage):
     async def delete(self, key: str) -> None:
+        raise StorageError("Transit disk offline")
+
+
+class _BrokenReadStorage(MemoryTransitStorage):
+    async def get(self, key: str) -> bytes | None:
         raise StorageError("Transit disk offline")
 
 
@@ -108,16 +114,30 @@ async def test_load_reports_why_a_preview_cannot_be_used() -> None:
     await storage.put("u/not-an-image", b"plain text", "image/png")
     await storage.put("u/too-big", PNG + b"\x00" * (10 * 1024 * 1024), "image/png")
 
-    codes: dict[str, str] = {}
+    failures: dict[str, tuple[str, str]] = {}
     for key in ("u/missing", "u/not-an-image", "u/too-big"):
         result = await previews.load(key)
         assert isinstance(result, PreviewLoadFailure)
-        codes[key] = result.error_code
-    assert codes == {
-        "u/missing": "asset_expired",
-        "u/not-an-image": "unsupported_media",
-        "u/too-big": "unsupported_media",
+        failures[key] = (result.error_code, result.message)
+    assert failures == {
+        "u/missing": (
+            "asset_expired",
+            "The temporary preview is no longer available. Previews are kept for up to 30 minutes. "
+            "Please add the file again in a new batch.",
+        ),
+        "u/not-an-image": ("unsupported_media", "The temporary preview is not a valid JPEG, PNG, or WEBP image."),
+        "u/too-big": ("unsupported_media", "The temporary preview exceeds the 10 MB limit for AI inspection."),
     }
+
+
+async def test_load_keeps_the_storage_error_for_the_admin() -> None:
+    result = await TemporaryPreviews(_BrokenReadStorage()).load("u/any")
+
+    assert result == PreviewLoadFailure(
+        ItemFailureCode.STORAGE_ERROR,
+        "Temporary preview storage is unavailable. Please try again shortly.",
+        log_detail="Transit disk offline",
+    )
 
 
 async def test_app_sessions_do_not_share_a_transaction(test_app: FastAPI) -> None:

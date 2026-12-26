@@ -219,29 +219,6 @@ _metadataRoot.Metadata = Object.assign(_metadataRoot.Metadata || {}, (() => {
     };
   }
 
-  function formatError(code, fallbackMessage) {
-    const map = {
-      all_models_exhausted:
-        'All available AI models in this tier are currently busy or unreachable. Your credits were automatically refunded — try Retry Failed or use BYOK.',
-      provider_rejected:
-        'The AI provider rejected this request. Try switching models or adjusting your prompt context.',
-      unsupported_media:
-        'The selected AI model does not support this media format. Switch to a vision-capable model or use Text Concept mode.',
-      asset_expired:
-        'The temporary preview expired after 30 minutes. Please add the file again in a new batch.',
-      storage_error:
-        'Temporary preview storage is unavailable. Any reserved credits were automatically refunded — please retry shortly.',
-      timeout:
-        'Processing timed out waiting for the AI provider. Your credits were refunded — try another model or Retry Failed.',
-      interrupted:
-        'Processing was interrupted. Your reserved credits were refunded — click Retry Failed to continue.',
-      model_missing:
-        'The selected model is no longer active. Please pick another ready model.',
-    };
-    if (code && map[code]) return map[code];
-    return fallbackMessage || 'Processing failed. Reserved credits were refunded.';
-  }
-
   function createBusyTracker() {
     return {
       busyMap: {},
@@ -290,7 +267,6 @@ _metadataRoot.Metadata = Object.assign(_metadataRoot.Metadata || {}, (() => {
     alertClassForTest,
     formatTestHeadline,
     confirm,
-    formatError,
     setLabels,
     formatLabel,
     setupDialogBackdropDismiss,

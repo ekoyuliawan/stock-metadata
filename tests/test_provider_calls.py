@@ -42,7 +42,10 @@ from tests.conftest import (
 )
 
 UNREADABLE_MESSAGE = "This stored API key cannot be read. Remove it and add it again."
-NO_KEY_MESSAGE = "No usable API key is configured for the selected model."
+NO_KEY_MESSAGE = (
+    "None of your API keys for this Model can be used right now. "
+    "Check your BYOK Connections, or try again in a few minutes."
+)
 FIRST_KEY = "byok-first-key-123456"
 SECOND_KEY = "byok-second-key-654321"
 TEXT = AssetInput(text_input=SAMPLE_TEXT_CONCEPT)
@@ -58,6 +61,7 @@ class _ScriptedAdapter:
         self.discovered_with: list[str] = []
         self.ping_error: AdapterError | None = None
         self.discover_error: AdapterError | None = None
+        self.vision_map: dict[str, bool] = {}
         self.on_network: Callable[[], Awaitable[None]] | None = None
 
     async def discover(
@@ -68,7 +72,7 @@ class _ScriptedAdapter:
             await self.on_network()
         if self.discover_error is not None:
             raise self.discover_error
-        return DiscoveryResult(model_ids=(), vision_map={})
+        return DiscoveryResult(model_ids=(), vision_map=self.vision_map)
 
     async def ping(
         self, client: httpx.AsyncClient, endpoint: VerifiedEndpoint, spec: PingSpec, *, timeout_s: float | None = None
@@ -256,14 +260,14 @@ async def test_private_base_url_already_stored_is_blocked(test_app: FastAPI, cli
     for result in (text, image):
         assert isinstance(result, GenerationFailure)
         assert result.fallback_chain == ["Direct BYOK/gpt-4o-mini: invalid_url"]
+        assert result.message.startswith("The AI Provider could not complete this request: ")
     assert tested.status_code == 422, tested.text
     assert seen == []
 
 
-async def test_platform_provider_with_a_private_base_url_still_works(
-    test_app: FastAPI, client: httpx.AsyncClient
-) -> None:
-    container = test_app.state.container
+async def _platform(app: FastAPI) -> tuple[uuid.UUID, uuid.UUID]:
+    """The Admin and one Platform Catalog Model on a local Provider."""
+    container = app.state.container
     async with container.session_factory() as session:
         admin = await user_repo.get_user_by_email(session, ADMIN_EMAIL)
         assert admin is not None
@@ -288,10 +292,17 @@ async def test_platform_provider_with_a_private_base_url_still_works(
             )
         )
         await session.commit()
+        return admin.id, model.id
+
+
+async def test_platform_provider_with_a_private_base_url_still_works(
+    test_app: FastAPI, client: httpx.AsyncClient
+) -> None:
+    admin_id, model_id = await _platform(test_app)
     seen: list[str] = []
     async with _recording_http(seen) as http:
         dispatcher = _install(test_app, http=http)
-        result = await dispatcher.generate(user_id=admin.id, primary_model_id=model.id, asset=IMAGE)
+        result = await dispatcher.generate(user_id=admin_id, primary_model_id=model_id, asset=IMAGE)
     assert isinstance(result, GenerationSuccess)
     assert seen == [
         "GET http://127.0.0.1:20128/v1/models",
@@ -495,6 +506,7 @@ async def test_no_readable_key_fails_without_raising(test_app: FastAPI, client: 
     result = await _generate(test_app, byok)
     assert isinstance(result, GenerationFailure)
     assert result.message == NO_KEY_MESSAGE
+    assert result.log_detail == "No usable API key is configured for the selected model."
     assert result.fallback_chain == ["Direct BYOK/gpt-4o-mini: no usable key"]
 
 
@@ -510,3 +522,110 @@ async def test_connection_test_reports_an_unreadable_key(test_app: FastAPI, clie
     assert adapter.discovered_with == []
     [key] = await _keys(client, byok)
     assert (key["last_error"], key["cooldown_until"]) == (UNREADABLE_MESSAGE, None)
+
+
+# ---- failure messages ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("kind", "status", "code", "message"),
+    [
+        (
+            "auth",
+            401,
+            "all_models_exhausted",
+            "All available Models in this Tier are busy or unreachable. Try again shortly or choose another Model.",
+        ),
+        (
+            "bad_request",
+            400,
+            "provider_rejected",
+            "The AI Provider rejected this request. Try another Model or adjust your Contributor Context.",
+        ),
+    ],
+)
+async def test_platform_catalog_failure_keeps_the_providers_text_for_the_admin(
+    test_app: FastAPI, client: httpx.AsyncClient, kind: str, status: int, code: str, message: str
+) -> None:
+    admin_id, model_id = await _platform(test_app)
+    raw = AdapterError("Quota of key sk-platform-secret is exhausted", kind=kind, http_status=status)
+    dispatcher = _install(test_app, _ScriptedAdapter(*[raw] * 10))  # seeded Models may fail too
+
+    result = await dispatcher.generate(user_id=admin_id, primary_model_id=model_id, asset=TEXT)
+
+    assert isinstance(result, GenerationFailure)
+    assert (result.error_code, result.message) == (code, message)
+    assert result.log_detail == "Quota of key sk-platform-secret is exhausted"
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (
+            AdapterError("Invalid API key", kind="auth", http_status=401),
+            "The AI Provider could not complete this request: Authentication rejected (HTTP 401): Invalid API key",
+        ),
+        (
+            AdapterError("Image is too small", kind="bad_request", http_status=400),
+            "The AI Provider rejected this request: Image is too small",
+        ),
+        (
+            AdapterError("x" * 500, kind="bad_request", http_status=400),
+            "The AI Provider rejected this request: " + "x" * 300,
+        ),
+    ],
+    ids=["auth", "bad_request", "long_reason"],
+)
+async def test_byok_failure_tells_the_contributor_the_providers_reason(
+    test_app: FastAPI, client: httpx.AsyncClient, error: AdapterError, message: str
+) -> None:
+    byok = await _byok(test_app, client)
+    _install(test_app, _ScriptedAdapter(error))
+
+    result = await _generate(test_app, byok)
+
+    assert isinstance(result, GenerationFailure)
+    assert result.message == message
+
+
+async def test_byok_with_every_key_cooling_down_says_no_key_can_be_used(
+    test_app: FastAPI, client: httpx.AsyncClient
+) -> None:
+    byok = await _byok(test_app, client)
+    await _set_key(test_app, byok.key_ids[0], cooldown_until=utcnow() + timedelta(minutes=5))
+    _install(test_app, _ScriptedAdapter())
+
+    result = await _generate(test_app, byok)
+
+    assert isinstance(result, GenerationFailure)
+    assert (result.error_code, result.message) == ("all_models_exhausted", NO_KEY_MESSAGE)
+
+
+async def test_text_only_fallback_model_does_not_replace_the_first_models_reason(
+    test_app: FastAPI, client: httpx.AsyncClient
+) -> None:
+    byok = await _byok(test_app, client)
+    async with test_app.state.container.session_factory() as session:
+        catalog = ScopedCatalog(session, ByokUserScope(byok.user_id), test_app.state.container.settings)
+        await catalog.create_model(
+            ModelIn(
+                provider_id=byok.provider_id,
+                model_id="gpt-text-only",
+                label="Fallback Flash",
+                tier=ModelTier.FLASH,
+                allow_auto_fallback=True,
+            )
+        )
+        await session.commit()
+    adapter = _ScriptedAdapter(AdapterError("Upstream is overloaded", kind="transient", http_status=503))
+    adapter.vision_map = {"gpt-text-only": False}
+    _install(test_app, adapter)
+
+    result = await _generate(test_app, byok, IMAGE)
+
+    assert isinstance(result, GenerationFailure)
+    assert result.fallback_chain == [
+        "Direct BYOK/gpt-4o-mini: transient",
+        "Direct BYOK/gpt-text-only: unsupported_media",
+    ]
+    assert result.message == "The AI Provider could not complete this request: Upstream is overloaded"

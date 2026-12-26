@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, Final, Literal
 
+from app.domain.item_failure import ItemFailureCode
 from app.models.enums import RUNNING_BATCH_STATUSES, BatchStatus, ItemStatus
 from app.schemas.ai import GeneratedMetadata
 
@@ -76,12 +77,13 @@ class CompleteItem:
 
 @dataclass(frozen=True, slots=True)
 class FailItem:
-    error_code: str
+    error_code: ItemFailureCode
     error_message: str
     fallback_chain: tuple[str, ...] = ()
     available_fallbacks: tuple[dict[str, Any], ...] = ()
     refund_note: str = ""
     refund_due: Literal[True] = True
+    log_detail: str = ""  # for the Admin only
 
 
 type ItemSettlement = CompleteItem | FailItem

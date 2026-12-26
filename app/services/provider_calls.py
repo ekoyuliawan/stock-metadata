@@ -68,7 +68,8 @@ class GenerationCall:
     status: CallStatus
     fallback_chain: tuple[str, ...]
     metadata: GeneratedMetadata | None = None
-    message: str = ""
+    message: str = ""  # the raw text of an error
+    reason: str = ""  # the same failure, worded for the owner of a BYOK Connection
     error_kind: str = ""
 
 
@@ -131,10 +132,14 @@ class ProviderCalls:
             await self._log_provider_event(
                 label, "invalid_url", exc.message, 400, {"provider": provider.name, "model": model.model_id}
             )
-            return GenerationCall(CallStatus.INVALID_URL, tuple(chain), message=exc.message)
+            return GenerationCall(CallStatus.INVALID_URL, tuple(chain), message=exc.message, reason=exc.message)
         if isinstance(result, AdapterError):
             return GenerationCall(
-                CallStatus.ADAPTER_ERROR, tuple(chain), message=result.message, error_kind=result.kind
+                CallStatus.ADAPTER_ERROR,
+                tuple(chain),
+                message=result.message,
+                reason=humanize_adapter_error(result),
+                error_kind=result.kind,
             )
         return GenerationCall(CallStatus.SUCCEEDED, tuple(chain), metadata=result)
 

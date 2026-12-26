@@ -63,7 +63,7 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
       return 'ds-badge-accent';
     },
     itemNote(it) {
-      if (it.status === 'failed') return window.Metadata.formatError(it.error_code, it.error_message);
+      if (it.status === 'failed') return it.error_message || 'Processing failed.';
       if (it.error_message) return it.error_message;
       if (it.status === 'completed') return `${it.category} · ${it.keyword_count} keywords`;
       if (it.status === 'processing') return 'Processing...';

@@ -181,7 +181,7 @@
               </div>
             </template>
             <template x-if="it.status === 'failed'">
-              <p class="text-[13px] text-[var(--status-danger-text)]" x-text="window.Metadata.formatError(it.error_code, it.error_message)"></p>
+              <p class="text-[13px] text-[var(--status-danger-text)]" x-text="it.error_message || 'Processing failed.'"></p>
             </template>
           </div>
         </template>

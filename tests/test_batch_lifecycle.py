@@ -32,7 +32,8 @@ from app.domain.batch_lifecycle import (
     CompleteItem,
     FailItem,
 )
-from app.domain.catalog_scope import PLATFORM_SCOPE
+from app.domain.catalog_scope import PLATFORM_SCOPE, ByokUserScope
+from app.domain.item_failure import ItemFailureCode
 from app.models import GenerationItem, TemporaryPreview, User
 from app.models.enums import (
     BatchStatus,
@@ -41,14 +42,16 @@ from app.models.enums import (
     InputMode,
     ItemStatus,
     LogCategory,
+    ModelTier,
     PlanSlug,
     PreviewStatus,
+    ProviderProtocol,
     UserRole,
 )
 from app.repositories import credit_repo, generation_repo, log_repo, provider_repo, user_repo
 from app.schemas.ai import GeneratedMetadata, PreGenerationAudit
 from app.schemas.generation import BatchCreate
-from app.schemas.provider import ApiKeyIn
+from app.schemas.provider import ApiKeyIn, ModelIn, ProviderIn
 from app.services.batch_lifecycle import BatchCsvExport, BatchLifecycle
 from app.services.catalog_service import ScopedCatalog
 from app.services.events import InMemoryEventBus
@@ -60,6 +63,7 @@ from app.services.turnstile_service import TurnstileService
 from app.worker.processor import BatchProcessor
 from app.worker.queue import InProcessTaskQueue
 from tests.conftest import (
+    PUBLIC_BYOK_BASE_URL,
     SAMPLE_TEXT_CONCEPT,
     FakeProviderAdapter,
     database_url_for,
@@ -620,12 +624,14 @@ async def test_run_batch_unifies_failures_refunds_and_storage_logs() -> None:
 
         async def _exec(item: ClaimedItem) -> FailItem:
             if item.filename == "f0.jpg":
-                return FailItem("storage_error", "Transit disk offline")
+                return FailItem(
+                    ItemFailureCode.STORAGE_ERROR, "Storage is unavailable.", log_detail="Transit disk offline"
+                )
             if item.filename == "f1.jpg":
-                return FailItem("all_models_exhausted", "Busy", ("p/m: transient",))
+                return FailItem(ItemFailureCode.ALL_MODELS_EXHAUSTED, "Busy", ("p/m: transient",))
             if item.filename == "f2.jpg":
                 await asyncio.sleep(0.5)
-                return FailItem("unreachable", "should timeout")
+                return FailItem(ItemFailureCode.TIMEOUT, "should timeout")
             raise RuntimeError("secret-db-detail-must-not-leak")
 
         await lifecycle.run_batch(submitted.id, _exec, concurrency=4, item_timeout_seconds=0.05)
@@ -636,6 +642,10 @@ async def test_run_batch_unifies_failures_refunds_and_storage_logs() -> None:
         assert by_name["f0.jpg"].error_code == "storage_error"
         assert by_name["f1.jpg"].error_code == "all_models_exhausted"
         assert by_name["f2.jpg"].error_code == "timeout"
+        assert by_name["f2.jpg"].error_message == (
+            "Generation timed out waiting for the AI Provider. Try again or choose another Model. "
+            "Your reserved Credits were refunded."
+        )
         assert by_name["f3.jpg"].error_code == "internal_error"
         # SEC-3: raw exception details are masked from Contributor-facing error_message.
         assert "secret-db-detail-must-not-leak" not in by_name["f3.jpg"].error_message
@@ -652,6 +662,70 @@ async def test_run_batch_unifies_failures_refunds_and_storage_logs() -> None:
             assert storage_total == 1
             assert storage_logs[0].http_status == 503
             assert str(submitted.items[0].id) in storage_logs[0].message
+            assert storage_logs[0].message.endswith("storage read failed: Transit disk offline")
+        assert "Transit disk offline" not in by_name["f0.jpg"].error_message
+
+
+async def _create_byok_model(sf: async_sessionmaker[AsyncSession], user_id: uuid.UUID) -> uuid.UUID:
+    async with sf() as session:
+        catalog = ScopedCatalog(session, ByokUserScope(user_id), Settings())
+        provider = await catalog.create_provider(
+            ProviderIn(
+                slug="openai",
+                name="Mine",
+                protocol=ProviderProtocol.OPENAI_COMPATIBLE,
+                base_url=PUBLIC_BYOK_BASE_URL,
+            )
+        )
+        await catalog.add_key(provider.id, ApiKeyIn(label="Mine", raw_key="byok-own-key-123456"))
+        model = await catalog.create_model(
+            ModelIn(provider_id=provider.id, model_id="gpt-4o-mini", label="Mine", tier=ModelTier.FLASH)
+        )
+        await session.commit()
+        return model.id
+
+
+@pytest.mark.parametrize(
+    ("catalog", "failure_message", "stored"),
+    [
+        ("platform", "Too slow.", "Too slow. Your reserved Credits were refunded."),
+        ("byok", "Too slow.", "Too slow."),
+        # The Item keeps 1000 characters, and a long reason never cuts the refund sentence.
+        ("platform", "x" * 1200, "x" * 963 + " Your reserved Credits were refunded."),
+    ],
+    ids=["reserved_credits", "no_reservation", "long_message"],
+)
+async def test_failed_item_mentions_a_refund_only_when_credits_were_reserved(
+    catalog: str, failure_message: str, stored: str
+) -> None:
+    async with _lifecycle_harness() as (sf, _storage, events, _queue, _clock, lifecycle):
+        user_id, model_id = await _create_contributor(sf, email="msg@example.com", username="msg", credits=10)
+        if catalog == "byok":
+            model_id = await _create_byok_model(sf, user_id)
+        batch = await lifecycle.submit(
+            user_id,
+            BatchCreate(input_mode=InputMode.TEXT, model_row_id=model_id, text_input=SAMPLE_TEXT_CONCEPT),
+        )
+
+        async def _exec(_item: ClaimedItem) -> FailItem:
+            return FailItem(ItemFailureCode.TIMEOUT, failure_message, log_detail="raw upstream text")
+
+        published: list[dict[str, object]] = []
+        async with events.subscribe(str(batch.id)) as sub:
+            await lifecycle.run_batch(batch.id, _exec)
+            while (event := await sub.get(wait_seconds=0.2)) is not None:
+                published.append(event)
+
+        detail = await lifecycle.detail(user_id, batch.id)
+        assert detail.items[0].error_message == stored
+        assert [e["error"] for e in published if e["type"] == "item" and e["status"] == "failed"] == [stored]
+        assert "raw upstream text" not in detail.model_dump_json() + str(published)
+        async with sf() as session:
+            user = await user_repo.get_user(session, user_id)
+            assert user is not None
+            assert user.credit_balance == 10
+            [entry], _total = await log_repo.list_logs(session, category=LogCategory.BATCH)
+            assert entry.details["error"] == "raw upstream text"
 
 
 async def test_run_batch_midflight_cancel_race_and_stale_reset_and_recovery(tmp_path: Path) -> None:
@@ -710,7 +784,7 @@ async def test_run_batch_midflight_cancel_race_and_stale_reset_and_recovery(tmp_
         async def _hang(_item: ClaimedItem) -> FailItem:
             entered2.set()
             await asyncio.sleep(10)
-            return FailItem("never", "never")
+            return FailItem(ItemFailureCode.INTERNAL_ERROR, "never")
 
         t2 = asyncio.create_task(lifecycle.run_batch(b2_id, _hang, concurrency=1))
         await asyncio.wait_for(entered2.wait(), timeout=2.0)
@@ -721,6 +795,8 @@ async def test_run_batch_midflight_cancel_race_and_stale_reset_and_recovery(tmp_
         b2_detail = await lifecycle.detail(alice_id, b2_id)
         assert b2_detail.status == BatchStatus.FAILED
         assert b2_detail.items[0].error_code == "interrupted"
+        interrupted = "Processing was interrupted. Please try again. Your reserved Credits were refunded."
+        assert b2_detail.items[0].error_message == interrupted
 
         # Partial recover_stale emits item + progress SSE while preserving fresh PROCESSING item;
         # full recover_stale emits item + terminal batch SSE.
@@ -762,6 +838,8 @@ async def test_run_batch_midflight_cancel_race_and_stale_reset_and_recovery(tmp_
         b3_detail = await lifecycle.detail(alice_id, b3_id)
         assert b3_detail.status == BatchStatus.FAILED
         assert all(i.error_code == "interrupted" for i in b3_detail.items)
+        assert [i.error_message for i in b3_detail.items] == [interrupted, interrupted]
+        assert [e["error"] for e in (partial_events[0], final_events[0])] == [interrupted, interrupted]
 
         async with sf() as session:
             _logs, total_batch_logs = await log_repo.list_logs(session, category=LogCategory.BATCH)
