@@ -154,6 +154,7 @@ async def renew_due_subscriptions(
                 "subscription_renewal_failed",
                 subscription_id=str(cand.subscription_id),
                 error=type(exc).__name__,
+                exc_info=exc,
             )
     if renewed:
         log.info("subscriptions_renewed", count=renewed)
