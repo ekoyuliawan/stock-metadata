@@ -46,6 +46,10 @@ class Settings(BaseSettings):
     seed_on_startup: bool = True
 
     @property
+    def email_enabled(self) -> bool:
+        return bool(self.smtp_host.strip())
+
+    @property
     def is_sqlite(self) -> bool:
         return self.database_url.startswith("sqlite")
 
