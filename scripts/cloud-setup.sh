@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prepares a Claude Code cloud container for this repository: Python and Node at the versions CI
-# uses (read from .github/workflows/ci.yml), `.venv` with the development dependencies, and a
+# uses (read from .github/workflows/ci.yml), `.venv` with the versions in uv.lock, and a
 # running Docker daemon for `check.py postgres`. Run it once at the start of a cloud thread, and
 # again when Docker has stopped (a container that was resumed keeps the files but not the daemon);
 # a second run takes a few seconds.
@@ -28,9 +28,11 @@ if [[ "$(.venv/bin/python --version 2>/dev/null)" != "Python $python_version."* 
   # GitHub serves the same builds as uv's default host, which the cloud network refuses.
   export UV_PYTHON_INSTALL_MIRROR=https://github.com/astral-sh/python-build-standalone/releases/download
   uv python install --quiet "$python_version"
-  uv venv --quiet --clear --seed --python "$python_version" .venv
+  uv venv --quiet --clear --python "$python_version" .venv
 fi
-uv pip install --quiet --python .venv/bin/python -e ".[dev]"
+# The image's own uv only fetches Python; the pinned one installs, and fails on a stale uv.lock.
+uv_spec=$(grep '^uv==' requirements-uv.txt)
+uvx --quiet --from "$uv_spec" uv sync --quiet --locked --extra dev
 
 # The link goes in ~/.local/bin, ahead of the image's own Node on PATH, so later commands get this
 # version without sourcing nvm.

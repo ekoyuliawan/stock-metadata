@@ -1,22 +1,29 @@
 # syntax=docker/dockerfile:1
 
 FROM python:3.14-slim AS builder
+# The environment is built where it will run, on the image's own Python.
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_COMPILE_BYTECODE=1 \
+    UV_NO_CACHE=1
 WORKDIR /build
-COPY pyproject.toml ./
+COPY requirements-uv.txt ./
+RUN python -m pip install --no-cache-dir -r requirements-uv.txt
+# Dependencies first, so a code change reuses this layer. --locked fails on a stale uv.lock.
+COPY pyproject.toml uv.lock ./
+RUN uv sync --locked --no-install-project
 COPY app ./app
-RUN python -m pip install --no-cache-dir --upgrade pip \
-    && python -m pip wheel --no-cache-dir --wheel-dir /wheels .
+RUN uv sync --locked --no-editable
 
 FROM python:3.14-slim AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    PATH="/opt/venv/bin:$PATH"
 
 WORKDIR /app
 RUN addgroup --system --gid 10001 appgroup && adduser --system --uid 10001 --ingroup appgroup appuser
 
-COPY --from=builder /wheels /wheels
-RUN python -m pip install --no-cache-dir --no-index --find-links=/wheels aidoforyou-stock-metadata \
-    && rm -rf /wheels
+COPY --from=builder /opt/venv /opt/venv
 
 COPY alembic.ini ./
 COPY alembic ./alembic

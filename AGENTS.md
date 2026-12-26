@@ -14,7 +14,8 @@
 
 ## Verification Commands
 - **Cloud thread** (`CLAUDE_CODE_REMOTE=true`): run `scripts/cloud-setup.sh` before anything else, and again when Docker has stopped. It prepares `.venv`, Node and Docker; use `.venv/bin/python` in the commands below.
-- Laptop: bootstrap `.venv` (only if `.venv\Scripts\python.exe` is missing): `py -3.14 -m venv .venv` then `.venv\Scripts\python.exe -m pip install -e ".[dev]"`
+- Laptop: bootstrap `.venv` (only if `.venv\Scripts\python.exe` is missing): `py -3.14 -m pip install --user -r requirements-uv.txt` then `py -3.14 -m uv sync --locked --extra dev`. Run the same `uv sync` after a pull that changes `uv.lock`.
+- Add or upgrade a package: edit `pyproject.toml` if a bound changes, run `uv lock` (`uv lock --upgrade-package <name>` to move one version) with the uv version in `requirements-uv.txt`, and commit `pyproject.toml` and `uv.lock` together.
 - Run checks only through `scripts/check.py`, which prints one line per passing step and the end of the output for a failing one. Do not pipe it through `grep`, `sed` or `tail`; put `--full` before the command when you need everything.
   - Before committing and before a PR (ruff, mypy, JS tests): `.venv\Scripts\python.exe scripts/check.py fast`, plus the related tests below. CI runs the full suite on every PR.
   - Everything at once, when a change reaches most of the suite: `.venv\Scripts\python.exe scripts/check.py`

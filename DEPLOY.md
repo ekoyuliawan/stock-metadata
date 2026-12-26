@@ -6,7 +6,7 @@ Panduan lengkap men-deploy **AIdoforyou Stock Metadata** dari lingkungan lokal k
 
 ## 1. Transfer File Bersih ke Server
 
-Jalankan dari mesin lokal (atau pull dari Git) agar hanya file runtime yang terkirim ke `/opt/stock-metadata`:
+Jalankan dari mesin lokal (atau pull dari Git) agar hanya file runtime yang terkirim ke `/opt/stock-metadata`. `uv.lock` dan `requirements-uv.txt` wajib ikut, karena image dibangun dari versi yang tercatat di sana:
 
 ### Opsi A — `tar` + `scp` (cocok dari Windows PowerShell / macOS / Linux)
 Dari folder root repositori (`aidoforyou-stock-metadata-2`):
