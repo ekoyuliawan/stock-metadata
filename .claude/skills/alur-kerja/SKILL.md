@@ -1,6 +1,6 @@
 ---
 name: alur-kerja
-description: "Alur kerja proyek Eko: pilihan model, pembagian thread, tes hemat token, review, dan izin memakai server. Baca sebelum merencanakan atau mengeksekusi pekerjaan apa pun, dan saat Eko mengeluh atau mengoreksi."
+description: "Alur kerja proyek Eko: pilihan model, pembagian thread, tes hemat token, review, merge, thread cloud, dan izin memakai server. Baca sebelum merencanakan atau mengeksekusi pekerjaan apa pun, dan saat Eko mengeluh atau mengoreksi."
 ---
 
 # Alur kerja
@@ -24,10 +24,17 @@ Aturan di sini menang atas skill lain di `.claude/skills/` bila berbeda.
 ## Tes
 
 - Pakai perintah tetap di `AGENTS.md` (bagian Verification Commands). Script baru hanya untuk kondisi yang tidak bisa ditangani perintah itu.
-- Selama TDD, jalankan tes yang terkait saja. Jalankan semua tes sekali sebelum membuka PR.
+- Selama TDD, jalankan tes yang terkait saja. Sebelum membuka PR cukup `scripts/check.py fast` dan tes terkait, karena CI menjalankan semuanya.
 - Laporkan hanya tes yang gagal dan ringkasannya.
 - Tes di localhost (misalnya `localhost:8000`) boleh dipakai kalau lebih efisien atau lebih hemat token.
 - Tes PostgreSQL dijalankan di CI. Kalau CI belum menjalankannya untuk sebuah PR, tulis di PR bahwa PostgreSQL belum diuji.
+
+## Thread cloud
+
+- Jalankan `scripts/cloud-setup.sh` di awal thread, dan lagi kalau Docker mati.
+- `.env`, `metadata.db`, dan aplikasi di `localhost:8000` milik Eko hanya ada di laptop. Pekerjaan yang butuh itu dilakukan di sana.
+- Uji mode server (`check.py server`) dijalankan di CI, karena build image Docker gagal di cloud.
+- Perintah GitHub memakai `gh api` (REST) dari `docs/agents/issue-tracker.md`.
 
 ## Grilling
 
@@ -37,6 +44,10 @@ Satu ronde: kirim semua pertanyaan sekaligus, masing-masing dengan saran jawaban
 
 - Perubahan yang menyentuh Credits, login, keamanan, atau migrasi: satu subagent reviewer, mencakup kedua sumbu `code-review` (Standards dan Spec).
 - Perubahan lain: review sendiri.
+
+## Merge
+
+Merge PR sendiri setelah semua CI hijau, kecuali ada temuan review yang belum selesai atau keputusan untuk Eko. Deploy ke server tidak termasuk.
 
 ## Server dan kredensial
 
