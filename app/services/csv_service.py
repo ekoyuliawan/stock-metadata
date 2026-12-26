@@ -88,5 +88,7 @@ def build_csv(items: Sequence[GenerationItem], fmt: str, user_context: str = "")
         if item.status != "completed":
             continue
         stamp = (item.completed_at or item.updated_at).strftime("%Y-%m-%d %H:%M:%S")
-        writer.writerow([neutralize(c) for c in _row_cells(fmt, item, user_context, stamp)])
+        file_name, *other_cells = _row_cells(fmt, item, user_context, stamp)
+        # The file name stays exactly as it is (SEC-5): agencies match a row to an upload by it.
+        writer.writerow([file_name, *(neutralize(c) for c in other_cells)])
     return buf.getvalue()
