@@ -112,11 +112,10 @@ async def test_failed_send_is_invisible_to_the_requester_and_logged_without_pers
     )
     assert logs.status_code == 200, logs.text
     assert logs.json()["total"] == 1
-    row = json.dumps(logs.json()["items"][0])
-    assert "SMTPRecipientsRefused" in row
-    assert KNOWN not in row
-    assert "token=" not in row
-    assert "550" not in row
+    row = logs.json()["items"][0]
+    # Exact values: nothing else, such as the address, the link or the server's reply, can be in them.
+    assert row["message"] == "Password reset email could not be sent."
+    assert row["details"] == {"error": "SMTPRecipientsRefused"}
 
 
 async def test_without_smtp_no_address_gets_a_token_and_the_page_has_no_form(
