@@ -1,6 +1,7 @@
 """Fixed verification commands with short output. Run from anywhere with the project's Python.
 
     python scripts/check.py                      lint, types, JS tests, then the full pytest suite
+    python scripts/check.py fast                 the same without pytest
     python scripts/check.py test [pytest args]   selected pytest tests
     python scripts/check.py repeat N [args]      run the same pytest selection N times to expose flakiness
     python scripts/check.py postgres [args]      temporary PostgreSQL 18: migration round trip, then pytest args
@@ -63,7 +64,7 @@ def run(name: str, command: Sequence[str], *, full: bool, env: dict[str, str] | 
     return passed
 
 
-def check_all(*, full: bool) -> bool:
+def check_fast(*, full: bool) -> bool:
     steps = [
         ("ruff", python_module("ruff", "check", *CODE_PATHS)),
         ("mypy", python_module("mypy", *TYPED_PATHS)),
@@ -75,9 +76,9 @@ def check_all(*, full: bool) -> bool:
             print("FAIL node: not found on PATH")
             return False
         steps.append(("node --test", [node, "--test", *js_tests]))
-    # Every fast step runs so one call reports them all; pytest waits until they pass.
+    # Every step runs so one call reports them all.
     results = [run(name, command, full=full) for name, command in steps]
-    return all(results) and run("pytest", pytest_command([]), full=full)
+    return all(results)
 
 
 def repeat(times: int, args: Sequence[str], *, full: bool) -> bool:
@@ -141,14 +142,19 @@ def postgres(args: Sequence[str], *, full: bool) -> bool:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--full", action="store_true", help="print untrimmed output")
-    parser.add_argument("command", nargs="?", default="all", choices=["all", "test", "repeat", "postgres", "server"])
+    commands = ["all", "fast", "test", "repeat", "postgres", "server"]
+    parser.add_argument("command", nargs="?", default="all", choices=commands)
     parser.add_argument("args", nargs=argparse.REMAINDER, help="passed to pytest (repeat: N first)")
     options = parser.parse_args()
     args: list[str] = options.args
 
     match options.command:
         case "all":
-            passed = check_all(full=options.full)
+            passed = check_fast(full=options.full) and run("pytest", pytest_command([]), full=options.full)
+        case "fast":
+            if args:
+                parser.error("fast takes no arguments")
+            passed = check_fast(full=options.full)
         case "test":
             passed = run("pytest", pytest_command(args), full=options.full)
         case "repeat":

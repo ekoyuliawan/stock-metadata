@@ -12,14 +12,16 @@
 - For in-repo feature shaping/design interviews, always use `/grill-with-docs` (`grilling` + `domain-modeling` together, never stateless `/grill-me`); for unisolated bug reports, run `diagnosing-bugs` before completing `docs/agents/delivery-workflow.md`.
 
 ## Verification Commands
-- Bootstrap `.venv` (only if `.venv\Scripts\python.exe` is missing): `py -3.14 -m venv .venv` then `.venv\Scripts\python.exe -m pip install -e ".[dev]"`
+- **Cloud thread** (`CLAUDE_CODE_REMOTE=true`): run `scripts/cloud-setup.sh` before anything else, and again when Docker has stopped. It prepares `.venv`, Node and Docker; use `.venv/bin/python` in the commands below.
+- Laptop: bootstrap `.venv` (only if `.venv\Scripts\python.exe` is missing): `py -3.14 -m venv .venv` then `.venv\Scripts\python.exe -m pip install -e ".[dev]"`
 - Run checks only through `scripts/check.py`, which prints one line per passing step and the end of the output for a failing one. Do not pipe it through `grep`, `sed` or `tail`; put `--full` before the command when you need everything.
-  - Before committing (ruff, mypy, JS tests, full pytest): `.venv\Scripts\python.exe scripts/check.py`
-  - One test while working: `.venv\Scripts\python.exe scripts/check.py test tests/test_x.py -k name`
+  - Before committing and before a PR (ruff, mypy, JS tests): `.venv\Scripts\python.exe scripts/check.py fast`, plus the related tests below. CI runs the full suite on every PR.
+  - Everything at once, when a change reaches most of the suite: `.venv\Scripts\python.exe scripts/check.py`
+  - Related tests: `.venv\Scripts\python.exe scripts/check.py test tests/test_x.py -k name`
   - Flaky test: `.venv\Scripts\python.exe scripts/check.py repeat 20 tests/test_x.py -k name`
   - Migrations or race conditions on PostgreSQL 18 (needs Docker running): `.venv\Scripts\python.exe scripts/check.py postgres tests`
-  - Production Mode stack, one Batch and the scheduler (needs Docker running, about 5 minutes): `.venv\Scripts\python.exe scripts/check.py server`
-  - Linux (cloud, CI): the same commands with `python` or `.venv/bin/python`. In a worktree without its own `.venv`, use the main checkout's Python by full path.
+  - Production Mode stack, one Batch and the scheduler (needs Docker running, about 5 minutes): `.venv\Scripts\python.exe scripts/check.py server`. In a cloud thread the image build fails because containers do not trust the network proxy, so leave this one to CI.
+  - In a worktree without its own `.venv`, use the main checkout's Python by full path.
 - Do not write throwaway test scripts, debug test files or temporary database containers. Exception: when these commands cannot cover the situation, write one outside the repository, delete it afterwards and say why it was needed. If the need will recur, add it to `scripts/check.py` instead.
 
 ## Coding Standards
@@ -31,7 +33,7 @@ Matt Pocock's skills are vendored in `.claude/skills/` (source and license: `.cl
 
 ### Issue tracker
 
-Issues and specs are tracked as GitHub Issues in `ekoyuliawan/stock-metadata` via `gh`. See `docs/agents/issue-tracker.md`.
+Issues and specs are tracked as GitHub Issues in `ekoyuliawan/stock-metadata` via `gh api` (REST), because `gh issue` and `gh pr` are refused in cloud threads. See `docs/agents/issue-tracker.md` for the commands.
 
 ### Triage labels
 
