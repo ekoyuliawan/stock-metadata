@@ -1,4 +1,5 @@
-/* Metadata Studio workspace controller (staging, browser media prep, SSE Mission Control). */
+/* Metadata Studio workspace controller (staging, browser media prep, dialogs). The active Batch belongs to
+ * the Batch session (`batch-session.js`). */
 const _workspaceRoot = typeof window !== 'undefined' ? window : globalThis;
 _workspaceRoot.workspaceApp = function workspaceApp() {
   const boot = _workspaceRoot.Metadata.readJsonScript('metadata-boot-data', {});
@@ -20,21 +21,25 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
     savingPreset: false,
     editingPresetId: '',
     deletingPresetId: '',
-    cancelingBatch: false,
     retryingFailed: false,
     regeneratingBatch: false,
     uploadStatus: 'Preparing...',
     errorMsg: '',
-    activeBatch: null,
+    batchSession: window.Metadata.createBatchSession({ screenLock: new window.Metadata.WakeLockGuard() }),
     exportFormat: 'adobe_stock',
-    _tracker: null,
-    reloading: false,
-    reloadQueued: false,
     fallbackModelId: '',
     regenerateModelId: '',
-    elapsedText: '',
-    wakeLock: new window.Metadata.WakeLockGuard(),
     ...window.Metadata.createCopyTracker(),
+
+    get activeBatch() {
+      return this.batchSession.batch;
+    },
+    get elapsedText() {
+      return this.batchSession.elapsedText;
+    },
+    get cancelingBatch() {
+      return this.batchSession.canceling;
+    },
 
     async init() {
       const def = this.defaultModel();
@@ -44,16 +49,20 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
       if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
         window.addEventListener('pagehide', () => this.clearFiles());
       }
-      let storedBatchId = '';
-      try { storedBatchId = sessionStorage.getItem('metadata_active_batch_id') || ''; } catch {}
-      const resumeId = this.initialBatchId || storedBatchId;
-      if (!resumeId) return;
-      await this.reloadBatch(resumeId);
-      if (this.activeBatch && this.isRunning()) {
-        this.startTracking(this.activeBatch.id);
-      } else if (!this.activeBatch) {
-        try { sessionStorage.removeItem('metadata_active_batch_id'); } catch {}
-      }
+      this.batchSession.onFinished = (batch) => {
+        if (batch.cancel_requested) window.Metadata.toast('Batch canceled', 'info');
+        this.refreshCredits();
+      };
+      const resumeId = this.initialBatchId || this.batchSession.rememberedId();
+      if (resumeId) await this.batchSession.resume(resumeId);
+    },
+    bannerMessage() {
+      const session = this.batchSession;
+      return session.signedOut ? session.error : this.errorMsg || session.error;
+    },
+    dismissBanner() {
+      this.errorMsg = '';
+      this.batchSession.error = '';
     },
     statusBadgeClass(status) {
       if (status === 'completed') return 'ds-badge-success';
@@ -228,87 +237,39 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
       this.errorMsg = this._validateSubmission();
       if (this.errorMsg) return;
       this.submitting = true;
-      await this.wakeLock.start();
-      let trackingStarted = false;
       try {
-        const assetIds = [];
-        if (this.inputMode === 'media') {
-          for (let i = 0; i < this.files.length; i++) {
-            this.uploadStatus = `Optimizing & uploading ${i + 1}/${this.files.length}...`;
-            assetIds.push(await this.uploadOne(this.files[i]));
+        const submitted = await this.batchSession.change(async () => {
+          const assetIds = [];
+          if (this.inputMode === 'media') {
+            for (let i = 0; i < this.files.length; i++) {
+              this.uploadStatus = `Optimizing & uploading ${i + 1}/${this.files.length}...`;
+              assetIds.push(await this.uploadOne(this.files[i]));
+            }
           }
-        }
-        this.uploadStatus = 'Queuing background job...';
-        const ts = document.querySelector('[name="cf-turnstile-response"]')?.value || null;
-        const batch = await window.Metadata.apiFetch('/api/v1/batches', {
-          method: 'POST',
-          json: {
-            input_mode: this.inputMode,
-            model_row_id: this.selectedModelId,
-            asset_ids: assetIds,
-            text_input: this.textInput,
-            user_context: this.userContext,
-            cf_turnstile_response: ts,
-          },
+          this.uploadStatus = 'Queuing background job...';
+          const ts = document.querySelector('[name="cf-turnstile-response"]')?.value || null;
+          return window.Metadata.apiFetch('/api/v1/batches', {
+            method: 'POST',
+            json: {
+              input_mode: this.inputMode,
+              model_row_id: this.selectedModelId,
+              asset_ids: assetIds,
+              text_input: this.textInput,
+              user_context: this.userContext,
+              cf_turnstile_response: ts,
+            },
+          });
         });
-        this.activeBatch = batch;
-        try { sessionStorage.setItem('metadata_active_batch_id', batch.id); } catch {}
-        this.startTracking(batch.id);
-        trackingStarted = true;
-        this.refreshCredits();
+        if (submitted) await this.refreshCredits();
       } catch (e) {
         this.errorMsg = e.message;
         if (window.turnstile) try { window.turnstile.reset(); } catch {}
       } finally {
         this.submitting = false;
-        if (!trackingStarted || !this.isRunning()) await this.wakeLock.stop();
       }
     },
     isTerminalStatus(status) {
       return ['completed', 'partial_failure', 'failed', 'canceled'].includes(status);
-    },
-    _getTracker() {
-      if (!this._tracker) {
-        this._tracker = window.Metadata.createBatchStreamTracker({
-          getBatch: () => this.activeBatch,
-          isRunning: () => this.isRunning(),
-          isTerminal: (s) => this.isTerminalStatus(s),
-          onReload: (id) => this.reloadBatch(id),
-          onStopWakeLock: () => this.wakeLock.stop(),
-          onElapsed: (t) => { this.elapsedText = t; },
-        });
-      }
-      return this._tracker;
-    },
-    stopTracking() {
-      this._getTracker().stop();
-    },
-    async _applySseEvent(msg, batchId) {
-      return await this._getTracker().applyEvent(msg, batchId);
-    },
-    startTracking(batchId) {
-      this._getTracker().start(batchId);
-    },
-    async reloadBatch(batchId) {
-      if (this.reloading) { this.reloadQueued = true; return; }
-      this.reloading = true;
-      try {
-        do {
-          this.reloadQueued = false;
-          const latest = await window.Metadata.apiFetch(`/api/v1/batches/${batchId}`);
-          if (this.activeBatch && this.activeBatch.id !== batchId) return;
-          this.activeBatch = latest;
-          if (this.isTerminalStatus(latest.status)) {
-            this.stopTracking();
-            await this.wakeLock.stop();
-            await this.refreshCredits();
-            return;
-          }
-        } while (this.reloadQueued);
-      } catch {
-      } finally {
-        this.reloading = false;
-      }
     },
     async refreshCredits() {
       try {
@@ -337,7 +298,7 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
       return this.activeBatch?.items?.length === 1 ? this.activeBatch.items[0] : null;
     },
     async cancelBatch() {
-      if (!this.activeBatch || this.cancelingBatch) return;
+      if (!this.isRunning() || this.cancelingBatch) return;
       const ok = await window.Metadata.confirm({
         title: 'Cancel running batch?',
         message: 'Pending items will be canceled and reserved credits will be refunded.',
@@ -345,22 +306,37 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
         danger: true,
       });
       if (!ok) return;
-      this.cancelingBatch = true;
       try {
-        this.activeBatch = await window.Metadata.apiFetch(`/api/v1/batches/${this.activeBatch.id}/cancel`, { method: 'POST' });
-        if (!this.isRunning()) { this.stopTracking(); await this.wakeLock.stop(); }
-        await this.refreshCredits();
-        window.Metadata.toast('Batch canceled', 'info');
+        if (await this.batchSession.cancel()) await this.refreshCredits();
       } catch (e) {
         window.Metadata.toast(e.message || 'Failed to cancel batch', 'error');
-      } finally {
-        this.cancelingBatch = false;
       }
     },
+    /** The Batch's own Model first, then those of the Fallback Offer, or every usable Model without an offer. */
     manualFallbackChoices() {
-      const firstFailed = (this.activeBatch?.items || []).find((i) => i.status === 'failed' && i.available_fallbacks?.length);
-      if (firstFailed) return firstFailed.available_fallbacks;
-      return this.usableModels(this.activeBatch?.input_mode);
+      const batch = this.activeBatch;
+      if (!batch) return [];
+      const usable = this.usableModels(batch.input_mode);
+      const failed = (batch.items || []).find((i) => i.status === 'failed' && i.available_fallbacks?.length);
+      // A stored offer has no price and may name Models that are gone, so only its ids are used.
+      const offered = (failed?.available_fallbacks || [])
+        .map((offer) => usable.find((m) => m.id === offer.id))
+        .filter(Boolean);
+      const choices = offered.length ? offered : usable;
+      const own = usable.find((m) => m.id === batch.model_row_id);
+      return own ? [own, ...choices.filter((m) => m.id !== own.id)] : choices;
+    },
+    modelOptionLabel(m) {
+      const price = m.platform ? `${m.credit_cost} credits` : 'BYOK';
+      return `${m.label} (${m.provider_name}) [${window.Metadata.formatLabel('tier', m.tier)} · ${price}]`;
+    },
+    retryCostLabel() {
+      const model = this.manualFallbackChoices().find((m) => m.id === this.fallbackModelId);
+      if (!model) return '';
+      const count = this.activeBatch.retryable_items || 0;
+      const items = `${count} ${count === 1 ? 'item' : 'items'}`;
+      const price = model.platform ? `${model.credit_cost * count} credits` : '0 credits (BYOK)';
+      return `Total: ${price} for ${items}`;
     },
     canRetryFailed() {
       const b = this.activeBatch;
@@ -381,22 +357,24 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
     async submitRetryFailed() {
       if (!this.activeBatch || this.retryingFailed) return;
       this.retryingFailed = true;
-      await this.wakeLock.start();
+      await this._requeue('retry-failed', this.fallbackModelId, () => this.closeFallbackModal());
+      this.retryingFailed = false;
+    },
+    async _requeue(action, modelId, closeDialog) {
+      const { id } = this.activeBatch;
+      this.errorMsg = '';
       try {
-        this.activeBatch = await window.Metadata.apiFetch(`/api/v1/batches/${this.activeBatch.id}/retry-failed`, {
-          method: 'POST',
-          json: { model_row_id: this.fallbackModelId || null },
-        });
-        this.closeFallbackModal();
-        this.startTracking(this.activeBatch.id);
-        await this.refreshCredits();
+        const requeued = await this.batchSession.change(() =>
+          window.Metadata.apiFetch(`/api/v1/batches/${id}/${action}`, {
+            method: 'POST',
+            json: { model_row_id: modelId || null },
+          }),
+        );
+        closeDialog();
+        if (requeued) await this.refreshCredits();
       } catch (e) {
         this.errorMsg = e.message;
-        this.closeFallbackModal();
-        await this.wakeLock.stop();
-        if (e.status === 409 && this.activeBatch?.id) await this.reloadBatch(this.activeBatch.id);
-      } finally {
-        this.retryingFailed = false;
+        closeDialog();
       }
     },
     remainingRegenerations() {
@@ -444,36 +422,13 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
     async submitRegenerate() {
       if (!this.activeBatch || this.regeneratingBatch) return;
       this.regeneratingBatch = true;
-      this.errorMsg = '';
-      await this.wakeLock.start();
-      try {
-        this.activeBatch = await _workspaceRoot.Metadata.apiFetch(`/api/v1/batches/${this.activeBatch.id}/regenerate`, {
-          method: 'POST',
-          json: { model_row_id: this.regenerateModelId || null },
-        });
-        this.closeRegenerateModal();
-        this.startTracking(this.activeBatch.id);
-        await this.refreshCredits();
-      } catch (e) {
-        this.errorMsg = e.message;
-        this.closeRegenerateModal();
-        await this.wakeLock.stop();
-        if (e.status === 409 && this.activeBatch?.id) {
-          await this.reloadBatch(this.activeBatch.id);
-        }
-      } finally {
-        this.regeneratingBatch = false;
-      }
+      await this._requeue('regenerate', this.regenerateModelId, () => this.closeRegenerateModal());
+      this.regeneratingBatch = false;
     },
     resetWorkspace() {
-      this.stopTracking();
-      this.wakeLock.stop();
+      this.batchSession.close();
       this.errorMsg = '';
-      this.activeBatch = null;
-      this.elapsedText = '';
-      this.batchStartedAt = 0;
       this.copiedKey = '';
-      try { sessionStorage.removeItem('metadata_active_batch_id'); } catch {}
       this.clearFiles();
     },
   };
