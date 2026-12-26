@@ -7,6 +7,7 @@ from enum import StrEnum
 from typing import Any
 
 from app.core.constants import PROVIDER_PRESETS, TIER_ORDER
+from app.domain.item_failure import ItemFailureCode
 from app.models import AIModel, AIProvider
 from app.models.enums import HealthProbeStatus, ThinkingLevel
 from app.schemas.ai import GeneratedMetadata
@@ -98,10 +99,11 @@ class GenerationSuccess:
 
 @dataclass(frozen=True, slots=True)
 class GenerationFailure:
-    error_code: str
+    error_code: ItemFailureCode
     message: str
     fallback_chain: list[str]
     available_fallbacks: list[dict[str, Any]] = field(default_factory=list)
+    log_detail: str = ""  # for the Admin only
 
 
 @dataclass(frozen=True, slots=True)

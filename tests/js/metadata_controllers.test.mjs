@@ -91,9 +91,6 @@ function createWorkspaceHarness({ boot = {}, apiFetchImpl = null } = {}) {
       formatLabel(_g, v) {
         return String(v || '');
       },
-      formatError(_c, m) {
-        return m || '';
-      },
     },
   };
 
@@ -468,16 +465,12 @@ test('Retry is offered only for failed Items whose source is still available', a
   assert.equal(app.errorMsg, 'No failed Items can be retried.');
 });
 
-test('formatError describes the 30-minute preview lifetime and server storage accurately', () => {
-  const { formatError } = loadWorkspaceMetadata();
-  assert.equal(
-    formatError('asset_expired', ''),
-    'The temporary preview expired after 30 minutes. Please add the file again in a new batch.',
-  );
-  assert.equal(
-    formatError('storage_error', ''),
-    'Temporary preview storage is unavailable. Any reserved credits were automatically refunded — please retry shortly.',
-  );
+test('a failed Item shows the server message unchanged, with a fallback when there is none', () => {
+  const { app } = createWorkspaceHarness();
+  const failed = { status: 'failed', error_code: 'all_models_exhausted' };
+
+  assert.equal(app.itemNote({ ...failed, error_message: 'Server said why.' }), 'Server said why.');
+  assert.equal(app.itemNote({ ...failed, error_message: '' }), 'Processing failed.');
 });
 
 const textOnly = {

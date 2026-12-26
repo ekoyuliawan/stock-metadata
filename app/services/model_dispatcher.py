@@ -11,7 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.config import Settings
 from app.core.exceptions import DomainValidationError, NotFoundError
 from app.db.base import utcnow
+from app.domain import item_failure
 from app.domain.catalog_scope import PLATFORM_SCOPE, CatalogScope, scope_from_owner
+from app.domain.item_failure import ItemFailureCode
 from app.domain.model_dispatcher import (
     AssetInput,
     GenerationFailure,
@@ -29,7 +31,7 @@ from app.repositories import provider_repo, user_repo
 from app.schemas.provider import ConnectionTestResponse
 from app.services import model_access, prompt_service
 from app.services.ai_adapters.base import ProviderAdapter
-from app.services.provider_calls import CallStatus, ProviderCalls
+from app.services.provider_calls import CallStatus, GenerationCall, ProviderCalls
 from app.services.rpm_pacer import RpmPacer
 
 
@@ -100,7 +102,9 @@ class ModelDispatcher:
         pair, candidates, cfg, req_base = await self._load_generation_plan(primary_model_id, asset, needs_vision)
         chain: list[str] = []
         started = time.monotonic()
-        last_error = "No usable API key is configured for the selected model."
+        byok = pair[1].owner_user_id is not None  # every Auto-Fallback candidate shares this catalog
+        failed: GenerationCall | None = None  # the last candidate the Provider or the URL check refused
+        text_only: GenerationCall | None = None
         attempted: set[uuid.UUID] = set()
         unsupported = 0
         for model, provider in candidates:
@@ -120,13 +124,32 @@ class ModelDispatcher:
                 return GenerationSuccess(call.metadata, snap, prov, chain, int((time.monotonic() - started) * 1000))
             if call.status is CallStatus.UNSUPPORTED_MEDIA:
                 unsupported += 1
+                text_only = call
             if call.error_kind == "bad_request":
-                return GenerationFailure("provider_rejected", call.message, chain)
-            if call.status is not CallStatus.NO_USABLE_KEY:
-                last_error = call.message
+                message = item_failure.byok_rejected(call.reason) if byok else item_failure.PLATFORM_REJECTED
+                return GenerationFailure(
+                    ItemFailureCode.PROVIDER_REJECTED, message, chain, log_detail=call.message
+                )
+            if call.status in (CallStatus.ADAPTER_ERROR, CallStatus.INVALID_URL):
+                failed = call
         offers = await self._manual_offers(user_id, pair, attempted, needs_vision)
-        code = "unsupported_media" if unsupported == len(candidates) and unsupported > 0 else "all_models_exhausted"
-        return GenerationFailure(code, last_error, chain, offers)
+        if text_only is not None and unsupported == len(candidates):
+            return GenerationFailure(ItemFailureCode.UNSUPPORTED_MEDIA, text_only.message, chain, offers)
+        if byok:
+            message = (
+                item_failure.byok_exhausted(failed.reason)
+                if failed
+                else item_failure.NO_USABLE_BYOK_KEY
+            )
+        else:
+            message = item_failure.PLATFORM_EXHAUSTED
+        return GenerationFailure(
+            ItemFailureCode.ALL_MODELS_EXHAUSTED,
+            message,
+            chain,
+            offers,
+            log_detail=failed.message if failed else "",
+        )
 
     async def _manual_offers(
         self, user_id: uuid.UUID, primary: ModelPair, attempted: set[uuid.UUID], needs_vision: bool

@@ -11,6 +11,8 @@ from app.core.exceptions import ConflictError, DomainValidationError, NotFoundEr
 from app.core.logging import get_logger
 from app.db.base import utcnow
 from app.db.session import commit_with_retry
+from app.domain import item_failure
+from app.domain.item_failure import ItemFailureCode
 from app.domain.temporary_preview import (
     HEADER_BYTES,
     MAX_INLINE_MEDIA_BYTES,
@@ -35,11 +37,12 @@ class LoadedPreview:
 
 @dataclass(frozen=True, slots=True)
 class PreviewLoadFailure:
-    error_code: str
+    error_code: ItemFailureCode
     message: str
+    log_detail: str = ""  # for the Admin only
 
 
-_EXPIRED = PreviewLoadFailure("asset_expired", "The temporary preview expired. Please add the file again.")
+_EXPIRED = PreviewLoadFailure(ItemFailureCode.ASSET_EXPIRED, item_failure.ASSET_EXPIRED)
 
 
 class TemporaryPreviews:
@@ -131,19 +134,17 @@ class TemporaryPreviews:
         try:
             raw = await self._storage.get(storage_key)
         except StorageError as exc:
-            return PreviewLoadFailure("storage_error", exc.message)
+            return PreviewLoadFailure(
+                ItemFailureCode.STORAGE_ERROR, item_failure.STORAGE_ERROR, log_detail=exc.message
+            )
         if raw is None:
             return _EXPIRED
         if len(raw) > MAX_INLINE_MEDIA_BYTES:
-            return PreviewLoadFailure(
-                "unsupported_media", "The temporary preview exceeds the 10 MB limit for AI inspection."
-            )
+            return PreviewLoadFailure(ItemFailureCode.UNSUPPORTED_MEDIA, item_failure.PREVIEW_TOO_LARGE)
         try:
             return LoadedPreview(validate_preview_magic_bytes(raw[:HEADER_BYTES]), raw)
         except DomainValidationError:
-            return PreviewLoadFailure(
-                "unsupported_media", "The temporary preview is not a valid JPEG, PNG, or WEBP image."
-            )
+            return PreviewLoadFailure(ItemFailureCode.UNSUPPORTED_MEDIA, item_failure.PREVIEW_NOT_AN_IMAGE)
 
     async def delete_owned(self, session: AsyncSession, user: User, preview_id: uuid.UUID) -> None:
         # Hold the row first, so a concurrent submit or Retry is either visible below or sees the delete.

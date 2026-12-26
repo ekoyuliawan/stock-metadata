@@ -18,6 +18,7 @@ from app.core.exceptions import (
 from app.core.logging import get_logger
 from app.db.base import utcnow
 from app.db.session import commit_or_conflict, commit_with_retry, flush_or_conflict
+from app.domain import item_failure
 from app.domain.batch_lifecycle import (
     STALE_PROCESSING,
     TERMINAL_ITEM_STATUSES,
@@ -30,6 +31,7 @@ from app.domain.batch_lifecycle import (
     compute_can_regenerate,
     derive_batch_status,
 )
+from app.domain.item_failure import ItemFailureCode
 from app.models import GenerationBatch, GenerationItem, TemporaryPreview, User
 from app.models.enums import (
     RUNNING_BATCH_STATUSES,
@@ -471,7 +473,11 @@ class BatchLifecycle:
         storage_key: str | None = None,
         log_message: str | None = None,
     ) -> tuple[bool, str]:
-        err_msg = failure.error_message[:1000]
+        err_msg = item_failure.final_message(
+            failure.error_message,
+            refunded=item.credits_reserved > 0 and not item.credits_refunded,
+        )
+        admin_detail = failure.log_detail or failure.error_message
         values: dict[str, Any] = {
             "status": ItemStatus.FAILED,
             "error_code": failure.error_code,
@@ -502,14 +508,14 @@ class BatchLifecycle:
             {
                 "batch_id": str(batch_id),
                 "fallback_chain": list(failure.fallback_chain),
-                "error": err_msg[:300],
+                "error": admin_detail[:300],
             },
         )
-        if failure.error_code == "storage_error" and storage_key:
+        if failure.error_code == ItemFailureCode.STORAGE_ERROR and storage_key:
             await log_repo.add_log(
                 session,
                 LogCategory.STORAGE,
-                f"Item {item.id} storage read failed: {err_msg}"[:1000],
+                f"Item {item.id} storage read failed: {admin_detail}"[:1000],
                 503,
                 {"batch_id": str(batch_id), "item_id": str(item.id), "storage_key": storage_key},
             )
@@ -701,12 +707,11 @@ class BatchLifecycle:
                 settlement = await execute_item(claimed)
         except TimeoutError:
             log.warning("item_timeout", item_id=str(item_id))
-            settlement = FailItem("timeout", "Generation timed out waiting for the AI provider.")
+            settlement = FailItem(ItemFailureCode.TIMEOUT, item_failure.TIMEOUT)
         except Exception as exc:
             log.error("item_failed", item_id=str(item_id), error=type(exc).__name__)
             settlement = FailItem(
-                "internal_error",
-                f"Unexpected processing error ({type(exc).__name__}).",
+                ItemFailureCode.INTERNAL_ERROR, item_failure.internal_error(type(exc).__name__)
             )
         await self._settle_item(claimed, settlement, started_at=started)
 
@@ -721,17 +726,16 @@ class BatchLifecycle:
                 session, batch_id, [ItemStatus.PENDING, ItemStatus.PROCESSING]
             )
             for item in stranded:
-                code = item.error_code or "interrupted"
-                msg = (
-                    item.error_message
-                    or "Processing stopped unexpectedly. Reserved credits were refunded."
-                )
                 won, err_msg = await self._fail_item_cas(
                     session,
                     batch_id=batch_id,
                     item=item,
                     allowed_statuses=(ItemStatus.PENDING, ItemStatus.PROCESSING),
-                    failure=FailItem(code, msg, refund_note=f"Recovered: {code}"),
+                    failure=FailItem(
+                        ItemFailureCode.INTERRUPTED,
+                        item_failure.INTERRUPTED,
+                        refund_note=f"Recovered: {ItemFailureCode.INTERRUPTED}",
+                    ),
                     now=now,
                     log_message=f"Item {item.id} stranded after Batch processing and marked failed",
                 )
@@ -808,9 +812,8 @@ class BatchLifecycle:
                 item=item,
                 allowed_statuses=(ItemStatus.PENDING, ItemStatus.PROCESSING),
                 failure=FailItem(
-                    item.error_code or "interrupted",
-                    item.error_message
-                    or "Processing was interrupted or timed out. Reserved credits were refunded; please retry.",
+                    ItemFailureCode.INTERRUPTED,
+                    item_failure.INTERRUPTED,
                     refund_note="Recovered Interrupted Item",
                 ),
                 now=now,
