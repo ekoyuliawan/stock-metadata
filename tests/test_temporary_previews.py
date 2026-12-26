@@ -18,12 +18,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
 from app.core.exceptions import StorageError
-from app.db.base import Base
+from app.db.base import Base, utcnow
 from app.db.session import create_engine, create_session_factory
 from app.domain.catalog_scope import PLATFORM_SCOPE
 from app.domain.item_failure import ItemFailureCode
 from app.models import GenerationItem, TemporaryPreview, User
 from app.models.enums import ExportFormat, ItemStatus, ModelTier, PreviewStatus, UserRole
+from app.repositories import provider_repo
 from app.services import csv_service
 from app.services.catalog_service import ScopedCatalog
 from app.services.prompt_service import build_user_text
@@ -282,3 +283,130 @@ def test_prompt_receives_only_the_restricted_file_name() -> None:
     assert "<source_filename>a_x_ _ _b_.svg</source_filename>" in text
     assert "<x>" not in text
     assert "&" not in text
+
+
+QUOTA_MESSAGE = (
+    "You have too many temporary previews in use. "
+    "Wait for your running Batch to finish, or try again in up to 30 minutes."
+)
+
+
+async def _set_upload_settings(app: FastAPI, *, max_bulk_files: int, max_upload_mb: int = 5) -> None:
+    async with app.state.container.session_factory() as session:
+        cfg = await provider_repo.get_settings_row(session)
+        cfg.max_bulk_files, cfg.max_upload_mb = max_bulk_files, max_upload_mb
+        await session.commit()
+
+
+@pytest.fixture
+async def client(test_app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    transport = httpx.ASGITransport(app=test_app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as http:
+        yield http
+
+
+async def _upload(client: httpx.AsyncClient, headers: dict[str, str], data: bytes = PNG) -> httpx.Response:
+    return await client.post("/api/v1/assets", headers={**headers, "X-Original-Filename": "mug.png"}, content=data)
+
+
+async def _fill(client: httpx.AsyncClient, headers: dict[str, str], count: int, data: bytes = PNG) -> list[str]:
+    ids = []
+    for _ in range(count):
+        res = await _upload(client, headers, data)
+        assert res.status_code == 201, res.text
+        ids.append(res.json()["id"])
+    return ids
+
+
+def _transit_files(app: FastAPI) -> int:
+    storage = app.state.container.storage
+    assert isinstance(storage, MemoryTransitStorage)
+    return len(storage.objects)
+
+
+async def _assert_refused(
+    app: FastAPI, client: httpx.AsyncClient, headers: dict[str, str], data: bytes = PNG
+) -> None:
+    before = _transit_files(app)
+    res = await _upload(client, headers, data)
+    assert res.status_code == 429, res.text
+    assert res.json()["error"]["message"] == QUOTA_MESSAGE
+    assert _transit_files(app) == before
+
+
+async def test_account_holds_at_most_three_batches_of_previews(
+    test_app: FastAPI, client: httpx.AsyncClient
+) -> None:
+    await _set_upload_settings(test_app, max_bulk_files=2)
+    headers = await register_contributor(client, email="a@test.example", username="a_u")
+    other = await register_contributor(client, email="b@test.example", username="b_u")
+    ids = await _fill(client, headers, 6)
+
+    await _assert_refused(test_app, client, headers)
+    await _fill(client, other, 1)
+
+    assert (await client.delete(f"/api/v1/assets/{ids[0]}", headers=headers)).status_code == 200
+    await _fill(client, headers, 1)
+    await _assert_refused(test_app, client, headers)
+
+
+async def test_account_holds_at_most_80_mb_of_previews(test_app: FastAPI, client: httpx.AsyncClient) -> None:
+    await _set_upload_settings(test_app, max_bulk_files=50, max_upload_mb=10)
+    headers = await register_contributor(client, email="a@test.example", username="a_u")
+    ten_mb = PNG + b"\x00" * (10 * 1024 * 1024 - len(PNG))
+    await _fill(client, headers, 8, ten_mb)
+
+    await _assert_refused(test_app, client, headers)
+
+
+async def test_expired_previews_stop_counting_before_the_sweep_runs(
+    test_app: FastAPI, client: httpx.AsyncClient
+) -> None:
+    offset = timedelta()
+    container = test_app.state.container
+    container.previews = TemporaryPreviews(container.storage, clock=lambda: utcnow() + offset)
+    await _set_upload_settings(test_app, max_bulk_files=1)
+    headers = await register_contributor(client, email="a@test.example", username="a_u")
+    await _fill(client, headers, 3)
+    await _assert_refused(test_app, client, headers)
+
+    offset = timedelta(minutes=30)
+    await _fill(client, headers, 1)
+
+
+async def test_previews_of_a_running_batch_count_until_their_items_complete(
+    test_app: FastAPI, client: httpx.AsyncClient
+) -> None:
+    adapter = FakeProviderAdapter()
+    adapter.entered, adapter.release = asyncio.Event(), asyncio.Event()
+    install_fake_adapter(test_app, adapter)
+    await _set_upload_settings(test_app, max_bulk_files=1)
+    container = test_app.state.container
+    async with container.session_factory() as session:
+        models = await ScopedCatalog(session, PLATFORM_SCOPE, container.settings).list_models()
+        model_id = str(next(m for m in models if m.tier == ModelTier.LITE and m.is_active).id)
+    headers = await register_contributor(client, email="a@test.example", username="a_u")
+    ids = await _fill(client, headers, 3)
+    submitted = await client.post(
+        "/api/v1/batches",
+        headers=headers,
+        json={"input_mode": "media", "model_row_id": model_id, "asset_ids": ids[:1]},
+    )
+    assert submitted.status_code == 201, submitted.text
+    await asyncio.wait_for(adapter.entered.wait(), timeout=5)
+
+    await _assert_refused(test_app, client, headers)
+
+    adapter.release.set()
+    await container.queue.drain()
+    await _fill(client, headers, 1)
+
+
+async def test_simultaneous_uploads_cannot_pass_the_limit(test_app: FastAPI, client: httpx.AsyncClient) -> None:
+    await _set_upload_settings(test_app, max_bulk_files=1)
+    headers = await register_contributor(client, email="a@test.example", username="a_u")
+
+    responses = await asyncio.gather(*(_upload(client, headers) for _ in range(8)))
+
+    assert sorted(res.status_code for res in responses) == [201] * 3 + [429] * 5
+    assert _transit_files(test_app) == 3

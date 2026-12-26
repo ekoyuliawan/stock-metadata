@@ -7,7 +7,13 @@ from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import ConflictError, DomainValidationError, NotFoundError, StorageError
+from app.core.exceptions import (
+    ConflictError,
+    DomainValidationError,
+    NotFoundError,
+    RateLimitError,
+    StorageError,
+)
 from app.core.logging import get_logger
 from app.db.base import utcnow
 from app.db.session import commit_with_retry
@@ -19,11 +25,12 @@ from app.domain.temporary_preview import (
     PREVIEW_TTL,
     clamp_preview_limit_mb,
     clean_original_filename,
+    exceeds_preview_quota,
     validate_preview_magic_bytes,
 )
 from app.models import TemporaryPreview, User
 from app.models.enums import PreviewStatus
-from app.repositories import generation_repo, provider_repo
+from app.repositories import generation_repo, provider_repo, user_repo
 from app.services.transit_storage import TransitStorage
 
 log = get_logger("previews")
@@ -70,6 +77,7 @@ class TemporaryPreviews:
             raise DomainValidationError(f"The temporary preview exceeds the {max_mb} MB limit.")
         mime_type = validate_preview_magic_bytes(data[:HEADER_BYTES])
         stored_name = clean_original_filename(filename)
+        await self._reserve_quota(session, user.id, len(data))
         preview_id = uuid.uuid7()
         key = f"u/{user.id}/{preview_id}"
         await self._storage.put(key, data, mime_type)
@@ -90,6 +98,19 @@ class TemporaryPreviews:
             await self._delete_file(key)
             raise
         return preview
+
+    async def _reserve_quota(self, session: AsyncSession, user_id: uuid.UUID, new_bytes: int) -> None:
+        """Refuse an upload past the account's limit; the lock keeps simultaneous uploads in line."""
+        cfg = await provider_repo.get_settings_row(session)
+        await user_repo.lock_user(session, user_id)
+        count, size = await generation_repo.active_preview_usage(session, user_id, now=self._clock())
+        if exceeds_preview_quota(
+            active_count=count, active_bytes=size, new_bytes=new_bytes, max_bulk_files=cfg.max_bulk_files
+        ):
+            raise RateLimitError(
+                "You have too many temporary previews in use. "
+                "Wait for your running Batch to finish, or try again in up to 30 minutes."
+            )
 
     async def lock_available(
         self, session: AsyncSession, user_id: uuid.UUID, preview_ids: Sequence[uuid.UUID], *, now: datetime

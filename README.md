@@ -11,9 +11,9 @@ Standalone, multi-provider, BYOK-capable Python 3.14+ SaaS for generating **Adob
 
 ## Local Quickstart (SQLite + In-Process Worker)
 ```bash
-python -m venv .venv
+python -m pip install --user -r requirements-uv.txt  # uv, once
+python -m uv sync --locked --extra dev               # creates .venv with the versions in uv.lock
 # Windows: .venv\Scripts\activate   |   Linux/macOS: source .venv/bin/activate
-pip install -e ".[dev]"
 copy .env.example .env  # set BOOTSTRAP_ADMIN_PASSWORD
 alembic upgrade head
 uvicorn app.main:app --reload
