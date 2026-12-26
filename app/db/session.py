@@ -32,15 +32,18 @@ def _install_sqlite_pragmas(engine: AsyncEngine, *, is_memory: bool) -> None:
 
 
 def create_engine(settings: Settings) -> AsyncEngine:
+    # `hide_parameters`: database error text reaches the server log, and parameters hold emails and hashes.
     if settings.is_sqlite:
         is_memory = ":memory:" in settings.database_url
         kwargs: dict[str, Any] = {"connect_args": {"check_same_thread": False, "timeout": 30}}
         if is_memory:
             kwargs["poolclass"] = StaticPool
-        engine = create_async_engine(settings.database_url, **kwargs)
+        engine = create_async_engine(settings.database_url, hide_parameters=True, **kwargs)
         _install_sqlite_pragmas(engine, is_memory=is_memory)
         return engine
-    return create_async_engine(settings.database_url, pool_size=10, max_overflow=20, pool_pre_ping=True)
+    return create_async_engine(
+        settings.database_url, pool_size=10, max_overflow=20, pool_pre_ping=True, hide_parameters=True
+    )
 
 
 def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:

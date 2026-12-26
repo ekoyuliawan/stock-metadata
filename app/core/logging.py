@@ -11,6 +11,12 @@ import structlog
 request_id_ctx: ContextVar[str] = ContextVar("request_id", default="-")
 _SECRET_QUERY_RE = re.compile(r"([?&](?:key|api_key|access_token|token)=)([^&\s\"']+)", re.IGNORECASE)
 _SECRET_TOKEN_RE = re.compile(r"\b(?:AIza[0-9A-Za-z_-]{16,}|sk-[0-9A-Za-z_-]{12,}|Bearer\s+[0-9A-Za-z._-]{12,})")
+# PostgreSQL quotes row values in these parts of an error message, which `hide_parameters` does not cover.
+_DB_ROW_VALUES_RE = re.compile(
+    r"(DETAIL:|invalid input for query argument \$\d+:).*?"
+    r"(?=\n\[SQL:|\n\(Background|\n\nThe above exception|\n\nDuring handling|\Z)",
+    re.DOTALL,
+)
 _SENSITIVE_DETAIL_KEYS = frozenset(
     {"secret", "password", "token", "api_key", "raw_key", "encrypted_key", "authorization"}
 )
@@ -18,6 +24,11 @@ _SENSITIVE_DETAIL_KEYS = frozenset(
 
 def redact_secret_query(text: str) -> str:
     return _SECRET_QUERY_RE.sub(r"\1***REDACTED***", text)
+
+
+def _mask_text(text: str) -> str:
+    text = _DB_ROW_VALUES_RE.sub(r"\1 ***REDACTED***", text)
+    return _SECRET_TOKEN_RE.sub("***REDACTED***", redact_secret_query(text))
 
 
 def _sanitize_value(val: Any) -> Any:
@@ -33,7 +44,7 @@ def _sanitize_value(val: Any) -> Any:
     if isinstance(val, list):
         return [_sanitize_value(item) for item in val]
     if isinstance(val, str):
-        return _SECRET_TOKEN_RE.sub("***REDACTED***", redact_secret_query(val))
+        return _mask_text(val)
     return val
 
 
@@ -59,11 +70,15 @@ class _SecretRedactingFilter(logging.Filter):
                 redact_secret_query(str(v)) if _SECRET_QUERY_RE.search(str(v)) else v
                 for v in record.args
             )
+        if record.exc_info and not record.exc_text:
+            # A stdlib formatter writes `exc_text` in place of formatting the exception itself.
+            record.exc_text = _mask_text(logging.Formatter().formatException(record.exc_info))
         return True
 
 
 def _add_request_id(_: Any, __: str, event_dict: MutableMapping[str, Any]) -> MutableMapping[str, Any]:
-    event_dict["request_id"] = request_id_ctx.get()
+    # A caller that already left the request context passes the id itself.
+    event_dict.setdefault("request_id", request_id_ctx.get())
     return event_dict
 
 
@@ -82,7 +97,9 @@ def sanitize_structlog_event(_: Any, __: str, event_dict: MutableMapping[str, An
 def configure_logging(level: str = "INFO") -> None:
     logging.basicConfig(level=getattr(logging, level.upper(), logging.INFO), format="%(message)s")
     redactor = _SecretRedactingFilter()
-    for target in (logging.getLogger(), logging.getLogger("httpx"), logging.getLogger("httpcore")):
+    # Logger filters see only records logged on that logger, so name each one with its own handlers.
+    for name in ("", "httpx", "httpcore", "uvicorn.error"):
+        target = logging.getLogger(name)
         if not any(isinstance(f, _SecretRedactingFilter) for f in target.filters):
             target.addFilter(redactor)
     for handler in logging.getLogger().handlers:
@@ -97,6 +114,7 @@ def configure_logging(level: str = "INFO") -> None:
             _add_request_id,
             structlog.processors.add_log_level,
             structlog.processors.TimeStamper(fmt="iso"),
+            structlog.processors.format_exc_info,  # before masking, so the traceback is masked too
             sanitize_structlog_event,
             structlog.processors.JSONRenderer(),
         ],
