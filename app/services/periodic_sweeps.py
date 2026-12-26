@@ -98,7 +98,7 @@ class PeriodicSweeps:
         return count
 
     async def _report_failure(self, sweep: Sweep, exc: Exception) -> None:
-        log.warning("periodic_sweep_failed", sweep=sweep.name, error=type(exc).__name__)
+        log.warning("periodic_sweep_failed", sweep=sweep.name, error=type(exc).__name__, exc_info=exc)
         if sweep.name in self._reported:
             return
         # Never the exception text: it can carry SQL parameters.

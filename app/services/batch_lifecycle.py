@@ -774,7 +774,7 @@ class BatchLifecycle:
             log.warning("item_timeout", item_id=str(item_id))
             settlement = FailItem(ItemFailureCode.TIMEOUT, item_failure.TIMEOUT)
         except Exception as exc:
-            log.error("item_failed", item_id=str(item_id), error=type(exc).__name__)
+            log.exception("item_failed", item_id=str(item_id), error=type(exc).__name__)
             settlement = FailItem(
                 ItemFailureCode.INTERNAL_ERROR, item_failure.internal_error(type(exc).__name__)
             )
@@ -846,6 +846,7 @@ class BatchLifecycle:
                         batch_id=str(batch_id),
                         item_id=str(item_id),
                         error=f"{type(res).__name__}: {res}",
+                        exc_info=res,
                     )
         except Exception as exc:
             log.exception(
