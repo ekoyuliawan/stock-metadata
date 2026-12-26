@@ -33,6 +33,16 @@ window.adminSettings = function adminSettings() {
     resettingPrompts: false,
     savingModuleIds: {},
     testOut: null,
+    // What keeps Production Mode from accepting registrations, judged by the saved settings.
+    registrationBlockers() {
+      if (!boot.registrationNeedsTurnstile) return [];
+      const saved = this.savedCfg;
+      return [
+        !saved.turnstile_enabled && 'Enable Challenge Protection',
+        !saved.turnstile_site_key && 'Protection Site Key',
+        !saved.turnstile_secret_set && 'Protection Secret Key',
+      ].filter(Boolean);
+    },
     settingsDirty() {
       return !_shallowEqual(this.cfg, this.savedCfg) || this.turnstileSecretInput.trim().length > 0;
     },

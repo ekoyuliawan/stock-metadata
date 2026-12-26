@@ -81,6 +81,7 @@ class Stack:
             "ENCRYPTION_KEY": secrets.token_hex(32),
             "COOKIE_SECURE": "true",
             "ALLOW_PRIVATE_BYOK_URLS": "false",
+            "ALLOW_REGISTRATION_WITHOUT_TURNSTILE": "true",
             "BOOTSTRAP_ADMIN_EMAIL": "admin@example.com",
             "BOOTSTRAP_ADMIN_USERNAME": "admin",
             "BOOTSTRAP_ADMIN_PASSWORD": secrets.token_hex(16),

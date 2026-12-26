@@ -5,6 +5,11 @@
 {% block content %}
 <div x-data="adminSettings()" :class="hasAnyUnsaved() ? 'pb-24' : ''" class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
   <div class="lg:col-span-8 space-y-6">
+    <div x-show="registrationBlockers().length" x-cloak class="ds-alert ds-alert-warning" role="alert">
+      <span>Registration is closed because Bot Protection is not ready. Missing:
+        <strong x-text="registrationBlockers().join(', ')"></strong>. Set it up in the Bot Protection tab and save.</span>
+    </div>
+
     <!-- Sub-tab navigation + Dirty state indicator -->
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div class="ds-segmented" role="tablist" aria-label="Settings sections">

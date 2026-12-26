@@ -14,7 +14,7 @@ from app.models import User
 from app.models.enums import UserRole
 from app.services import web_context_service
 
-ASSET_VERSION = "20261226r52"
+ASSET_VERSION = "20261226r3"
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 templates.env.filters["ui_label"] = format_ui_label
@@ -52,10 +52,11 @@ async def register_page(
     request: Request,
     session: DbSession,
     user: OptionalUser,
+    container: ContainerDep,
 ) -> Any:
     if user is not None:
         return RedirectResponse(url="/", status_code=302)
-    ctx = await web_context_service.auth_page_ctx(request, session, "register", include_trial=True)
+    ctx = await web_context_service.register_page_ctx(request, session, container.settings, container.turnstile)
     return templates.TemplateResponse(request, "auth/register.html", ctx)
 
 
@@ -128,12 +129,13 @@ async def admin_settings_page(
     request: Request,
     session: DbSession,
     user: OptionalUser,
+    container: ContainerDep,
 ) -> Any:
     redir = _ensure_admin(user)
     if redir is not None:
         return redir
     assert user is not None
-    ctx = await web_context_service.admin_settings_ctx(request, session, user)
+    ctx = await web_context_service.admin_settings_ctx(request, session, user, container.settings)
     return templates.TemplateResponse(request, "admin/settings.html", ctx)
 
 

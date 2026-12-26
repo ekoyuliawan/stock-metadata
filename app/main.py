@@ -31,6 +31,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         configure_logging(cfg.log_level)
+        if cfg.is_production and cfg.allow_registration_without_turnstile:
+            log.warning("registration_without_turnstile_allowed")
         container = await build_container(cfg)
         app.state.container = container
         if cfg.is_sqlite and ":memory:" in cfg.database_url:

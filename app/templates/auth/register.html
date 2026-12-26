@@ -2,7 +2,7 @@
 {% from "components/_macros.html" import auth_header, password_field %}
 {% block title %}Create Account — AIdoforyou Stock Metadata{% endblock %}
 {% block head %}
-{% if turnstile_enabled and turnstile_site_key %}
+{% if registration_open and turnstile_enabled and turnstile_site_key %}
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 {% endif %}
 {% endblock %}
@@ -10,6 +10,7 @@
 <div class="w-full max-w-[440px] ds-card p-8" x-data="registerForm()">
   {{ auth_header('Start your ' ~ trial_days ~ '-day trial', 'Includes ' ~ trial_credits ~ ' platform credits and unlimited BYOK') }}
 
+  {% if registration_open %}
   <div x-show="error" x-cloak class="ds-alert ds-alert-danger mb-5" role="alert">
     <svg class="w-4 h-4 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M10.29 3.86l-7.5 13A1 1 0 003.65 18.5h16.7a1 1 0 00.86-1.5l-7.5-13a1 1 0 00-1.72 0z"/></svg>
     <span x-text="error"></span>
@@ -32,6 +33,9 @@
       <span x-text="loading ? 'Creating account...' : 'Create Account'"></span>
     </button>
   </form>
+  {% else %}
+  <div class="ds-alert ds-alert-warning" role="status">{{ registration_closed_message }}</div>
+  {% endif %}
 
   <p class="text-center text-sm ds-muted mt-6">
     Already registered? <a href="/login" class="text-[var(--accent-text)] font-semibold hover:underline">Sign in</a>
