@@ -184,6 +184,29 @@ async def request_batch_cancel_cas(
     return bool(result.rowcount)  # type: ignore[attr-defined]
 
 
+async def claim_batch_run(
+    session: AsyncSession,
+    batch_id: uuid.UUID,
+    *,
+    status: str,
+    started_at: datetime | None,
+    now: datetime,
+) -> bool:
+    """Atomically start a run of a Batch; False if another run started it since `status` and `started_at` were read."""
+    result = await session.execute(
+        update(GenerationBatch)
+        .where(
+            GenerationBatch.id == batch_id,
+            GenerationBatch.status == status,
+            GenerationBatch.started_at == started_at,  # `== None` renders IS NULL
+            GenerationBatch.cancel_requested.is_(False),
+        )
+        .values(status=BatchStatus.PROCESSING, started_at=now, updated_at=now)
+        .execution_options(synchronize_session="fetch")
+    )
+    return bool(result.rowcount)  # type: ignore[attr-defined]
+
+
 async def claim_batch_for_requeue(
     session: AsyncSession,
     batch_id: uuid.UUID,

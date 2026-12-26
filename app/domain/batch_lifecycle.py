@@ -1,16 +1,18 @@
 """Pure batch lifecycle value objects, item settlement union, and status state machine."""
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import timedelta
-from typing import Any, Final, Literal
+from datetime import datetime, timedelta
+from typing import Any, Final, Literal, Protocol
 
 from app.domain.item_failure import ItemFailureCode
 from app.models.enums import RUNNING_BATCH_STATUSES, BatchStatus, ItemStatus
 from app.schemas.ai import GeneratedMetadata
 
 STALE_PROCESSING: Final[timedelta] = timedelta(minutes=10)
+# Below STALE_PROCESSING, so a healthy Item is never taken for a stalled one.
+MAX_ITEM_TIMEOUT: Final[timedelta] = timedelta(minutes=9)
 TERMINAL_ITEM_STATUSES: Final[tuple[ItemStatus, ...]] = (
     ItemStatus.COMPLETED,
     ItemStatus.FAILED,
@@ -87,6 +89,28 @@ class FailItem:
 
 
 type ItemSettlement = CompleteItem | FailItem
+
+
+class ItemActivity(Protocol):
+    @property
+    def status(self) -> str: ...
+    @property
+    def error_code(self) -> str: ...
+    @property
+    def updated_at(self) -> datetime: ...
+
+
+def last_run_activity(run_started_at: datetime, items: Iterable[ItemActivity]) -> datetime:
+    """When a run of a Batch last made progress: its start, or the latest claim or settlement of an Item.
+
+    Items failed as `interrupted` are ignored: Recovery sets that itself and must not prolong a stopped run.
+    """
+    progress = (
+        item.updated_at
+        for item in items
+        if item.status != ItemStatus.PENDING and item.error_code != ItemFailureCode.INTERRUPTED
+    )
+    return max([run_started_at, *progress])
 
 
 def derive_batch_status(tallies: ItemTallies, *, cancel_requested: bool) -> BatchStatus:
