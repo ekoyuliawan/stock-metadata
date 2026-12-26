@@ -22,6 +22,8 @@ MAX_PREVIEW_UPLOAD_MB_CAP: Final[int] = 10
 MAX_INLINE_MEDIA_BYTES: Final[int] = MAX_PREVIEW_UPLOAD_MB_CAP * 1024 * 1024
 PREVIEW_TTL: Final[timedelta] = timedelta(minutes=30)
 HEADER_BYTES: Final[int] = 64
+ACTIVE_PREVIEW_BATCHES: Final[int] = 3  # an account may hold this many full Batches of active previews
+MAX_ACTIVE_PREVIEW_BYTES: Final[int] = 80 * 1024 * 1024
 MAX_FILENAME_CHARS: Final[int] = 255  # the original_filename columns are String(255)
 
 VIDEO_EXTENSIONS: Final[frozenset[str]] = frozenset({".mp4", ".mov", ".webm"})
@@ -57,6 +59,14 @@ def clamp_preview_limit_mb(configured_mb: int | None) -> int:
     if configured_mb is None:
         return DEFAULT_MAX_PREVIEW_MB
     return max(1, min(int(configured_mb), MAX_PREVIEW_UPLOAD_MB_CAP))
+
+
+def exceeds_preview_quota(*, active_count: int, active_bytes: int, new_bytes: int, max_bulk_files: int) -> bool:
+    """Whether one more upload would take an account past what it may hold in Transit."""
+    return (
+        active_count >= ACTIVE_PREVIEW_BATCHES * max_bulk_files
+        or active_bytes + new_bytes > MAX_ACTIVE_PREVIEW_BYTES
+    )
 
 
 def clean_original_filename(raw: str | None) -> str:
