@@ -6,6 +6,7 @@
 
 ## Alur Kerja Eko
 - **Before planning or executing any work**, and whenever Eko complains or corrects you, read `.claude/skills/alur-kerja/SKILL.md` and follow it (model and thread choice, tests, review, server access).
+- Cloud threads are the main workplace. The laptop is only for trying the app and for work that needs the accounts or files there.
 
 ## Delivery Workflow (Issues, Features & Bugfixes)
 - **Before editing code** for any GitHub issue, ticket, feature, or bugfix—whether invoked via `/implement`, `/implement-spec`, or a general request—read `docs/agents/delivery-workflow.md` and complete the full lifecycle: feature branch → pre-agreed seams & `tdd` (`red → green`) → verification → commit → two-axis `code-review` (self-review unless the diff touches Credits, login, security, or migrations; with fixes/refactoring) → `pr` → contextual next-step recommendation (`/retro`, `/improve-codebase-architecture`, `/handoff`, or fresh session).
