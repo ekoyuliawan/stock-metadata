@@ -1,3 +1,3 @@
 # The one place that pins uv: CI, the Docker builder, scripts/cloud-setup.sh and the laptop read it.
 # Keep it at the version Dependabot runs, so both write uv.lock the same way.
-uv==0.13.7
+uv==0.14.0
