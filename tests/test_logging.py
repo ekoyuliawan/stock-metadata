@@ -12,7 +12,6 @@ import httpx
 import pytest
 import structlog
 from fastapi import FastAPI
-from sqlalchemy.exc import IntegrityError
 
 from app.core.logging import configure_logging, get_logger
 from app.domain.batch_lifecycle import ClaimedItem, CompleteItem
@@ -133,6 +132,45 @@ def test_database_row_values_in_a_driver_message_are_masked(server_log: _Log) ->
     assert "hash$abc" not in server_log.text
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        'invalid input syntax for type uuid: "who@x.example"',
+        "1 validation error\n  Input should be a number [type=float, input_value='who@x.example', input_type=str]",
+        "1 validation errors:\n  {'type': 'string_type', 'msg': 'bad', 'input': 'who@x.example'}",
+    ],
+)
+def test_rejected_values_in_a_traceback_are_masked(server_log: _Log, message: str) -> None:
+    server_log.capture()
+    try:
+        _explode(message)
+    except RuntimeError:
+        get_logger("t").error("rejected", exc_info=True)
+
+    assert server_log.events("rejected")
+    assert "who@x.example" not in server_log.text
+
+
+def test_masked_detail_keeps_the_rest_of_an_exception_group(server_log: _Log) -> None:
+    server_log.capture()
+    try:
+        raise ExceptionGroup("two", [RuntimeError("DETAIL: who@x.example"), ValueError("second-error")])
+    except* (RuntimeError, ValueError):
+        get_logger("t").error("group", exc_info=True)
+
+    assert "who@x.example" not in server_log.text
+    assert "second-error" in server_log.text
+
+
+def test_preformatted_traceback_message_is_masked(server_log: _Log, caplog: pytest.LogCaptureFixture) -> None:
+    server_log.capture()
+    secret = "sk-" + "q7" * 12
+    logging.getLogger("uvicorn.error").error(f"Traceback ...\nRuntimeError: {secret}\nDETAIL:  Key (who@x.example)")
+
+    assert secret not in caplog.text
+    assert "who@x.example" not in caplog.text
+
+
 async def test_database_error_does_not_log_its_parameters(
     test_app: FastAPI, client: httpx.AsyncClient, server_log: _Log
 ) -> None:
@@ -143,15 +181,13 @@ async def test_database_error_does_not_log_its_parameters(
                 session.add(
                     User(email="row@secret.example", username="row_u", password_hash="pbkdf2-row-hash")
                 )
-            try:
-                await session.flush()
-            except IntegrityError as exc:
-                raise RuntimeError("wrapped") from exc
+            await session.flush()
 
     server_log.capture()
-    await client.get("/duplicate")
+    res = await client.get("/duplicate")
 
-    [line] = server_log.events("unhandled_server_error")
+    assert res.status_code == 409
+    [line] = server_log.events("unhandled_integrity_error")
     assert "IntegrityError" in line["exception"]
     assert "row@secret.example" not in server_log.text
     assert "pbkdf2-row-hash" not in server_log.text
@@ -263,5 +299,7 @@ async def test_provider_error_and_time_limit_write_no_traceback(
     await container.queue.drain()
 
     assert server_log.events("item_timeout")
+    batches = (await client.get("/api/v1/batches", headers=headers)).json()
+    assert [b["status"] for b in batches] == ["failed", "failed"]
     assert '"exception"' not in server_log.text
     assert "Traceback" not in server_log.text

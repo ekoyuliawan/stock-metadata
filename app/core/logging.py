@@ -11,12 +11,15 @@ import structlog
 request_id_ctx: ContextVar[str] = ContextVar("request_id", default="-")
 _SECRET_QUERY_RE = re.compile(r"([?&](?:key|api_key|access_token|token)=)([^&\s\"']+)", re.IGNORECASE)
 _SECRET_TOKEN_RE = re.compile(r"\b(?:AIza[0-9A-Za-z_-]{16,}|sk-[0-9A-Za-z_-]{12,}|Bearer\s+[0-9A-Za-z._-]{12,})")
-# PostgreSQL quotes row values in these parts of an error message, which `hide_parameters` does not cover.
+# Error messages quote row and input values that `hide_parameters` does not cover. A PostgreSQL detail can run
+# over several lines, so it is masked up to the next part of the traceback (`[ |]*`: inside an ExceptionGroup).
 _DB_ROW_VALUES_RE = re.compile(
-    r"(DETAIL:|invalid input for query argument \$\d+:).*?"
-    r"(?=\n\[SQL:|\n\(Background|\n\nThe above exception|\n\nDuring handling|\Z)",
+    r"(DETAIL:|invalid input for query argument \$\d+:|invalid input syntax for type [^:\n]+:).*?"
+    r"(?=\n[ |]*(?:\[SQL:|\(Background|The above exception|During handling|\+-)|\n\n|\Z)",
     re.DOTALL,
 )
+# Pydantic (`input_value=`) and FastAPI response validation (`'input':`) repeat the rejected value.
+_REJECTED_INPUT_RE = re.compile(r"(input_value=|'input': ).*?(?=, input_type=|$)", re.MULTILINE)
 _SENSITIVE_DETAIL_KEYS = frozenset(
     {"secret", "password", "token", "api_key", "raw_key", "encrypted_key", "authorization"}
 )
@@ -28,6 +31,7 @@ def redact_secret_query(text: str) -> str:
 
 def _mask_text(text: str) -> str:
     text = _DB_ROW_VALUES_RE.sub(r"\1 ***REDACTED***", text)
+    text = _REJECTED_INPUT_RE.sub(r"\1***REDACTED***", text)
     return _SECRET_TOKEN_RE.sub("***REDACTED***", redact_secret_query(text))
 
 
@@ -59,7 +63,8 @@ def sanitize_log_details(details: Any) -> dict[str, Any]:
 class _SecretRedactingFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         if isinstance(record.msg, str):
-            record.msg = redact_secret_query(record.msg)
+            # The whole message: Starlette passes a startup failure as an already formatted traceback.
+            record.msg = _mask_text(record.msg)
         if isinstance(record.args, dict):
             record.args = {
                 k: (redact_secret_query(str(v)) if _SECRET_QUERY_RE.search(str(v)) else v)
