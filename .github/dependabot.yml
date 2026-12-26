@@ -6,6 +6,13 @@ updates:
     directory: "/"
     schedule:
       interval: "monthly"
+    ignore:
+      # Raise by hand in requirements-uv.txt, to the uv that Dependabot itself runs.
+      - dependency-name: "uv"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+          - "version-update:semver-patch"
     groups:
       python-minor-patch:
         applies-to: version-updates
@@ -26,6 +33,12 @@ updates:
     directory: "/"
     schedule:
       interval: "monthly"
+    ignore:
+      # A new Python is a planned change: ci.yml, pyproject.toml and the Dockerfile move together.
+      - dependency-name: "python"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
     groups:
       docker-minor-patch:
         applies-to: version-updates
