@@ -23,7 +23,7 @@ Issues and specs for this repo live as GitHub issues. Use `gh api` (REST) for al
 - **Open a PR**: push the branch, then `gh api 'repos/{owner}/{repo}/pulls' -f 'title=...' -f 'head=<branch>' -f base=main -F 'body=@<path>' --jq .html_url`
 - **Read a PR**: `gh api 'repos/{owner}/{repo}/pulls/<n>' --jq '{title,state,draft,mergeable_state,body,head:.head.sha}'`, and its diff with `gh api 'repos/{owner}/{repo}/pulls/<n>' -H 'Accept: application/vnd.github.diff'`.
 - **CI result**: `gh api 'repos/{owner}/{repo}/commits/<head-sha>/check-runs' --jq '.check_runs[] | {name,status,conclusion}'`
-- **Merge a PR**: `gh api -X PUT 'repos/{owner}/{repo}/pulls/<n>/merge' -f merge_method=squash -f sha=<head-sha>`, where the SHA is the one whose CI you read. Then delete the branch with `gh api -X DELETE 'repos/{owner}/{repo}/git/refs/heads/<branch>'` on the laptop only: cloud threads are refused, so leave the branch there.
+- **Merge a PR**: `gh api -X PUT 'repos/{owner}/{repo}/pulls/<n>/merge' -f merge_method=squash -f sha=<head-sha>`, where the SHA is the one whose CI you read. GitHub deletes the merged branch by itself.
 
 ### Quoting on Windows PowerShell 5.1
 
