@@ -207,6 +207,26 @@ async def claim_batch_run(
     return bool(result.rowcount)  # type: ignore[attr-defined]
 
 
+async def claim_unstarted_batch(
+    session: AsyncSession, batch_id: uuid.UUID, *, undo_regenerate: bool, now: datetime
+) -> bool:
+    """Atomically take a Batch that no run has started, so `claim_batch_run` can no longer win it."""
+    values: dict[str, Any] = {"status": BatchStatus.FAILED, "updated_at": now}
+    if undo_regenerate:
+        values["regen_count"] = GenerationBatch.regen_count - 1
+    result = await session.execute(
+        update(GenerationBatch)
+        .where(
+            GenerationBatch.id == batch_id,
+            GenerationBatch.status == BatchStatus.PENDING,
+            GenerationBatch.started_at.is_(None),
+        )
+        .values(**values)
+        .execution_options(synchronize_session="fetch")
+    )
+    return bool(result.rowcount)  # type: ignore[attr-defined]
+
+
 async def claim_batch_for_requeue(
     session: AsyncSession,
     batch_id: uuid.UUID,

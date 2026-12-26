@@ -3,15 +3,16 @@
 import asyncio
 import contextlib
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
@@ -35,7 +36,7 @@ from app.domain.batch_lifecycle import (
 )
 from app.domain.catalog_scope import PLATFORM_SCOPE, ByokUserScope
 from app.domain.item_failure import ItemFailureCode
-from app.models import GenerationBatch, GenerationItem, TemporaryPreview, User
+from app.models import CreditTransaction, GenerationBatch, GenerationItem, TemporaryPreview, User
 from app.models.enums import (
     BatchStatus,
     CreditReason,
@@ -53,6 +54,7 @@ from app.repositories import credit_repo, generation_repo, log_repo, provider_re
 from app.schemas.ai import GeneratedMetadata, PreGenerationAudit
 from app.schemas.generation import BatchCreate
 from app.schemas.provider import ApiKeyIn, ModelIn, ProviderIn
+from app.services import batch_lifecycle as batch_lifecycle_service
 from app.services.batch_lifecycle import BatchCsvExport, BatchLifecycle
 from app.services.catalog_service import ScopedCatalog
 from app.services.events import InMemoryEventBus
@@ -67,6 +69,7 @@ from tests.conftest import (
     PUBLIC_BYOK_BASE_URL,
     SAMPLE_TEXT_CONCEPT,
     FakeProviderAdapter,
+    credit_balance,
     database_url_for,
     install_fake_adapter,
     register_contributor,
@@ -79,15 +82,22 @@ class _RecordingQueue:
         self._sf = sf
         self.enqueued: list[uuid.UUID] = []
         self.committed_at_enqueue: list[bool] = []
+        self.during_enqueue: Callable[[uuid.UUID], Awaitable[None]] | None = None
 
     async def enqueue_batch(self, batch_id: uuid.UUID) -> None:
         self.enqueued.append(batch_id)
         async with self._sf() as session:
             batch = await generation_repo.get_batch(session, batch_id)
             self.committed_at_enqueue.append(batch is not None)
+        if self.during_enqueue is not None:
+            await self.during_enqueue(batch_id)
 
     async def close(self) -> None:
         return None
+
+
+async def _queue_is_down(_batch_id: uuid.UUID) -> None:
+    raise ConnectionError("redis://queue.internal:6379 refused the connection")
 
 
 class _FakeClock:
@@ -1283,3 +1293,289 @@ async def test_submit_during_a_preview_delete_cannot_also_succeed(
         with pytest.raises(ConflictError, match=r"mug\.jpg"):
             await submits[0]
         assert await lifecycle.list_for_contributor(user_id) == []
+
+
+_NOT_STARTED = "Processing could not be started. Please try again in a moment. Your reserved Credits were refunded."
+
+
+async def _balance_and_refunds(
+    sf: async_sessionmaker[AsyncSession], user_id: uuid.UUID
+) -> tuple[int, list[uuid.UUID]]:
+    async with sf() as session:
+        user = await user_repo.get_user(session, user_id)
+        assert user is not None
+        rows = await session.scalars(
+            select(CreditTransaction.item_id).where(
+                CreditTransaction.user_id == user_id,
+                CreditTransaction.reason == CreditReason.GENERATION_REFUND,
+            )
+        )
+        return user.credit_balance, [r for r in rows if r is not None]
+
+
+async def test_submit_that_cannot_be_queued_returns_a_settled_batch_and_retry_works() -> None:
+    async with _lifecycle_harness() as (sf, storage, _events, queue, clock, lifecycle):
+        user_id, model_id = await _create_contributor(sf, email="down@example.com", username="down_u", credits=10)
+        previews = await _seed_uploaded_previews(sf, storage, user_id, ["a.jpg", "b.jpg"], now=clock())
+        queue.during_enqueue = _queue_is_down
+
+        batch = await lifecycle.submit(
+            user_id,
+            BatchCreate(input_mode=InputMode.MEDIA, model_row_id=model_id, asset_ids=[aid for aid, _ in previews]),
+        )
+
+        assert batch.status == BatchStatus.FAILED
+        assert [i.status for i in batch.items] == ["failed", "failed"]
+        assert [i.error_code for i in batch.items] == ["interrupted", "interrupted"]
+        assert [i.error_message for i in batch.items] == [_NOT_STARTED, _NOT_STARTED]
+        assert batch.failed_items == 2
+        assert batch.retryable_items == 2
+        assert batch.completed_at is not None
+        balance, refunded = await _balance_and_refunds(sf, user_id)
+        assert balance == 10
+        assert sorted(refunded) == sorted(i.id for i in batch.items)
+        async with sf() as session:
+            logs, _total = await log_repo.list_logs(session, category=LogCategory.BATCH)
+            assert "queue.internal" not in " ".join(f"{entry.message} {entry.details}" for entry in logs)
+
+        queue.during_enqueue = None
+        retried = await lifecycle.retry_failed(user_id, batch.id)
+        assert retried.status == BatchStatus.PENDING
+
+        async def _exec(_item: ClaimedItem) -> CompleteItem:
+            return _completed(model_id)
+
+        await lifecycle.run_batch(batch.id, _exec, concurrency=1)
+        assert (await lifecycle.detail(user_id, batch.id)).status == BatchStatus.COMPLETED
+
+
+async def test_retry_that_cannot_be_queued_settles_only_the_retried_items() -> None:
+    async with _lifecycle_harness() as (sf, storage, events, queue, clock, lifecycle):
+        user_id, model_id = await _create_contributor(sf, email="r2@example.com", username="r2_u", credits=15)
+        previews = await _seed_uploaded_previews(sf, storage, user_id, ["a.jpg", "b.jpg", "c.jpg"], now=clock())
+        batch = await lifecycle.submit(
+            user_id,
+            BatchCreate(input_mode=InputMode.MEDIA, model_row_id=model_id, asset_ids=[aid for aid, _ in previews]),
+        )
+
+        async def _first_run(item: ClaimedItem) -> CompleteItem | FailItem:
+            if item.filename == "a.jpg":
+                return _completed(model_id)
+            return FailItem(ItemFailureCode.TIMEOUT, "slow")
+
+        await lifecycle.run_batch(batch.id, _first_run, concurrency=1)
+        queue.during_enqueue = _queue_is_down
+
+        published: list[dict[str, object]] = []
+        async with events.subscribe(str(batch.id)) as sub:
+            out = await lifecycle.retry_failed(user_id, batch.id)
+            while (ev := await sub.get(wait_seconds=0.2)) is not None:
+                published.append(ev)
+
+        assert [e["type"] for e in published] == ["item", "item", "batch"]
+        assert published[-1]["status"] == BatchStatus.PARTIAL
+        assert out.status == BatchStatus.PARTIAL
+        assert [i.status for i in out.items] == ["completed", "failed", "failed"]
+        assert out.items[0].title == _sample_metadata().title
+        assert [i.error_message for i in out.items[1:]] == [_NOT_STARTED, _NOT_STARTED]
+        assert out.retryable_items == 2
+        balance, _refunded = await _balance_and_refunds(sf, user_id)
+        assert balance == 10  # 15 - the completed Item
+
+
+async def test_regenerate_that_cannot_be_queued_is_not_counted() -> None:
+    async with _lifecycle_harness() as (sf, _storage, _events, queue, _clock, lifecycle):
+        user_id, model_id = await _create_contributor(sf, email="regen0@example.com", username="regen0_u", credits=10)
+        batch = await lifecycle.submit(
+            user_id, BatchCreate(input_mode=InputMode.TEXT, model_row_id=model_id, text_input=SAMPLE_TEXT_CONCEPT)
+        )
+
+        async def _exec(_item: ClaimedItem) -> CompleteItem:
+            return _completed(model_id)
+
+        await lifecycle.run_batch(batch.id, _exec)
+        balance_before, _ = await _balance_and_refunds(sf, user_id)
+        queue.during_enqueue = _queue_is_down
+
+        out = await lifecycle.regenerate(user_id, batch.id)
+
+        assert out.status == BatchStatus.FAILED
+        assert out.regen_count == 0
+        assert out.can_regenerate is True
+        assert out.items[0].error_message == _NOT_STARTED
+        assert (await _balance_and_refunds(sf, user_id))[0] == balance_before
+
+
+async def test_batch_run_before_the_queue_call_raised_keeps_its_result() -> None:
+    async with _lifecycle_harness() as (sf, _storage, _events, queue, _clock, lifecycle):
+        user_id, model_id = await _create_contributor(sf, email="ran@example.com", username="ran_u", credits=10)
+
+        async def _exec(_item: ClaimedItem) -> CompleteItem:
+            return _completed(model_id)
+
+        async def _accepted_then_raised(batch_id: uuid.UUID) -> None:
+            await lifecycle.run_batch(batch_id, _exec)
+            raise ConnectionError("reply lost")
+
+        queue.during_enqueue = _accepted_then_raised
+
+        out = await lifecycle.submit(
+            user_id, BatchCreate(input_mode=InputMode.TEXT, model_row_id=model_id, text_input=SAMPLE_TEXT_CONCEPT)
+        )
+
+        assert out.status == BatchStatus.COMPLETED
+        assert out.completed_items == 1
+        balance, refunded = await _balance_and_refunds(sf, user_id)
+        assert balance == 5
+        assert refunded == []
+
+
+async def test_late_delivery_of_a_settled_batch_calls_no_provider() -> None:
+    async with _lifecycle_harness() as (sf, _storage, _events, queue, _clock, lifecycle):
+        user_id, model_id = await _create_contributor(sf, email="late1@example.com", username="late1_u", credits=10)
+        queue.during_enqueue = _queue_is_down
+        batch = await lifecycle.submit(
+            user_id, BatchCreate(input_mode=InputMode.TEXT, model_row_id=model_id, text_input=SAMPLE_TEXT_CONCEPT)
+        )
+        called: list[uuid.UUID] = []
+
+        async def _exec(item: ClaimedItem) -> CompleteItem:
+            called.append(item.item_id)
+            return _completed(model_id)
+
+        await lifecycle.run_batch(batch.id, _exec)
+
+        assert called == []
+        assert (await lifecycle.detail(user_id, batch.id)).status == BatchStatus.FAILED
+
+
+async def test_byok_batch_that_cannot_be_queued_settles_without_credits() -> None:
+    async with _lifecycle_harness() as (sf, _storage, _events, queue, _clock, lifecycle):
+        user_id, _model_id = await _create_contributor(sf, email="byokq@example.com", username="byokq_u", credits=10)
+        byok_model_id = await _create_byok_model(sf, user_id)
+        queue.during_enqueue = _queue_is_down
+
+        out = await lifecycle.submit(
+            user_id,
+            BatchCreate(input_mode=InputMode.TEXT, model_row_id=byok_model_id, text_input=SAMPLE_TEXT_CONCEPT),
+        )
+
+        assert out.status == BatchStatus.FAILED
+        assert out.items[0].error_message == "Processing could not be started. Please try again in a moment."
+        balance, refunded = await _balance_and_refunds(sf, user_id)
+        assert balance == 10
+        assert refunded == []
+
+
+async def test_queue_that_hangs_is_settled_after_the_time_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert batch_lifecycle_service.ENQUEUE_TIMEOUT_SECONDS == 10
+    monkeypatch.setattr(batch_lifecycle_service, "ENQUEUE_TIMEOUT_SECONDS", 0.05)
+    async with _lifecycle_harness() as (sf, _storage, _events, queue, _clock, lifecycle):
+        user_id, model_id = await _create_contributor(sf, email="hang@example.com", username="hang_u", credits=10)
+
+        async def _hangs(_batch_id: uuid.UUID) -> None:
+            await asyncio.Event().wait()
+
+        queue.during_enqueue = _hangs
+
+        out = await asyncio.wait_for(
+            lifecycle.submit(
+                user_id,
+                BatchCreate(input_mode=InputMode.TEXT, model_row_id=model_id, text_input=SAMPLE_TEXT_CONCEPT),
+            ),
+            timeout=5.0,
+        )
+
+        assert out.status == BatchStatus.FAILED
+        assert (await _balance_and_refunds(sf, user_id))[0] == 10
+
+
+@pytest.mark.parametrize("first", ["worker", "settlement"])
+async def test_only_one_of_settlement_and_a_worker_claim_wins(
+    first: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with _lifecycle_harness(db_path=tmp_path / "unqueued.db") as (
+        sf,
+        _storage,
+        _events,
+        queue,
+        _clock,
+        lifecycle,
+    ):
+        user_id, model_id = await _create_contributor(sf, email="win@example.com", username="win_u", credits=10)
+        claim_run = generation_repo.claim_batch_run
+        claim_unstarted = generation_repo.claim_unstarted_batch
+        winner_holds_row = asyncio.Event()
+        runs: list[asyncio.Task[None]] = []
+        called: list[uuid.UUID] = []
+
+        async def _exec(item: ClaimedItem) -> CompleteItem:
+            called.append(item.item_id)
+            return _completed(model_id)
+
+        async def _hold() -> None:
+            winner_holds_row.set()
+            await asyncio.sleep(0.2)  # the other side reaches its write while this transaction is still open
+
+        async def _claim_run_first(*args: Any, **kwargs: Any) -> bool:
+            won = await claim_run(*args, **kwargs)
+            await _hold()
+            return won
+
+        async def _settle_first(*args: Any, **kwargs: Any) -> bool:
+            won = await claim_unstarted(*args, **kwargs)
+            runs.append(asyncio.create_task(lifecycle.run_batch(args[1], _exec)))
+            await _hold()
+            return won
+
+        async def _deliver_then_raise(batch_id: uuid.UUID) -> None:
+            if first == "worker":
+                runs.append(asyncio.create_task(lifecycle.run_batch(batch_id, _exec)))
+                await winner_holds_row.wait()
+            raise ConnectionError("reply lost")
+
+        if first == "worker":
+            monkeypatch.setattr(generation_repo, "claim_batch_run", _claim_run_first)
+        else:
+            monkeypatch.setattr(generation_repo, "claim_unstarted_batch", _settle_first)
+        queue.during_enqueue = _deliver_then_raise
+
+        out = await lifecycle.submit(
+            user_id, BatchCreate(input_mode=InputMode.TEXT, model_row_id=model_id, text_input=SAMPLE_TEXT_CONCEPT)
+        )
+        await asyncio.wait_for(runs[0], timeout=5.0)
+
+        final = await lifecycle.detail(user_id, out.id)
+        balance, refunded = await _balance_and_refunds(sf, user_id)
+        if first == "worker":
+            assert final.status == BatchStatus.COMPLETED
+            assert len(called) == 1
+            assert (balance, refunded) == (5, [])
+        else:
+            assert final.status == BatchStatus.FAILED
+            assert called == []
+            assert (balance, len(refunded)) == (10, 1)
+
+
+async def test_api_answers_201_with_the_settled_batch_when_the_queue_is_down(
+    test_app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(test_app.state.container.queue, "enqueue_batch", _queue_is_down)
+    async with test_app.state.container.session_factory() as session:
+        models = await ScopedCatalog(session, PLATFORM_SCOPE, test_app.state.container.settings).list_models()
+        model_id = str(next(m.id for m in models if m.tier == "flash" and m.is_active))
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=test_app), base_url="http://test") as client:
+        headers = await register_contributor(client, email="asgi_down@example.com", username="asgi_down")
+        before = await credit_balance(client, headers)
+
+        res = await client.post(
+            "/api/v1/batches",
+            headers=headers,
+            json={"input_mode": "text", "model_row_id": model_id, "text_input": SAMPLE_TEXT_CONCEPT},
+        )
+
+        assert res.status_code == 201, res.text
+        assert res.json()["status"] == BatchStatus.FAILED
+        assert res.json()["items"][0]["error_message"] == _NOT_STARTED
+        assert await credit_balance(client, headers) == before
