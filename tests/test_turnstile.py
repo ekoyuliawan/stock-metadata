@@ -9,6 +9,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
+from app.core.rate_limit import SlidingWindowLimiter
 from app.main import create_app
 from app.services.turnstile_service import TurnstileService
 from app.services.url_guard import SafeMockTransport
@@ -248,9 +249,21 @@ async def test_one_address_can_register_ten_times_an_hour(client: httpx.AsyncCli
 
 @pytest.mark.parametrize(("override", "warned"), [(True, True), (False, False)])
 async def test_startup_warns_when_production_registration_skips_turnstile(
-    tmp_path: Path, override: bool, warned: bool, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, override: bool, warned: bool, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    events: list[str] = []
-    monkeypatch.setattr("app.main.log.warning", lambda event, **_: events.append(event))
     async with _production(tmp_path, allow_registration_without_turnstile=override):
-        assert ("registration_without_turnstile_allowed" in events) is warned
+        assert ("registration_without_turnstile_allowed" in capsys.readouterr().out) is warned
+
+
+async def test_a_busy_sign_in_limit_does_not_forget_the_hourly_registration_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = 1000.0
+    monkeypatch.setattr("app.core.rate_limit.time.monotonic", lambda: now)
+    limiter = SlidingWindowLimiter(max_keys=2)
+    assert await limiter.check("auth_register:a", 1, 3600) == (True, 0)
+    assert (await limiter.check("auth_login:b", 1, 60))[0]
+    now += 120
+    # The map is full: only the sign-in entry is older than its own window.
+    assert (await limiter.check("auth_login:c", 1, 60))[0]
+    assert not (await limiter.check("auth_register:a", 1, 3600))[0]

@@ -43,15 +43,19 @@ class SlidingWindowLimiter:
     def __init__(self, max_keys: int = 4096) -> None:
         self._max_keys = max(1, max_keys)
         self._hits: dict[str, deque[float]] = {}
+        self._windows: dict[str, int] = {}
         self._lock = asyncio.Lock()
 
-    def _prune_stale_or_evict(self, cutoff: float) -> None:
-        stale = [k for k, dq in self._hits.items() if not dq or dq[-1] <= cutoff]
+    def _prune_stale_or_evict(self, now: float) -> None:
+        # Buckets have different windows, so each one goes stale by its own.
+        stale = [k for k, dq in self._hits.items() if not dq or dq[-1] <= now - self._windows[k]]
         for k in stale:
             self._hits.pop(k, None)
         while len(self._hits) >= self._max_keys:
             oldest_key = next(iter(self._hits))
             self._hits.pop(oldest_key, None)
+        for k in self._windows.keys() - self._hits.keys():
+            self._windows.pop(k)
 
     async def check(self, key: str, max_calls: int, window_seconds: int) -> tuple[bool, int]:
         """Record a call if allowed; return (allowed, retry_after_seconds)."""
@@ -61,9 +65,10 @@ class SlidingWindowLimiter:
             bucket = self._hits.get(key)
             if bucket is None:
                 if len(self._hits) >= self._max_keys:
-                    self._prune_stale_or_evict(cutoff)
+                    self._prune_stale_or_evict(now)
                 bucket = deque()
                 self._hits[key] = bucket
+            self._windows[key] = window_seconds
             while bucket and bucket[0] <= cutoff:
                 bucket.popleft()
             if not bucket and len(self._hits) >= self._max_keys:
