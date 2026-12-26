@@ -3,7 +3,7 @@
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
 
 from app.api.deps import (
     CSRF_COOKIE,
@@ -172,10 +172,20 @@ async def me(
 )
 async def forgot_password(
     payload: ForgotPasswordRequest,
-    session: DbSession,
+    tasks: BackgroundTasks,
     container: ContainerDep,
 ) -> MessageResponse:
-    await auth_service.request_password_reset(session, container.settings, payload.email)
+    if not container.settings.email_enabled:
+        return MessageResponse(
+            message="Password reset by email is not available. Please contact the administrator."
+        )
+    tasks.add_task(
+        auth_service.send_password_reset,
+        container.session_factory,
+        container.settings,
+        container.mail,
+        payload.email,
+    )
     return MessageResponse(message="If that email exists, a reset link has been sent.")
 
 

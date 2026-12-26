@@ -79,7 +79,7 @@ class _FakeSmtp:
     def __exit__(self, *_exc: object) -> None:
         return None
 
-    def starttls(self) -> None:
+    def starttls(self, *, context: object) -> None:
         return None
 
     def send_message(self, msg: EmailMessage) -> None:
@@ -101,7 +101,8 @@ async def test_reset_email_is_sent_only_once_its_link_is_saved(
     await register_contributor(client, email="reset@test.example", username="reset_u")
     with failing_commits(test_app):
         res = await client.post("/api/v1/auth/forgot-password", json={"email": "reset@test.example"})
-    assert res.status_code == 500
+    # The answer says nothing about this address, so it goes out before anything is saved (DATA-4).
+    assert res.status_code == 200
     assert mailbox == []
 
     res = await client.post("/api/v1/auth/forgot-password", json={"email": "reset@test.example"})
