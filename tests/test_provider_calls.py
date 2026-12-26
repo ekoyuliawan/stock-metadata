@@ -27,7 +27,7 @@ from app.models import AIProvider, ProviderApiKey
 from app.models.enums import ModelTier, ProviderProtocol
 from app.repositories import user_repo
 from app.schemas.provider import ApiKeyIn, ModelIn, ProviderIn
-from app.services.ai_adapters.base import AdapterError, ProviderAdapter
+from app.services.ai_adapters.base import AdapterError, ProviderAdapter, classify_status
 from app.services.catalog_service import ScopedCatalog
 from app.services.model_dispatcher import ModelDispatcher
 from app.services.url_guard import SafeMockTransport
@@ -344,6 +344,83 @@ async def test_cooling_key_is_skipped(test_app: FastAPI, client: httpx.AsyncClie
     assert adapter.completed_with == [SECOND_KEY]
 
 
+# ---- busy Provider ---------------------------------------------------------
+
+BUSY_REASON = "This model is currently experiencing high demand. Please try again later."
+
+
+def _busy() -> AdapterError:
+    return classify_status(503, BUSY_REASON)
+
+
+@pytest.fixture
+def waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The waits between attempts, recorded instead of slept."""
+    seconds: list[float] = []
+
+    async def _record(delay: float) -> None:
+        seconds.append(delay)
+
+    monkeypatch.setattr("app.services.provider_calls.asyncio.sleep", _record)
+    return seconds
+
+
+async def test_busy_direct_provider_gets_one_more_attempt(
+    test_app: FastAPI, client: httpx.AsyncClient, waits: list[float]
+) -> None:
+    byok = await _byok(test_app, client)
+    pacer = _RecordingPacer()
+    _install(test_app, _ScriptedAdapter(_busy()), pacer=pacer)
+
+    result = await _generate(test_app, byok)
+
+    assert isinstance(result, GenerationSuccess)
+    assert result.fallback_chain == ["Direct BYOK/gpt-4o-mini: transient", "Direct BYOK/gpt-4o-mini: ok"]
+    assert pacer.acquired == [f"key:{byok.key_ids[0]}"] * 2
+    assert waits == [5.0]
+    [key] = await _keys(client, byok)
+    assert key["cooldown_until"] is None
+
+
+async def test_provider_that_stays_busy_fails_after_two_attempts(
+    test_app: FastAPI, client: httpx.AsyncClient, waits: list[float]
+) -> None:
+    byok = await _byok(test_app, client)
+    adapter = _ScriptedAdapter(_busy(), _busy())
+    _install(test_app, adapter)
+
+    result = await _generate(test_app, byok)
+
+    assert isinstance(result, GenerationFailure)
+    assert result.message == f"The AI Provider could not complete this request: {BUSY_REASON}"
+    assert adapter.completed_with == [FIRST_KEY] * 2
+
+
+@pytest.mark.parametrize("status", [408, 504])
+async def test_timeout_gets_no_further_attempt(
+    test_app: FastAPI, client: httpx.AsyncClient, waits: list[float], status: int
+) -> None:
+    byok = await _byok(test_app, client)
+    adapter = _ScriptedAdapter(classify_status(status, "Request timed out"))
+    _install(test_app, adapter)
+
+    assert isinstance(await _generate(test_app, byok), GenerationFailure)
+    assert adapter.completed_with == [FIRST_KEY]
+    assert waits == []
+
+
+async def test_only_the_last_key_gets_a_further_attempt(
+    test_app: FastAPI, client: httpx.AsyncClient, waits: list[float]
+) -> None:
+    byok = await _byok(test_app, client, keys=(FIRST_KEY, SECOND_KEY))
+    adapter = _ScriptedAdapter(_busy(), _busy())
+    _install(test_app, adapter, pacer=_RecordingPacer())
+
+    assert isinstance(await _generate(test_app, byok), GenerationSuccess)
+    assert adapter.completed_with == [FIRST_KEY, SECOND_KEY, SECOND_KEY]
+    assert waits == [5.0]
+
+
 # ---- success clearing ------------------------------------------------------
 
 
@@ -602,7 +679,7 @@ async def test_byok_with_every_key_cooling_down_says_no_key_can_be_used(
 
 
 async def test_text_only_fallback_model_does_not_replace_the_first_models_reason(
-    test_app: FastAPI, client: httpx.AsyncClient
+    test_app: FastAPI, client: httpx.AsyncClient, waits: list[float]
 ) -> None:
     byok = await _byok(test_app, client)
     async with test_app.state.container.session_factory() as session:
@@ -617,7 +694,8 @@ async def test_text_only_fallback_model_does_not_replace_the_first_models_reason
             )
         )
         await session.commit()
-    adapter = _ScriptedAdapter(AdapterError("Upstream is overloaded", kind="transient", http_status=503))
+    overloaded = AdapterError("Upstream is overloaded", kind="transient", http_status=503)
+    adapter = _ScriptedAdapter(overloaded, overloaded)
     adapter.vision_map = {"gpt-text-only": False}
     _install(test_app, adapter)
 
@@ -625,6 +703,7 @@ async def test_text_only_fallback_model_does_not_replace_the_first_models_reason
 
     assert isinstance(result, GenerationFailure)
     assert result.fallback_chain == [
+        "Direct BYOK/gpt-4o-mini: transient",
         "Direct BYOK/gpt-4o-mini: transient",
         "Direct BYOK/gpt-text-only: unsupported_media",
     ]

@@ -171,8 +171,8 @@ def test_decide_key_fault_preserves_ai_gateway_and_direct_policies() -> None:
     assert direct_transient_no_retry_after == FaultDecision(
         apply_cooldown=False,
         cooldown_seconds=0,
-        should_retry=False,
-        sleep_seconds=0.0,
+        should_retry=True,
+        sleep_seconds=5.0,
     )
 
     single_gateway_auth = decide_key_fault(
@@ -190,6 +190,28 @@ def test_decide_key_fault_preserves_ai_gateway_and_direct_policies() -> None:
         should_retry=False,
         sleep_seconds=0.0,
     )
+
+
+@pytest.mark.parametrize(
+    ("attempt", "is_last_key", "timed_out"),
+    [(1, True, False), (0, False, False), (0, True, True)],
+    ids=["second_attempt", "other_keys_left", "timeout"],
+)
+def test_decide_key_fault_gives_a_busy_direct_provider_no_further_attempt(
+    attempt: int, is_last_key: bool, timed_out: bool
+) -> None:
+    decision = decide_key_fault(
+        kind="transient",
+        base_cooldown_seconds=30,
+        retry_after_seconds=None,
+        topology=ProviderTopology.DIRECT,
+        key_count=1,
+        attempt=attempt,
+        max_attempts=2,
+        is_last_key=is_last_key,
+        timed_out=timed_out,
+    )
+    assert not decision.should_retry
 
 
 async def _create_byok_provider_and_model(

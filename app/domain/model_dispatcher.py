@@ -14,6 +14,9 @@ from app.schemas.ai import GeneratedMetadata
 
 type ModelPair = tuple[AIModel, AIProvider]
 
+# The wait before a busy direct Provider that names no wait time gets one more attempt.
+BUSY_PROVIDER_WAIT_SECONDS = 5.0
+
 
 class ProviderTopology(StrEnum):
     DIRECT = "direct"
@@ -131,6 +134,8 @@ def decide_key_fault(
     key_count: int,
     attempt: int,
     max_attempts: int,
+    is_last_key: bool = True,
+    timed_out: bool = False,
 ) -> FaultDecision:
     """Compute cooldown and retry policy without I/O side effects.
 
@@ -146,6 +151,10 @@ def decide_key_fault(
             retry_wait = min(retry_after_seconds + 0.5, 6.0) if retry_after_seconds is not None else 1.0
         elif kind in ("transient", "rate_limit") and retry_after_seconds is not None and retry_after_seconds <= 8.0:
             retry_wait = min(retry_after_seconds + 0.5, 6.0)
+        # With other keys left, Key Rotation moves on at once. A second long wait after a timeout
+        # could use up the Item's time limit and leave none for Auto-Fallback.
+        elif kind == "transient" and retry_after_seconds is None and is_last_key and not timed_out:
+            retry_wait = BUSY_PROVIDER_WAIT_SECONDS
     if retry_wait is not None:
         return FaultDecision(False, 0, True, retry_wait)
     apply_cooldown = kind == "auth" or (
