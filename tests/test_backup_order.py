@@ -12,6 +12,7 @@ from app.db.base import Base
 from app.db.session import create_engine, create_session_factory
 from app.domain.catalog_scope import PLATFORM_SCOPE
 from app.domain.model_dispatcher import select_auto_fallbacks
+from app.models import AIModel
 from app.repositories import provider_repo
 from app.services.catalog_service import ScopedCatalog
 from tests.conftest import build_test_settings
@@ -43,11 +44,17 @@ async def test_the_page_numbers_models_in_the_order_the_server_tries_them() -> N
     try:
         async with create_session_factory(engine)() as session:
             await demo_data.load(session, settings, worst=False)
-            # One Model that only runs when chosen, and one switched off, so both rules are compared.
+            # One Model for each rule, next to the demo's own: chosen by hand, switched off, cannot read photos.
             rows = await provider_repo.list_models(session, PLATFORM_SCOPE)
-            flash = [model for model, _ in rows if model.tier == "flash"]
-            flash[0].allow_auto_fallback = False
-            flash[1].is_active = False
+            gemini = next(provider.id for _, provider in rows if provider.slug == "gemini")
+            for priority, name, rules in (
+                (5, "manual", {"allow_auto_fallback": False}),
+                (6, "off", {"is_active": False}),
+                (7, "text", {"supports_vision": False}),
+            ):
+                session.add(AIModel(
+                    provider_id=gemini, model_id=name, label=name, tier="flash", fallback_priority=priority, **rules
+                ))
             await session.commit()
 
             boot = (await ScopedCatalog(session, PLATFORM_SCOPE).boot_context())["boot_data"]
@@ -64,11 +71,16 @@ async def test_the_page_numbers_models_in_the_order_the_server_tries_them() -> N
         await engine.dispose()
 
     # A Provider without an API key is tried and passed over at once, so it does not count as a backup.
+    text_only = {str(model.id) for model, _ in usable if not model.supports_vision}
     keyed = {provider_id for provider_id, rows_ in keys.items() if any(k.is_active for k in rows_)}
-    assert numbered["flash"], "the demo data has Flash Models that take over"
-    for tier, ids in numbered.items():
-        if not ids:
-            continue
-        chosen = next(pair for pair in usable if str(pair[0].id) == ids[0])
-        backups = select_auto_fallbacks(usable, chosen, needs_vision=False)
-        assert ids[1:] == [str(model.id) for model, provider in backups if provider.id in keyed], tier
+    assert len(numbered["flash"]) > 1, "the demo data has Flash Models that take over"
+    for needs_vision in (False, True):
+        for tier, ids in numbered.items():
+            # For a photo the page marks the text-only Models as skipped.
+            if needs_vision:
+                ids = [i for i in ids if i not in text_only]
+            if not ids:
+                continue
+            chosen = next(pair for pair in usable if str(pair[0].id) == ids[0])
+            backups = select_auto_fallbacks(usable, chosen, needs_vision=needs_vision)
+            assert ids[1:] == [str(model.id) for model, provider in backups if provider.id in keyed], tier

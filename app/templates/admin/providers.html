@@ -13,13 +13,13 @@
 
 {#- One Model of a column; `row` comes from backupColumns() in static/js/pages/admin-providers.js. -#}
 {% macro model_row() %}
-<li class="pm-model" :class="{ 'pm-first': row.rank === 1, 'pm-skipped': row.note }">
+<li class="pm-model" :class="{ 'pm-first': row.rank === 1, 'pm-skipped': row.note, 'pm-warn': row.warn }">
   <span class="pm-rank ui-num" x-text="row.model.allow_auto_fallback ? (row.rank ?? '–') : ''"></span>
   {{ live_logo('row.provider.slug', 'row.provider.name') }}
   <span class="pm-text">
     <strong :title="`${row.model.label} (${row.model.model_id})`" x-text="row.model.label"></strong>
     <span class="pm-sub">
-      <small class="ui-ellipsis" :title="row.note || row.model.provider_name" x-text="row.note || row.model.provider_name"></small>
+      <small class="ui-ellipsis" :title="`${row.sub} · ${row.model.provider_name}`" x-text="row.sub"></small>
       <span class="pm-default" x-show="row.model.is_default">Default</span>
     </span>
   </span>

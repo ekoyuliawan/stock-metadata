@@ -237,3 +237,45 @@ test('an error in the Manage dialog is shown inside it, not as a toast behind it
   assert.equal(app.actionError, 'Model is locked');
   assert.equal(toasts.length, 0);
 });
+
+test('a Model that cannot read photos says so and keeps its number for Text Concepts', () => {
+  const data = boot();
+  data.models = [model('a', 10), model('b', 20, { supports_vision: false })];
+  const { app } = load(data);
+  assert.deepEqual(plain(column(app, 'flash').ranked.map((r) => [r.rank, r.sub, Boolean(r.warn)])), [
+    [1, 'Provider p1', false], [2, 'Text only, skipped for photos', true],
+  ]);
+});
+
+test('when saving and reloading both fail, the unsaved priorities are taken back', async () => {
+  const { app } = load();
+  const request = async () => { throw new Error('Offline'); };
+  app.apiUpdateModel = request;
+  app.apiReloadModels = request;
+  await app.move(column(app, 'flash').ranked[1], -1);
+  assert.equal(app.orderError, 'Offline. Reload the page to see the saved order.');
+  assert.deepEqual(plain(app.models.map((m) => [m.id, m.fallback_priority])), [
+    ['c', 30], ['a', 1], ['b', 2], ['d', 3], ['e', 4], ['f', 5],
+  ]);
+});
+
+test('arrow keys move the focus to the other tab', () => {
+  const { app } = load();
+  let focused = 0;
+  const list = { querySelector: () => ({ focus: () => { focused += 1; } }) };
+  const event = { key: 'ArrowRight', currentTarget: list, preventDefault() {} };
+  const queue = [];
+  app.$nextTick = (fn) => queue.push(fn);
+  app.onTabKeydown(event);
+  event.currentTarget = null; // the browser clears it after dispatch
+  queue.forEach((fn) => fn());
+  assert.equal(app.tab, 'providers');
+  assert.equal(focused, 1);
+});
+
+test('the next action clears the error in the Manage dialog', async () => {
+  const { app } = load();
+  app.actionError = 'Model is locked';
+  await app.setActive(app.models[0], false);
+  assert.equal(app.actionError, '');
+});

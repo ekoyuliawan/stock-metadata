@@ -18,7 +18,10 @@
       let note = '';
       if (!model.is_active || !provider?.is_active) note = 'Switched off';
       else if (!provider.keys.some((k) => k.is_active)) note = 'Skipped, no API key';
-      return { model, provider, note, rank: null };
+      // A photo never goes to a Model that cannot read it; a Text Concept still does.
+      const textOnly = !note && !model.supports_vision;
+      const sub = note || (textOnly ? 'Text only, skipped for photos' : provider.name);
+      return { model, provider, note, sub, warn: Boolean(note) || textOnly, rank: null };
     };
     return TIERS.map(([tier, name]) => {
       const rows = models.filter((m) => m.tier === tier).map(row).sort(serverOrder);
@@ -71,9 +74,11 @@
       onTabKeydown(event) {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
         event.preventDefault();
+        // Gone from the event by the next tick.
+        const list = event.currentTarget;
         const next = { Home: 'order', End: 'providers' }[event.key] || (this.tab === 'order' ? 'providers' : 'order');
         this.setTab(next);
-        this.$nextTick(() => event.currentTarget?.querySelector('[aria-selected="true"]')?.focus());
+        this.$nextTick(() => list?.querySelector('[aria-selected="true"]')?.focus());
       },
 
       // ---- backup order ------------------------------------------------------
@@ -124,15 +129,19 @@
           this.orderError = '';
           this.orderNews = `${label} is now number ${at + direction + 1}`;
           // The list moves at once; the server catches up.
+          const before = changes.map(({ model }) => model.fallback_priority);
+          let saved = 0;
           changes.forEach(({ model, priority }) => { model.fallback_priority = priority; });
           this.keepFocus(button, id, direction);
           try {
             for (const { model, priority } of changes) {
               await this.apiUpdateModel(model.id, { fallback_priority: priority });
+              saved += 1;
             }
           } catch (e) {
             this.orderNews = '';
             this.orderError = e.message || 'Request failed';
+            changes.slice(saved).forEach(({ model }, i) => { model.fallback_priority = before[saved + i]; });
             try {
               await this.apiReloadModels();
             } catch {
@@ -203,6 +212,10 @@
         this.openMenu = '';
         this.inlineKey = '';
         this.actionError = '';
+      },
+      withBusy(key, fn) {
+        this.actionError = '';
+        return core.withBusy.call(this, key, fn);
       },
       /* Inside the dialog a toast would sit behind it. */
       fail(e) {
