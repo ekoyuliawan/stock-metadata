@@ -20,6 +20,7 @@
 - Run checks only through `scripts/check.py`, which prints one line per passing step and the end of the output for a failing one. Do not pipe it through `grep`, `sed` or `tail`; put `--full` before the command when you need everything.
   - Before committing and before a PR (ruff, mypy, JS tests): `.venv\Scripts\python.exe scripts/check.py fast`, plus the related tests below. CI runs the full suite on every PR.
   - Everything at once, when a change reaches most of the suite: `.venv\Scripts\python.exe scripts/check.py`
+  - Screenshots with demo data (desktop and phone, dark and light; needs Playwright for Node, so a cloud thread): `.venv/bin/python scripts/check.py shots / /history --worst`. It fails on an element sticking out on the right or a page error.
   - Related tests: `.venv\Scripts\python.exe scripts/check.py test tests/test_x.py -k name`
   - Flaky test: `.venv\Scripts\python.exe scripts/check.py repeat 20 tests/test_x.py -k name`
   - Migrations or race conditions on PostgreSQL 18 (needs Docker running): `.venv\Scripts\python.exe scripts/check.py postgres tests`
