@@ -4,53 +4,38 @@ Panduan lengkap men-deploy **AIdoforyou Stock Metadata** dari lingkungan lokal k
 
 ---
 
-## 1. Transfer File Bersih ke Server
+## 1. Buat Rilis dan Transfer ke Server
 
-Jalankan dari mesin lokal (atau pull dari Git) agar hanya file runtime yang terkirim ke `/opt/stock-metadata`. `uv.lock` dan `requirements-uv.txt` wajib ikut, karena image dibangun dari versi yang tercatat di sana:
+Rilis selalu dibuat dengan `git archive` dari commit di `main`, **tidak pernah dari folder kerja**, supaya isi rilis selalu sama dengan tag-nya. Tag berformat `YYYYMMDD-<commit pendek>`.
 
-### Opsi A — `tar` + `scp` (cocok dari Windows PowerShell / macOS / Linux)
-Dari folder root repositori (`aidoforyou-stock-metadata-2`):
-```bash
-tar --exclude='.venv' \
-    --exclude='__pycache__' \
-    --exclude='*.pyc' \
-    --exclude='*.egg-info' \
-    --exclude='.mypy_cache' \
-    --exclude='.pytest_cache' \
-    --exclude='.ruff_cache' \
-    --exclude='metadata.db*' \
-    --exclude='*.db*' \
-    --exclude='.env' \
-    --exclude='tests' \
-    --exclude='.agents' \
-    --exclude='docs' \
-    --exclude='AGENTS.md' \
-    --exclude='CLAUDE.md' \
-    --exclude='styles' \
-    --exclude='.git' \
-    --exclude='stock-metadata-release.tar.gz' \
-    -czf stock-metadata-release.tar.gz .
+Jalankan dari folder repositori di mesin lokal.
 
-scp stock-metadata-release.tar.gz root@YOUR_SERVER_IP:/tmp/
+PowerShell (Windows):
+```powershell
+git fetch origin main
+$TAG = "$(Get-Date -Format yyyyMMdd)-$(git rev-parse --short origin/main)"
+git -c core.autocrlf=false archive --format=tar.gz -o "stock-metadata-$TAG.tar.gz" origin/main -- . ':(exclude)tests' ':(exclude)docs' ':(exclude).agents' ':(exclude).claude' ':(exclude)AGENTS.md' ':(exclude)CLAUDE.md' ':(exclude)styles'
+scp "stock-metadata-$TAG.tar.gz" root@YOUR_SERVER_IP:/tmp/
+echo $TAG
 ```
-Di server AlmaLinux 10.3:
+
+Bash (Linux / macOS):
+```bash
+git fetch origin main
+TAG="$(date +%Y%m%d)-$(git rev-parse --short origin/main)"
+git -c core.autocrlf=false archive --format=tar.gz -o "stock-metadata-$TAG.tar.gz" origin/main -- . ':(exclude)tests' ':(exclude)docs' ':(exclude).agents' ':(exclude).claude' ':(exclude)AGENTS.md' ':(exclude)CLAUDE.md' ':(exclude)styles'
+scp "stock-metadata-$TAG.tar.gz" root@YOUR_SERVER_IP:/tmp/
+echo "$TAG"
+```
+
+Di server (ganti `<TAG>` dengan tag di atas):
 ```bash
 mkdir -p /opt/stock-metadata
-tar -xzf /tmp/stock-metadata-release.tar.gz -C /opt/stock-metadata
-rm -f /tmp/stock-metadata-release.tar.gz
 cd /opt/stock-metadata
-```
-
-### Opsi B — `rsync` (Linux / macOS / WSL)
-```bash
-rsync -avz --delete \
-  --exclude='.venv/' --exclude='__pycache__/' --exclude='*.pyc' \
-  --exclude='*.egg-info/' --exclude='.mypy_cache/' --exclude='.pytest_cache/' \
-  --exclude='.ruff_cache/' --exclude='metadata.db*' --exclude='*.db*' --exclude='.env' \
-  --exclude='tests/' --exclude='.agents/' --exclude='docs/' \
-  --exclude='AGENTS.md' --exclude='CLAUDE.md' --exclude='styles/' \
-  --exclude='.git/' --exclude='stock-metadata-release.tar.gz' \
-  ./ root@YOUR_SERVER_IP:/opt/stock-metadata/
+# Buang kode lama dulu, supaya file yang sudah dihapus tidak ikut masuk ke image baru.
+rm -rf app alembic
+tar -xzf /tmp/stock-metadata-<TAG>.tar.gz
+rm -f /tmp/stock-metadata-<TAG>.tar.gz
 ```
 
 ---
@@ -70,6 +55,8 @@ openssl rand -hex 24   # pakai untuk POSTGRES_PASSWORD & REDIS_PASSWORD
 2. Pastikan nilai penting di `.env` produksi:
 ```dotenv
 APP_ENV=production
+# Versi rilis dari bagian 1, format YYYYMMDD-<commit pendek>. Wajib diisi.
+IMAGE_TAG=<TAG>
 APP_URL=https://metadata.aidoforyou.com
 LOG_LEVEL=INFO
 SEED_ON_STARTUP=true
@@ -112,7 +99,7 @@ SMTP_FROM=no-reply@aidoforyou.com
    - Biarkan `ALLOW_REGISTRATION_WITHOUT_TURNSTILE` tidak diisi atau `false`. Nilai `true` hanya untuk pemeriksaan otomatis tanpa kunci.
 
 > **Catatan Shared `tmpfs` Ephemeral Transit:**
-> - Tidak ada bucket S3/R2 pihak ketiga: `app`, `worker`, dan `scheduler` berbagi volume RAM `transit_media` (`tmpfs` `256m,mode=1777`) di `/var/tmp/stock-metadata-transit`.
+> - Tidak ada bucket S3/R2 pihak ketiga: `stock-metadata-web`, `worker`, dan `scheduler` berbagi volume RAM `transit_media` (`tmpfs` `256m,mode=1777`) di `/var/tmp/stock-metadata-transit`.
 > - Hanya temporary preview terkompresi (<= 5 MB default, batas keras 10 MB) yang dikirim ke server; preview milik Item yang gagal otomatis kadaluarsa dalam 30 menit (`1800s`) dan dibersihkan cron GC.
 
 ---
@@ -121,17 +108,19 @@ SMTP_FROM=no-reply@aidoforyou.com
 
 ```bash
 cd /opt/stock-metadata
-docker compose -f docker-compose.prod.yml up -d --build
+docker compose -f docker-compose.prod.yml build migrate
+docker compose -f docker-compose.prod.yml up -d
 ```
+`build migrate` membuat image `stock-metadata:<IMAGE_TAG>` yang dipakai keempat layanan. Tanpa `IMAGE_TAG` di `.env`, Compose menolak berjalan.
 
 Verifikasi seluruh container dan healthcheck:
 ```bash
 docker compose -f docker-compose.prod.yml ps
-docker compose -f docker-compose.prod.yml logs -n 40 migrate app worker scheduler
+docker compose -f docker-compose.prod.yml logs -n 40 migrate stock-metadata-web worker scheduler
 curl -fsS http://127.0.0.1:8000/healthz
 curl -fsS http://127.0.0.1:8000/readyz
 ```
-`app` harus tampil `healthy`. `worker` dan `scheduler` tidak punya healthcheck (keduanya tidak melayani HTTP), jadi cukup tampil `Up`; periksa log-nya bila ragu.
+`stock-metadata-web` harus tampil `healthy`. `worker` dan `scheduler` tidak punya healthcheck (keduanya tidak melayani HTTP), jadi cukup tampil `Up`; periksa log-nya bila ragu.
 
 Target output `/readyz`: `{"status":"ready","db":true,"storage":true,"redis":true}`.
 
@@ -140,6 +129,8 @@ Target output `/readyz`: `{"status":"ready","db":true,"storage":true,"redis":tru
 ---
 
 ## 4. Konfigurasi Nginx + SELinux + TLS (AlmaLinux 10.3)
+
+> **Peringatan:** langkah di bagian ini hanya untuk server yang port 80 dan 443-nya belum dipakai apa pun. Di server yang sudah punya reverse proxy untuk situs lain, **jangan** memasang Nginx kedua atau menjalankan `certbot --nginx`, karena bisa merusak situs tersebut. Panduan untuk memakai proxy bersama menyusul di [issue #74](https://github.com/ekoyuliawan/stock-metadata/issues/74).
 
 1. Izinkan Nginx terhubung ke `127.0.0.1:8000` (SELinux) dan buka port HTTP/HTTPS:
 ```bash
@@ -192,13 +183,39 @@ sudo certbot --nginx -d metadata.aidoforyou.com
 ## 5. Update Rilis, Backup & Restore PostgreSQL
 
 ### Update Aplikasi (Zero Manual Migration)
-Setelah mentransfer kode terbaru ke `/opt/stock-metadata`:
+1. Backup database dulu (perintahnya di bawah, *Backup & Restore*) dan catat `IMAGE_TAG` yang sedang dipakai. Keduanya dibutuhkan untuk kembali ke versi lama.
+2. Buat dan transfer rilis baru seperti di bagian 1.
+3. Ganti `IMAGE_TAG` di `.env` dengan tag baru **sebelum** build, supaya image lama tidak tertimpa.
+4. Build dan jalankan:
 ```bash
 cd /opt/stock-metadata
-docker compose -f docker-compose.prod.yml up -d --build
-docker compose -f docker-compose.prod.yml logs -n 30 migrate app worker scheduler
+docker compose -f docker-compose.prod.yml build migrate
+docker compose -f docker-compose.prod.yml up -d --remove-orphans
+docker compose -f docker-compose.prod.yml logs -n 30 migrate stock-metadata-web worker scheduler
 ```
-Service `migrate` akan otomatis menjalankan `alembic upgrade head` terlebih dahulu sebelum `app`, `worker`, dan `scheduler` restart.
+Service `migrate` akan otomatis menjalankan `alembic upgrade head` terlebih dahulu sebelum `stock-metadata-web`, `worker`, dan `scheduler` restart. `--remove-orphans` membuang container lama bernama `app`, yang masih memegang port 8000 bila server berasal dari versi sebelumnya.
+
+### Kembali ke Versi Sebelumnya
+Isi `IMAGE_TAG` di `.env` dengan tag lama, lalu jalankan **tanpa build** (`--no-build` mencegah kode baru dibangun dengan tag lama):
+```bash
+docker compose -f docker-compose.prod.yml up -d --no-build
+```
+**Kalau versi yang lebih baru membawa migrasi, cara di atas gagal:** image lama tidak mengenal revisi database yang baru, sehingga `migrate` berhenti dengan error. Restore dulu backup yang dibuat sebelum update, ke database yang dibuat ulang. Data yang masuk setelah backup itu akan hilang.
+```bash
+docker compose -f docker-compose.prod.yml stop stock-metadata-web worker scheduler
+docker compose -f docker-compose.prod.yml exec -T postgres dropdb -U metadata --force metadata
+docker compose -f docker-compose.prod.yml exec -T postgres createdb -U metadata metadata
+docker compose -f docker-compose.prod.yml exec -T postgres \
+  pg_restore -U metadata -d metadata --no-owner < backup_metadata_YYYY-MM-DD_HHMM.dump
+docker compose -f docker-compose.prod.yml up -d --no-build
+```
+
+### Membersihkan Image Lama
+Simpan tiga image terakhir dan hapus yang lebih lama:
+```bash
+docker images stock-metadata
+docker image rm stock-metadata:<TAG-LAMA>
+```
 
 ### Migrasi Volume PostgreSQL 16 → PostgreSQL 18
 Mulai PostgreSQL 18, `PGDATA` berpindah ke `/var/lib/postgresql/18/docker` dengan mount volume Docker pada `/var/lib/postgresql` (bukan `/var/lib/postgresql/data`). Jika meng-upgrade server yang sudah berjalan di PostgreSQL 16:
@@ -216,8 +233,9 @@ docker compose -f docker-compose.prod.yml up -d postgres
 docker compose -f docker-compose.prod.yml exec -T postgres \
   pg_restore -U metadata -d metadata --clean --if-exists --no-owner < backup_pg16.dump
 
-# 4. Jalankan seluruh layanan (migrate, app, worker, scheduler)
-docker compose -f docker-compose.prod.yml up -d --build
+# 4. Jalankan seluruh layanan (migrate, stock-metadata-web, worker, scheduler)
+docker compose -f docker-compose.prod.yml build migrate
+docker compose -f docker-compose.prod.yml up -d
 ```
 
 ### Backup & Restore PostgreSQL 18

@@ -23,7 +23,7 @@ from server_check.fake_provider import METADATA, MODEL_ID, PORT
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPOSE_FILES = ["docker-compose.prod.yml", "scripts/server_check/compose.override.yml"]
-LOG_SERVICES = ["migrate", "app", "worker", "scheduler"]
+LOG_SERVICES = ["migrate", "stock-metadata-web", "worker", "scheduler"]
 TAIL_LINES = 80
 TRANSIT_DIR = "/var/tmp/stock-metadata-transit"
 TRIAL_CREDITS = 20
@@ -86,6 +86,8 @@ class Stack:
             "BOOTSTRAP_ADMIN_USERNAME": "admin",
             "BOOTSTRAP_ADMIN_PASSWORD": secrets.token_hex(16),
             "SERVER_CHECK_PROVIDER_KEY": secrets.token_hex(16),
+            # The override replaces the image, but Compose fills in each file's variables before it merges them.
+            "IMAGE_TAG": "server-check",
         }
         self.env_file = work_dir / "server-check.env"
         self.env_file.write_text("".join(f"{k}={v}\n" for k, v in self.settings.items()), encoding="utf-8")
@@ -172,7 +174,8 @@ class ServerCheck:
 
     def transit_files(self) -> list[str]:
         # The readiness probe writes and removes `.probe_*` files.
-        found = self.stack.compose("exec", "-T", "app", "find", TRANSIT_DIR, "-type", "f", "!", "-name", ".probe_*")
+        find = ["find", TRANSIT_DIR, "-type", "f", "!", "-name", ".probe_*"]
+        found = self.stack.compose("exec", "-T", "stock-metadata-web", *find)
         return found.splitlines()
 
     def start(self) -> None:
@@ -180,7 +183,7 @@ class ServerCheck:
         self.stack.compose("up", "-d", show=True)
         exit_code = self.stack.container_state("migrate", "{{.State.ExitCode}}")
         expect(exit_code == "0", f"migrate exited with {exit_code}")
-        self.base_url = f"http://{self.stack.compose('port', 'app', '8000').splitlines()[-1]}"
+        self.base_url = f"http://{self.stack.compose('port', 'stock-metadata-web', '8000').splitlines()[-1]}"
 
         def ready() -> bool:
             try:
@@ -279,7 +282,7 @@ class ServerCheck:
 
     def container_health(self) -> None:
         # A health check that does not fit the service leaves it "unhealthy" after about two minutes.
-        for service, expected in (("app", "healthy"), ("worker", "none"), ("scheduler", "none")):
+        for service, expected in (("stock-metadata-web", "healthy"), ("worker", "none"), ("scheduler", "none")):
             self.expect_health(service, expected)
 
     def expect_health(self, service: str, expected: str) -> None:
@@ -292,7 +295,7 @@ class ServerCheck:
 
     def clean_run(self) -> None:
         # A running container is not enough: `taskiq worker` restarts dead child processes by itself.
-        for service in ("app", "worker", "scheduler"):
+        for service in ("stock-metadata-web", "worker", "scheduler"):
             state = self.stack.container_state(service, "{{.State.Status}} {{.RestartCount}}")
             expect(state == "running 0", f"{service} is '{state}' (status, restarts), not 'running 0'")
         worker_log = self.stack.compose("logs", "--no-color", "worker")
@@ -301,6 +304,16 @@ class ServerCheck:
         rows = self.call("/api/v1/admin/logs?limit=500", token=self.admin_token)["items"]
         failed = [row["message"] for row in rows if row["message"].startswith("Periodic sweep failed")]
         expect(not failed, f"the Admin log has {failed}")
+
+    def memory_limits(self) -> None:
+        # The server also hosts other sites, so no container may take all of its memory.
+        for service in self.stack.compose("config", "--services").splitlines():
+            if service == "fake-provider":  # Only part of this check, not of the deployment.
+                continue
+            state = self.stack.container_state(service, "{{.HostConfig.Memory}} {{.State.OOMKilled}}")
+            limit, oom_killed = state.split()
+            expect(int(limit) > 0, f"{service} has no memory limit")
+            expect(oom_killed == "false", f"{service} ran out of memory")
 
     def run_steps(self) -> bool:
         steps = [
@@ -314,6 +327,7 @@ class ServerCheck:
             ("scheduler sends a task and the worker finishes it", self.scheduler),
             ("container health", self.container_health),
             ("clean run: no restarts or failed sweeps", self.clean_run),
+            ("memory limits, and no container out of memory", self.memory_limits),
         ]
         for name, step in steps:
             started = time.monotonic()

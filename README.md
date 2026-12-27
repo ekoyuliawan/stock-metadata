@@ -26,7 +26,7 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-Media transit runs inside the shared local `transit_media` volume (`tmpfs` `256m,mode=1777` in `docker-compose.prod.yml`) mounted at `/var/tmp/stock-metadata-transit` across `app`, `worker`, and `scheduler` — no external S3 or Cloudflare R2 bucket is required.
+Media transit runs inside the shared local `transit_media` volume (`tmpfs` `256m,mode=1777` in `docker-compose.prod.yml`) mounted at `/var/tmp/stock-metadata-transit` across `stock-metadata-web`, `worker`, and `scheduler` — no external S3 or Cloudflare R2 bucket is required.
 
 ## 9Router & Self-Hosted Gateways
 Users can connect **9Router** (`http://localhost:20128/v1` or public gateway URL) in **API Connections (BYOK)**, test connectivity, auto-discover models, and set a custom Peak RPM. For local self-hosted 9Router behind private IPs, set `ALLOW_PRIVATE_BYOK_URLS=true`.

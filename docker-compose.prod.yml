@@ -1,5 +1,6 @@
 services:
   postgres:
+    mem_limit: 512m
     image: postgres:18-alpine
     restart: unless-stopped
     environment:
@@ -20,6 +21,7 @@ services:
         max-file: "3"
 
   redis:
+    mem_limit: 256m
     image: redis:8-alpine
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}"]
@@ -39,8 +41,9 @@ services:
         max-file: "3"
 
   migrate:
+    mem_limit: 512m
     build: .
-    image: stock-metadata:prod
+    image: stock-metadata:${IMAGE_TAG:?Set IMAGE_TAG in .env}
     restart: "no"
     command: ["alembic", "upgrade", "head"]
     env_file: .env
@@ -52,8 +55,11 @@ services:
       postgres:
         condition: service_healthy
 
-  app:
-    image: stock-metadata:prod
+  # Not `app`: on a shared Docker network, another project's `app` would answer to the same name.
+  stock-metadata-web:
+    # Includes the Transit tmpfs (up to 256 MB), counted against the container that writes the files.
+    mem_limit: 768m
+    image: stock-metadata:${IMAGE_TAG:?Set IMAGE_TAG in .env}
     restart: unless-stopped
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips=*"]
     env_file: .env
@@ -88,7 +94,8 @@ services:
         max-file: "5"
 
   worker:
-    image: stock-metadata:prod
+    mem_limit: 768m
+    image: stock-metadata:${IMAGE_TAG:?Set IMAGE_TAG in .env}
     restart: unless-stopped
     command: ["taskiq", "worker", "app.worker.main:broker", "--workers", "1", "--max-async-tasks", "50"]
     # The image health check asks the web server, which this service does not run.
@@ -118,7 +125,8 @@ services:
         max-file: "5"
 
   scheduler:
-    image: stock-metadata:prod
+    mem_limit: 256m
+    image: stock-metadata:${IMAGE_TAG:?Set IMAGE_TAG in .env}
     restart: unless-stopped
     command: ["taskiq", "scheduler", "app.worker.main:scheduler"]
     # The image health check asks the web server, which this service does not run.
