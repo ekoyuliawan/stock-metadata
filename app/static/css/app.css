@@ -2,47 +2,48 @@
 @layer theme, base, components, utilities;
 
 @layer base {
+/* The variables of the old pages, pointed at the K2 tokens of ui.css, which switch with the theme. */
 :root {
   color-scheme: light dark;
 
-  --font-sans: 'Plus Jakarta Sans', 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-sans: var(--sans);
+  --font-mono: var(--mono);
 
-  /* Light Mode (Crisp Off-White) */
-  --bg-canvas: #FAFAFA;
-  --bg-surface: #FFFFFF;
-  --bg-elevated: #F4F4F5;
-  --bg-subtle: #E4E4E7;
+  --bg-canvas: var(--bg);
+  --bg-surface: var(--pan);
+  --bg-elevated: var(--el);
+  --bg-subtle: var(--hov);
 
-  --border-subtle: rgba(0, 0, 0, 0.08);
-  --border-default: rgba(0, 0, 0, 0.13);
-  --border-strong: rgba(0, 0, 0, 0.22);
+  --border-subtle: var(--ln);
+  --border-default: var(--ln);
+  --border-strong: var(--bd);
 
-  --text-primary: #09090B;
-  --text-secondary: #52525B;
-  --text-muted: #62626D;
+  --text-primary: var(--tx);
+  --text-secondary: var(--mu);
+  --text-muted: var(--mu);
 
-  --accent: #4F46E5;
-  --accent-hover: #4338CA;
-  --accent-soft: rgba(79, 70, 229, 0.10);
-  --accent-text: #4338CA;
-  --accent-fg: #FFFFFF;
+  /* --accent is a background with --accent-fg on it; for lines and text use --fo and --accent-text. */
+  --accent: var(--ac);
+  --accent-hover: var(--ac-hov);
+  --accent-soft: color-mix(in srgb, var(--fo) 14%, transparent);
+  --accent-text: var(--fo);
+  --accent-fg: var(--ona);
 
-  --status-success: #10B981;
-  --status-success-soft: rgba(16, 185, 129, 0.12);
-  --status-success-text: #047857;
-  --status-warning: #F59E0B;
-  --status-warning-soft: rgba(245, 158, 11, 0.14);
-  --status-warning-text: #92400E;
-  --status-danger: #EF4444;
-  --status-danger-soft: rgba(239, 68, 68, 0.12);
-  --status-danger-text: #B91C1C;
+  --status-success: var(--gr);
+  --status-success-soft: color-mix(in srgb, var(--gr) 13%, transparent);
+  --status-success-text: var(--gr);
+  --status-warning: var(--am);
+  --status-warning-soft: color-mix(in srgb, var(--am) 13%, transparent);
+  --status-warning-text: color-mix(in srgb, var(--am) 85%, var(--tx));
+  --status-danger: var(--red);
+  --status-danger-soft: color-mix(in srgb, var(--red) 12%, transparent);
+  --status-danger-text: var(--red);
 
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 16px -6px rgba(0, 0, 0, 0.06);
-  --focus-ring: 0 0 0 3px rgba(79, 70, 229, 0.22);
+  --shadow-card: 0 0 0 0 transparent;
+  --focus-ring: 0 0 0 2px var(--fo);
 
-  --scrollbar-thumb: #A1A1AA;
-  --scrollbar-track: #F4F4F5;
+  --scrollbar-thumb: var(--bd);
+  --scrollbar-track: var(--bg);
 
   &:has(> head > meta[name="color-scheme"][content="dark"]) {
     color-scheme: dark;
@@ -50,59 +51,6 @@
   &:has(> head > meta[name="color-scheme"][content="light"]) {
     color-scheme: light;
   }
-}
-
-html.dark {
-  /* Dark Mode (True Neutral Charcoal / Zinc) */
-  --bg-canvas: #09090B;
-  --bg-surface: #111113;
-  --bg-elevated: #18181B;
-  --bg-subtle: #1F1F23;
-
-  --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-default: rgba(255, 255, 255, 0.13);
-  --border-strong: rgba(255, 255, 255, 0.22);
-
-  --text-primary: #FAFAFA;
-  --text-secondary: #A1A1AA;
-  --text-muted: #8E8E98;
-
-  --accent: #4F46E5;
-  --accent-hover: #5B52EC;
-  --accent-soft: rgba(99, 102, 241, 0.16);
-  --accent-text: #A5B4FC;
-  --accent-fg: #FFFFFF;
-
-  --status-success: #10B981;
-  --status-success-soft: rgba(16, 185, 129, 0.14);
-  --status-success-text: #34D399;
-  --status-warning: #F59E0B;
-  --status-warning-soft: rgba(245, 158, 11, 0.15);
-  --status-warning-text: #FBBF24;
-  --status-danger: #EF4444;
-  --status-danger-soft: rgba(239, 68, 68, 0.14);
-  --status-danger-text: #F87171;
-
-  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 10px 28px -14px rgba(0, 0, 0, 0.7);
-  --focus-ring: 0 0 0 3px rgba(99, 102, 241, 0.28);
-
-  --scrollbar-thumb: #3F3F46;
-  --scrollbar-track: #111113;
-}
-
-/* Base & Scrollbars */
-html {
-  scrollbar-width: thin;
-  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
-}
-
-html body {
-  background-color: var(--bg-canvas);
-  color: var(--text-primary);
-  font-family: var(--font-sans);
-  font-size: 14px;
-  line-height: 1.55;
-  accent-color: var(--accent);
 }
 
 .ds-scroll {
@@ -129,10 +77,6 @@ html body {
   .ds-scroll::-webkit-scrollbar-track {
     background: var(--scrollbar-track);
   }
-}
-
-[x-cloak] {
-  display: none !important;
 }
 }
 
@@ -196,53 +140,6 @@ html body {
   border-top: 1px solid var(--border-subtle);
 }
 
-/* Shell Chrome */
-.ds-sidebar {
-  background-color: var(--bg-surface);
-  border-right: 1px solid var(--border-subtle);
-}
-
-.ds-topbar {
-  background-color: color-mix(in srgb, var(--bg-surface) 88%, transparent);
-  backdrop-filter: blur(12px);
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.ds-nav-link {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--text-secondary);
-  transition: background-color 140ms ease, color 140ms ease;
-}
-
-.ds-nav-link:hover {
-  background-color: var(--bg-elevated);
-  color: var(--text-primary);
-}
-
-.ds-nav-link.is-active {
-  background-color: var(--accent-soft);
-  color: var(--accent-text);
-  font-weight: 600;
-}
-
-.ds-nav-link.is-active::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 7px;
-  bottom: 7px;
-  width: 3px;
-  border-radius: 9999px;
-  background-color: var(--accent);
-}
-
 /* Form Controls */
 .ds-field {
   display: flex;
@@ -299,7 +196,7 @@ html body {
 .ds-select:focus,
 .ds-textarea:focus {
   outline: none;
-  border-color: var(--accent);
+  border-color: var(--fo);
   box-shadow: var(--focus-ring);
 }
 
@@ -435,7 +332,7 @@ html body {
 }
 
 .ds-option-card.is-selected {
-  border-color: var(--accent);
+  border-color: var(--fo);
   background-color: var(--accent-soft);
 }
 
@@ -542,7 +439,7 @@ html body {
   background-color: var(--bg-surface);
 }
 
-/* Native Top-Layer Dialogs & Navigation Drawer */
+/* Native Top-Layer Dialogs */
 dialog:modal {
   overscroll-behavior: contain;
 }
@@ -566,8 +463,7 @@ dialog[open]::backdrop {
   }
 }
 
-dialog.ds-dialog,
-dialog.ds-drawer-dialog {
+dialog.ds-dialog {
   opacity: 0;
   transition-property: opacity, transform, display, overlay;
   transition-duration: 0.2s;
@@ -597,36 +493,12 @@ dialog.ds-dialog.ds-dialog-lg {
   max-width: min(780px, calc(100vw - 2rem));
 }
 
-dialog.ds-dialog.ds-cmd-dialog {
-  margin: min(12vh, 96px) auto auto;
-  max-width: min(560px, calc(100vw - 2rem));
-}
-
-dialog.ds-drawer-dialog {
-  inset: 0 auto 0 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-right: 1px solid var(--border-subtle);
-  max-width: none;
-  max-height: none;
-  width: min(19rem, 85vw);
-  height: 100dvh;
-  background-color: var(--bg-surface);
-  color: var(--text-primary);
-
-  @media (prefers-reduced-motion: no-preference) {
-    transform: translateX(-100%);
-  }
-}
-
-dialog.ds-dialog[open],
-dialog.ds-drawer-dialog[open] {
+dialog.ds-dialog[open] {
   display: flex;
   flex-direction: column;
 }
 
-:is(dialog.ds-dialog[open], dialog.ds-drawer-dialog[open]):where(:not([data-closing])) {
+dialog.ds-dialog[open]:where(:not([data-closing])) {
   opacity: 1;
 
   @starting-style {
@@ -644,19 +516,8 @@ dialog.ds-dialog[open]:where(:not([data-closing])) {
   }
 }
 
-dialog.ds-drawer-dialog[open]:where(:not([data-closing])) {
-  @media (prefers-reduced-motion: no-preference) {
-    transform: translateX(0);
-
-    @starting-style {
-      transform: translateX(-100%);
-    }
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   dialog.ds-dialog,
-  dialog.ds-drawer-dialog,
   dialog::backdrop {
     transition-duration: 0.1s;
   }
@@ -741,7 +602,7 @@ dialog.ds-drawer-dialog[open]:where(:not([data-closing])) {
 }
 
 .ds-dropzone:focus-visible {
-  border-color: var(--accent);
+  border-color: var(--fo);
 }
 
 /* Loading Spinner, Dirty Tracking & Chip Actions */
@@ -822,13 +683,13 @@ dialog.ds-drawer-dialog[open]:where(:not([data-closing])) {
 
 /* Accessible Switch Control (native switch attribute + cross-browser fallback) */
 input[type="checkbox"][switch].ds-switch {
-  accent-color: var(--accent);
+  accent-color: var(--on);
   margin: 0;
   cursor: pointer;
 }
 
 input[type="checkbox"][switch].ds-switch:focus-visible {
-  outline: 3px solid var(--accent);
+  outline: 3px solid var(--fo);
   outline-offset: 3px;
 }
 
@@ -859,8 +720,8 @@ html.no-native-switch input[type="checkbox"][switch].ds-switch::after {
 }
 
 html.no-native-switch input[type="checkbox"][switch].ds-switch:checked {
-  background-color: var(--accent);
-  border-color: var(--accent);
+  background-color: var(--on);
+  border-color: var(--on);
 }
 
 html.no-native-switch input[type="checkbox"][switch].ds-switch:checked::after {
@@ -1033,7 +894,7 @@ input[type="checkbox"][switch].ds-switch:disabled {
 
 .ds-model-chip:hover {
   background-color: var(--accent-soft);
-  border-color: var(--accent);
+  border-color: var(--fo);
   color: var(--accent-text);
 }
 
@@ -1061,40 +922,9 @@ input[type="checkbox"][switch].ds-switch:disabled {
   color: var(--status-success-text);
 }
 
-.ds-cmd-item {
-  width: 100%;
-  min-height: 44px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 14px;
-  border-radius: 10px;
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--text-primary);
-  background: transparent;
-  border: 1px solid transparent;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease;
-}
-
-.ds-cmd-item:hover,
-.ds-cmd-item.is-active {
-  background-color: var(--accent-soft);
-  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
-  color: var(--text-primary);
-}
-
-.ds-cmd-item:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
-
 .ds-sticky-bar {
   position: fixed;
-  bottom: 16px;
+  bottom: calc(var(--bar-h) + 16px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 45;
@@ -1109,6 +939,11 @@ input[type="checkbox"][switch].ds-switch:disabled {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+
+/* Toasts move up while the save bar is showing, so they never cover its button. */
+body:has(.ds-sticky-bar:not([style*="display: none"])) .ui-toasts {
+  bottom: calc(var(--bar-h) + 144px);
 }
 
 @media (max-width: 767px), (pointer: coarse) {
@@ -1149,8 +984,7 @@ input[type="checkbox"][switch].ds-switch:disabled {
   .ds-badge {
     border: 1px solid CanvasText;
   }
-  .ds-option-card.is-selected,
-  .ds-nav-link.is-active {
+  .ds-option-card.is-selected {
     outline: 2px solid Highlight;
   }
 }

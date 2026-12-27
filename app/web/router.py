@@ -1,5 +1,6 @@
 """Server-driven Web UI routes (Jinja2 + Alpine)."""
 
+import hashlib
 from pathlib import Path
 from typing import Any
 
@@ -14,8 +15,23 @@ from app.models import User
 from app.models.enums import UserRole
 from app.services import web_context_service
 
-ASSET_VERSION = "20261227r2"
-TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
+APP_DIR = Path(__file__).resolve().parent.parent
+STATIC_DIR = APP_DIR / "static"
+TEMPLATES_DIR = APP_DIR / "templates"
+
+
+def asset_version(static_dir: Path) -> str:
+    """A short hash of the names and contents of the static files, for their addresses."""
+    digest = hashlib.sha256()
+    for path in sorted(static_dir.rglob("*")):
+        if path.is_file():
+            content = path.read_bytes()
+            digest.update(f"{path.relative_to(static_dir).as_posix()}:{len(content)}:".encode())
+            digest.update(content)
+    return digest.hexdigest()[:10]
+
+
+ASSET_VERSION = asset_version(STATIC_DIR)
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 templates.env.filters["ui_label"] = format_ui_label
 templates.env.globals["UI_LABELS"] = UI_LABELS

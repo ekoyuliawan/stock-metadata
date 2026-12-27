@@ -92,16 +92,14 @@ function createWorkspaceHarness({ boot = {}, apiFetchImpl = null } = {}) {
       formatLabel(_g, v) {
         return String(v || '');
       },
+      showCreditBalance(balance) {
+        headerEl.textContent = balance;
+      },
     },
   };
 
   const sandbox = {
     window: windowObj,
-    document: {
-      getElementById(id) {
-        return id === 'header-credit-balance' ? headerEl : null;
-      },
-    },
     sessionStorage: {
       getItem() {
         return '';

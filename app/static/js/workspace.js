@@ -56,6 +56,20 @@ _metadataRoot.Metadata = Object.assign(_metadataRoot.Metadata || {}, (() => {
     return data;
   }
 
+  const SERVICE_LOGOS = ['gemini', 'openai', 'anthropic', 'deepseek', 'glm', 'groq', 'openrouter'];
+
+  /* The address of a service's logo, or '' when the page should show the first letter of the name. */
+  function serviceLogo(slug) {
+    return SERVICE_LOGOS.includes(slug) ? `/static/img/services/${slug}.svg` : '';
+  }
+
+  function showCreditBalance(balance) {
+    const amount = document.getElementById('header-credit-balance');
+    const unit = document.getElementById('header-credit-unit');
+    if (amount) amount.textContent = balance;
+    if (unit) unit.textContent = Number(balance) === 1 ? 'credit' : 'credits';
+  }
+
   function toast(message, kind = 'info') {
     window.dispatchEvent(new CustomEvent('metadata-toast', { detail: { message, kind } }));
   }
@@ -170,8 +184,8 @@ _metadataRoot.Metadata = Object.assign(_metadataRoot.Metadata || {}, (() => {
     if (cancelBtn) cancelBtn.textContent = cancelLabel;
     if (okBtn) {
       okBtn.textContent = confirmLabel;
-      okBtn.classList.toggle('ds-btn-danger', Boolean(danger));
-      okBtn.classList.toggle('ds-btn-primary', !danger);
+      okBtn.classList.toggle('ui-btn-danger', Boolean(danger));
+      okBtn.classList.toggle('ui-btn-primary', !danger);
     }
     dialog.returnValue = '';
     return new Promise((resolve) => {
@@ -270,5 +284,7 @@ _metadataRoot.Metadata = Object.assign(_metadataRoot.Metadata || {}, (() => {
     setLabels,
     formatLabel,
     setupDialogBackdropDismiss,
+    serviceLogo,
+    showCreditBalance,
   };
 })());

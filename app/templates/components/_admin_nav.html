@@ -1,0 +1,14 @@
+{# The side list of the admin pages; on a phone a row that scrolls sideways. base.html includes it. #}
+{% from "components/_icons.html" import icon %}
+<nav class="ui-card ui-side" aria-label="Admin">
+  {% for key, href, label, tile, name in [
+    ('admin_settings', '/admin/settings', 'Settings & Prompts', 'amber', 'sliders-horizontal'),
+    ('admin_providers', '/admin/providers', 'Providers & Models', 'violet', 'cube'),
+    ('admin_users', '/admin/users', 'Users & Credits', 'blue', 'users'),
+    ('admin_logs', '/admin/logs', 'System Logs', 'green', 'scroll'),
+  ] %}
+  <a href="{{ href }}" {% if active_nav == key %}aria-current="page"{% endif %}>
+    <span class="ui-tile ui-tile-{{ tile }}">{{ icon(name, 15) }}</span>{{ label }}
+  </a>
+  {% endfor %}
+</nav>
