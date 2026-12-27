@@ -1,5 +1,6 @@
 """The privacy policy and terms of service, and what they promise about deleting an account."""
 
+import re
 import uuid
 from collections.abc import AsyncIterator
 
@@ -46,6 +47,15 @@ async def test_a_visitor_and_a_contributor_can_read_the_page(client: httpx.Async
         assert LEGAL_OPERATOR_NAME in res.text
         assert LEGAL_CONTACT_EMAIL in res.text
         assert ('aria-label="Primary navigation"' in res.text) is signed_in
+
+
+@pytest.mark.parametrize("page", PAGES)
+async def test_the_list_at_the_top_names_every_section(client: httpx.AsyncClient, page: str) -> None:
+    html = (await client.get(page)).text
+    html = html[html.index("<article") : html.index("</article>")]
+    headings = re.findall(r'<h2 id="([^"]+)">([^<]+)</h2>', html)
+    assert headings and len(headings) == html.count("<h2")
+    assert re.findall(r'<a href="#([^"]+)">([^<]+)</a>', html) == headings
 
 
 async def test_register_login_and_workspace_link_to_both_pages(client: httpx.AsyncClient) -> None:

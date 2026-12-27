@@ -57,6 +57,11 @@
     --tile-amber: #f0a800;
     --room: #7a34e6;
 
+    /* The gallery picture of the sign-in pages is dark in both themes, so what lies on it is too. */
+    --wall: #0a0514;
+    --wall-shade: rgba(8, 3, 18, 0.86);
+    --wall-tx: #fff;
+
     --sans: 'Instrument Sans', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif;
     --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     --ease: cubic-bezier(0.23, 1, 0.32, 1);
@@ -900,14 +905,6 @@
     border-top: 1px solid var(--ln);
     color: var(--mu);
     font-size: 13px;
-  }
-
-  /* Signed-out pages */
-  .ui-corner {
-    position: fixed;
-    top: 12px;
-    right: 12px;
-    z-index: 30;
   }
 
   @media (max-width: 1100px) {

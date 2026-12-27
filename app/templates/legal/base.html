@@ -1,40 +1,55 @@
+{# One reading column for the privacy policy and the terms. A page sets `page_title` and `sections`,
+   the (id, heading) pairs of the list at the top, and fills `legal_text`. #}
 {% extends "base.html" %}
 {% block title %}{{ page_title }}{% endblock %}
-{% block heading %}{{ page_title }}{% endblock %}
-{% block heading_note %}{{ operator_name }} · Last updated {{ last_updated }}{% endblock %}
+{% block page_css %}<link rel="stylesheet" href="/static/css/pages/legal.css?v={{ ASSET_VERSION }}" />{% endblock %}
 
-{% macro legal_card(with_heading) %}
-<article class="w-full max-w-lg mx-auto ds-card p-8 space-y-6 text-sm leading-relaxed">
-  {% if with_heading %}
-  <header class="space-y-1">
-    <h1 class="ds-page-title">{{ page_title }}</h1>
-    <p class="ds-muted">{{ operator_name }} · Last updated {{ last_updated }}</p>
-  </header>
-  {% endif %}
+{% macro title_band() %}
+<div class="ui-band" aria-hidden="true"></div>
+<div class="ui-page ui-page-title legal-column">
+  <div>
+    <h1>{{ page_title }}</h1>
+    <p>{{ operator_name }} · Last updated {{ last_updated }}</p>
+  </div>
+</div>
+{% endmacro %}
+
+{% macro legal_card() %}
+<article class="ui-card legal">
+  <nav aria-label="Sections">
+    <ul class="legal-toc">
+      {% for id, heading in sections %}<li><a href="#{{ id }}">{{ heading }}</a></li>{% endfor %}
+    </ul>
+  </nav>
   {{ caller() }}
-  <footer class="ds-divider py-4 space-y-2 ds-muted">
-    <p>
-      <a href="/terms" class="text-[var(--accent-text)] font-semibold hover:underline">Terms of Service</a>
-      · <a href="/privacy" class="text-[var(--accent-text)] font-semibold hover:underline">Privacy Policy</a>
-    </p>
+  <footer>
+    <p><a href="/terms">Terms of Service</a> · <a href="/privacy">Privacy Policy</a></p>
     {% if not user %}
-    <p>
-      <a href="/register" class="text-[var(--accent-text)] font-semibold hover:underline">Create an account</a>
-      · <a href="/login" class="text-[var(--accent-text)] font-semibold hover:underline">Sign in</a>
-    </p>
+    <p><a href="/register">Create an account</a> · <a href="/login">Sign in</a></p>
     {% endif %}
   </footer>
 </article>
 {% endmacro %}
 
+{% block page_title %}{{ title_band() }}{% endblock %}
+
 {% block content %}
-{% call legal_card(false) %}{{ self.legal_text() }}{% endcall %}
+{% call legal_card() %}{{ self.legal_text() }}{% endcall %}
 {% endblock %}
 
-{% block auth_content %}
-<div class="w-full py-10">
-  {% call legal_card(true) %}{{ self.legal_text() }}{% endcall %}
-</div>
+{% block signed_out %}
+<header class="ui-head">
+  <a href="/login" class="ui-brand"><img src="/static/img/mark.svg" width="28" height="28" alt="" /><span>Stock Metadata</span></a>
+  <span class="legal-spacer"></span>
+  {% include "components/_theme_button.html" %}
+  <a href="/login" class="ui-btn">Sign in</a>
+</header>
+<main id="main-content" class="ui-main">
+  {{ title_band() }}
+  <div class="ui-page ui-page-body legal-column">
+    {% call legal_card() %}{{ self.legal_text() }}{% endcall %}
+  </div>
+</main>
 {% endblock %}
 
 {% block legal_text %}{% endblock %}
