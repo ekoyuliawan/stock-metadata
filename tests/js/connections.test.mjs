@@ -484,6 +484,104 @@ test('a gateway that answers while the model fails is a warning with the server 
   assert.deepEqual(plain(app.testSummary(app.providers[0])), { kind: 'warn', text: 'Test message failed.', found: 0 });
 });
 
+test('the dialog cannot go back while a key is being checked or models are being saved', async () => {
+  const server = fakeServer({ discovered: ['alpha'] });
+  let release;
+  let gate;
+  const hold = () => { gate = new Promise((resolve) => { release = resolve; }); };
+  const { app, calls } = load({
+    server,
+    fetchImpl: async (url, opts) => {
+      if (url.endsWith('/test') || url.endsWith('/models')) await gate;
+      return server.handle(url, opts);
+    },
+  });
+  app.openAddConnection();
+  app.pickService('openai');
+  app.wizard.key = 'good-key';
+  hold();
+  const finding = app.findModels();
+  await new Promise((resolve) => setImmediate(resolve));
+  app.back();
+  assert.equal(app.wizard.step, 2);
+  release();
+  await finding;
+
+  hold();
+  const saving = app.addSelected();
+  app.back();
+  assert.equal(app.wizard.step, 3);
+  release();
+  await saving;
+  assert.equal(posted(calls, '/models').length, 1);
+});
+
+test('a key that passed is saved for good: going back asks for no other and deletes none', async () => {
+  const server = fakeServer({ discovered: ['alpha'] });
+  const { app, calls, keys } = load({ server });
+  app.openAddConnection();
+  app.pickService('openai');
+  app.wizard.key = 'good-key';
+  await app.findModels();
+  app.back();
+  assert.equal(app.keySaved(), true);
+  await app.findModels();
+  assert.equal(app.wizard.step, 3);
+  assert.equal(posted(calls, '/providers/p1/keys').length, 1);
+  assert.equal(keys.size, 1);
+});
+
+test('two keys with the same hint leave a failed test unattributed', async () => {
+  const testResult = { success: false, status: 'failed', key_hint: '***', error: 'Old key failed', discovered_models: [] };
+  const server = fakeServer({ testResult });
+  const { app, connectionDialog, toasts } = load({
+    boot: { providers: [provider('p', { keys: [key('a', { key_hint: '***' })] })], models: [model('m1', 'p')] },
+    fetchImpl: async (url, opts) => {
+      const answer = await server.handle(url, opts);
+      return url.endsWith('/keys') ? { ...answer, key_hint: '***' } : answer;
+    },
+  });
+  app.openAddKey(app.providers[0]);
+  app.wizard.key = 'short';
+  await app.findModels();
+  assert.equal(connectionDialog.open, false);
+  assert.equal(app.providers[0].keys.length, 2);
+  assert.equal(toasts.at(-1).message, 'API key added. It is checked the first time it is used.');
+});
+
+test('a corrected address shows in the advanced settings too', async () => {
+  const { app } = load({ boot: { allow_private_urls: true } });
+  app.openAddConnection();
+  app.pickService('custom');
+  Object.assign(app.wizard, { name: 'Mine', address: 'https://wrong.example.test', key: 'bad-key' });
+  await app.findModels();
+  Object.assign(app.wizard, { address: 'https://right.example.test', key: 'good-key' });
+  await app.findModels();
+  assert.equal(app.settings.base_url, 'https://right.example.test');
+  assert.equal(app.settingsDirty(), false);
+});
+
+test('a key added to a connection can be given a label', async () => {
+  const { app, calls } = load({ boot: { providers: [provider('p', { keys: [key('a')] })], models: [model('m1', 'p')] } });
+  app.openAddKey(app.providers[0]);
+  Object.assign(app.wizard, { key: 'good-key', keyLabel: ' Second account ' });
+  await app.findModels();
+  assert.equal(posted(calls, '/providers/p/keys')[0].body.label, 'Second account');
+});
+
+test('the dialog still closes when the form that opened it has left the page', async () => {
+  const { app, connectionDialog } = load({ boot: { providers: [provider('p')], models: [model('m1', 'p')] } });
+  app.inlineKey = 'good-key';
+  const server = app.findModels;
+  app.findModels = async function findModels() {
+    // Alpine looks refs up from the element that called; a removed one finds none.
+    this.$refs = {};
+    return server.call(this);
+  };
+  await app.connectInline(app.providers[0]);
+  assert.equal(connectionDialog.open, false);
+});
+
 test('deleting the selected connection selects another one', async () => {
   const { app } = load({ boot: { providers: [provider('p'), provider('q', { keys: [key('a')] })] } });
   await app.deleteConnection(app.providers[0]);

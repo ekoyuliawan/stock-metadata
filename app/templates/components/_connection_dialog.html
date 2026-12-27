@@ -23,7 +23,7 @@
       <span class="ui-muted ui-num" x-text="`Step ${wizard.step} of 3`"></span>
       <button type="button" class="ui-btn ui-btn-ghost ui-btn-sm ui-btn-icon" @click="closeWizard()" aria-label="Close">{{ icon('x', 17) }}</button>
     </div>
-    <h2 id="conn-dialog-title" class="conn-dialog-title" x-text="wizardTitle()"></h2>
+    <h2 id="conn-dialog-title" class="conn-dialog-title" tabindex="-1" x-text="wizardTitle()"></h2>
 
     <template x-if="wizard.step === 1">
       <div>
@@ -47,17 +47,22 @@
       <form @submit.prevent="findModels()">
         <label class="ui-field conn-gap" x-show="needsName()">
           <span>Name</span>
-          <input type="text" x-model="wizard.name" maxlength="80" :required="needsName()" placeholder="What to call it">
+          <input type="text" x-model="wizard.name" maxlength="80" :required="needsName()" :readonly="finding()" placeholder="What to call it">
         </label>
         <label class="ui-field conn-gap" x-show="needsAddress()">
           <span>Address</span>
-          <input type="url" x-model="wizard.address" maxlength="500" :required="needsAddress()" placeholder="https://">
+          <input type="url" x-model="wizard.address" maxlength="500" :required="needsAddress()" :readonly="finding()" placeholder="https://">
         </label>
         <p class="ui-muted conn-help" x-show="addressHint() || keyNote()" x-text="addressHint() || keyNote()"></p>
-        <label class="ui-field conn-gap">
+        <label class="ui-field conn-gap" x-show="!keySaved()">
           <span>API key</span>
           <input type="password" x-model="wizard.key" autocomplete="off" maxlength="500" spellcheck="false"
-                 :placeholder="wizard.keyProven && wizard.keyId ? 'A key is saved. Paste another to replace it.' : keyPlaceholder(wizard.slug)">
+                 :readonly="finding()" :placeholder="keyPlaceholder(wizard.slug)">
+        </label>
+        <p class="conn-safe" x-show="keySaved()"><span class="ui-green">{{ icon('check-circle', 20) }}</span>Your key is saved.</p>
+        <label class="ui-field conn-gap" x-show="wizard.mode === 'key'">
+          <span>Label (optional)</span>
+          <input type="text" x-model="wizard.keyLabel" maxlength="80" autocomplete="off" :readonly="finding()" placeholder="For example Second account">
         </label>
         <p class="ui-muted conn-safe"><span class="ui-green">{{ icon('shield-check', 20) }}</span>Stored encrypted and never shown again.</p>
         <div class="ui-notice ui-notice-error conn-gap" role="alert" x-show="wizard.error">
@@ -68,7 +73,7 @@
           Keep the key and type a model ID
         </button>
         <div class="ui-dialog-actions">
-          <button type="button" class="ui-btn" x-show="canGoBack()" @click="back()">Back</button>
+          <button type="button" class="ui-btn" x-show="canGoBack()" :disabled="finding() || saving()" @click="back()">Back</button>
           <button type="button" class="ui-btn" x-show="!canGoBack()" @click="closeWizard()">Cancel</button>
           <button type="submit" class="ui-btn ui-btn-primary" :disabled="!canFind()" :aria-busy="finding()">
             <span class="ui-spinner" x-show="finding()"></span>
@@ -124,7 +129,7 @@
         </form>
         <p class="conn-row-error" role="alert" x-show="wizard.handError" x-text="wizard.handError"></p>
         <div class="ui-dialog-actions">
-          <button type="button" class="ui-btn" x-show="canGoBack()" @click="back()">Back</button>
+          <button type="button" class="ui-btn" x-show="canGoBack()" :disabled="finding() || saving()" @click="back()">Back</button>
           <button type="button" class="ui-btn" x-show="!canGoBack()" @click="closeWizard()">Cancel</button>
           <button type="button" class="ui-btn ui-btn-primary" :disabled="!addCount() || saving()" :aria-busy="saving()" @click="addSelected()">
             <span class="ui-spinner" x-show="saving()"></span>

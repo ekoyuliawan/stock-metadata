@@ -11,7 +11,7 @@
 
   const blankWizard = (id) => ({
     id, step: 1, mode: 'new', slug: '', providerId: '', name: '', address: '', key: '', error: '', notice: '',
-    byHandOffer: false, keyId: '', keyHint: '', keyFailed: false, keyProven: false,
+    byHandOffer: false, keyLabel: '', keyId: '', keyHint: '', keyFailed: false, keyProven: false,
     loading: false, found: [], search: '', handOpen: false, handId: '', handError: '',
   });
 
@@ -29,6 +29,9 @@
   /* The dialog's state and steps. A page that mixes it in has providers-core's state, `selectedId`,
      `allowPrivate`, `select(id)` and `$refs.connectionDialog`. */
   window.Metadata.createConnectionDialog = function createConnectionDialog() {
+    // Kept from the first look-up: Alpine finds refs from the element that called, and a step or a saved
+    // key can remove that element while its call is still running.
+    let element = null;
     return {
       wizard: blankWizard(0),
 
@@ -62,12 +65,16 @@
         return w.slug === 'custom' ? 'Connect another service' : `Connect ${name}`;
       },
 
+      dialogElement() {
+        element = element || this.$refs.connectionDialog;
+        return element;
+      },
       showDialog() {
-        const dialog = this.$refs.connectionDialog;
+        const dialog = this.dialogElement();
         if (dialog && !dialog.open) dialog.showModal();
       },
       closeWizard() {
-        this.$refs.connectionDialog?.close();
+        this.dialogElement()?.close();
       },
       /* However the dialog closed: forget what was typed, and take back a key that failed. */
       onWizardClosed() {
@@ -87,6 +94,18 @@
       startWizard(changes) {
         this.wizard = { ...blankWizard(this.wizard.id + 1), ...changes };
         this.showDialog();
+        this.focusStep();
+      },
+      /* A new step replaces the control that had the focus: give it to the first field, or the title. */
+      focusStep() {
+        const dialog = this.dialogElement();
+        this.$nextTick(() => {
+          if (!dialog?.querySelectorAll) return;
+          const field = this.wizard.step === 2
+            ? Array.from(dialog.querySelectorAll('form input')).find((el) => el.offsetParent)
+            : null;
+          (field || dialog.querySelector('h2'))?.focus();
+        });
       },
       openAddConnection() {
         this.startWizard({});
@@ -105,6 +124,7 @@
           Object.assign(w, { slug, key: '', name: '', address: isLocalAddress(base) && !this.allowPrivate ? '' : base });
         }
         Object.assign(w, { step: 2, error: '', byHandOffer: false });
+        this.focusStep();
       },
       needsName() {
         return this.wizard.mode === 'new' && this.wizard.slug === 'custom';
@@ -126,16 +146,19 @@
         const w = this.wizard;
         return w.mode === 'key' && this.modelsOf(w.providerId).length ? 'Add key' : 'Find models';
       },
+      /* A key that passed stays; the step shows that instead of asking again. */
+      keySaved() {
+        return Boolean(this.wizard.keyId && this.wizard.keyProven);
+      },
       finding() {
         return this.isBusy(`wizardKey:${this.wizard.id}`);
       },
-      /* A saved key lets the step run again without typing one (after Back). */
       canFind() {
         const w = this.wizard;
         if (this.finding()) return false;
         if (this.needsName() && !w.name.trim()) return false;
         if (this.needsAddress() && !w.address.trim()) return false;
-        return Boolean(w.key.trim() || (w.keyId && w.keyProven));
+        return this.keySaved() || Boolean(w.key.trim());
       },
       freeName(base) {
         const taken = new Set(this.providers.map((p) => p.name.trim().toLowerCase()));
@@ -182,26 +205,27 @@
         const changes = {};
         if (this.needsAddress() && current.base_url !== address) changes.base_url = address;
         if (this.needsName() && current.name !== w.name.trim()) changes.name = w.name.trim();
-        if (Object.keys(changes).length) await this.apiUpdateProvider(w.providerId, changes);
+        if (!Object.keys(changes).length) return;
+        await this.apiUpdateProvider(w.providerId, changes);
+        if (this.selectedId === w.providerId) this.resetSettings();
       },
       async saveWizardKey(w) {
         const raw = w.key.trim();
         if (!raw) return;
-        const oldId = w.keyId;
-        // A key that never passed goes first, so the same one can be sent again. A good one stays until
-        // the new one is in.
-        if (oldId && !w.keyProven) {
-          await this.apiDeleteKey(w.providerId, oldId);
+        // A key that never passed is replaced. It goes first, so the same one can be sent again.
+        if (w.keyId && !w.keyProven) {
+          await this.apiDeleteKey(w.providerId, w.keyId);
           Object.assign(w, { keyId: '', keyFailed: false });
         }
-        const key = await this.apiAddKey(w.providerId, { label: '', raw_key: raw });
-        const replaced = oldId && w.keyProven ? oldId : '';
+        const key = await this.apiAddKey(w.providerId, { label: w.keyLabel.trim(), raw_key: raw });
         Object.assign(w, { keyId: key.id, keyHint: key.key_hint, keyFailed: false, keyProven: false });
-        if (replaced) await this.apiDeleteKey(w.providerId, replaced);
       },
       judgeTest(w, result, closed) {
-        // The test picks the key itself. Only a result for the key just typed says something about it.
-        const tested = result.key_hint === w.keyHint;
+        // The test picks the key itself and names it by its hint, which short keys share. Only a result
+        // that can be no other key says something about the one just typed.
+        const keys = this.providerById(w.providerId)?.keys || [];
+        const namesIt = result.key_hint === w.keyHint && keys.filter((k) => k.key_hint === w.keyHint).length === 1;
+        const tested = Boolean(result.key_hint) && (keys.length === 1 || namesIt);
         const failed = result.status === 'failed';
         const othersTested = Boolean(result.key_hint) && !tested;
         if (failed && !othersTested) {
@@ -233,6 +257,7 @@
           step: 3, key: '', error: '', notice: '', byHandOffer: false,
           keyFailed: false, keyProven: true, found: [], handOpen: true,
         });
+        this.focusStep();
       },
 
       showFound(w, result) {
@@ -255,6 +280,7 @@
           handOpen: rows.length === 0,
           notice: result.status === 'healthy' ? '' : result.error || '',
         });
+        this.focusStep();
       },
       /* "Add model": the models a fresh Connection Test finds. */
       async openAddModel(provider) {
@@ -269,13 +295,12 @@
         this.startWizard({ mode: 'model', step: 3, slug: provider.slug, providerId: provider.id });
         this.showFound(this.wizard, this.testResults[provider.id] || {});
       },
+      /* A running check or save writes into this dialog, so it cannot move under it. */
       back() {
+        if (this.finding() || this.saving()) return;
         const w = this.wizard;
-        if (w.step === 3) {
-          Object.assign(w, { step: 2, error: '' });
-          return;
-        }
-        Object.assign(w, { step: 1, error: '' });
+        Object.assign(w, { step: w.step === 3 ? 2 : 1, error: '' });
+        this.focusStep();
       },
       canGoBack() {
         const w = this.wizard;
