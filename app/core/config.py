@@ -5,6 +5,8 @@ from functools import lru_cache
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_INSECURE_SECRET_KEY = "change-me-in-production-please-use-a-long-random-string"
+# Every example secret in .env.example carries this text, and that file is public.
+EXAMPLE_VALUE_MARKER = "replace-with"
 
 
 class Settings(BaseSettings):
@@ -74,6 +76,13 @@ class Settings(BaseSettings):
     def validate_production_security(self) -> None:
         if not self.is_production:
             return
+        # The two URLs carry the database and Redis passwords.
+        for name in ("SECRET_KEY", "ENCRYPTION_KEY", "DATABASE_URL", "REDIS_URL"):
+            if EXAMPLE_VALUE_MARKER in getattr(self, name.lower()).lower():
+                raise RuntimeError(
+                    f"Production {name} still contains an example value. "
+                    "Make a new secret with `openssl rand -hex 32`."
+                )
         secret = self.secret_key.strip()
         enc = self.encryption_key.strip()
         if secret == DEFAULT_INSECURE_SECRET_KEY or len(secret) < 32:
