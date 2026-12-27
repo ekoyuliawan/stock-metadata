@@ -129,4 +129,4 @@ async def test_readiness_reports_degraded_when_the_database_connection_drops(
     finally:
         event.remove(engine, "do_execute", _drop)
     assert res.status_code == 503
-    assert res.json() == {"status": "degraded", "db": False, "storage": True, "redis": True}
+    assert res.json() == {"status": "degraded", "db": False, "storage": True, "redis": True, "worker": True}

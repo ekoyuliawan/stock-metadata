@@ -51,7 +51,8 @@ def _register_sweep(task_name: str, cron: str) -> None:
 
 
 for _sweep in SWEEPS:
-    _register_sweep(_sweep.task_name, _sweep.cron)
+    if _sweep.cron is not None:
+        _register_sweep(_sweep.task_name, _sweep.cron)
 
 
 scheduler = TaskiqScheduler(broker=broker, sources=[LabelScheduleSource(broker)])

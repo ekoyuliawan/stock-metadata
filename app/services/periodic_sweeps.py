@@ -15,6 +15,7 @@ from app.repositories import log_repo
 from app.services import admin_service, billing_service
 from app.services.batch_lifecycle import BatchLifecycle
 from app.services.temporary_previews import TemporaryPreviews
+from app.services.worker_watch import WorkerWatch
 
 log = get_logger("sweeps")
 
@@ -27,8 +28,8 @@ class Sweep:
     task_name: str
     """Taskiq task name. Queued messages refer to it, so keep it stable across deploys."""
     work: Callable[[PeriodicSweeps], Awaitable[int]]
-    cron: str
-    """When the Production Mode scheduler sends it to the worker."""
+    cron: str | None
+    """When the Production Mode scheduler sends it to the worker; None for one it never sends."""
     local_every: timedelta = timedelta(0)
     """Local Mode interval since the last success; zero means every watchdog tick."""
     local_startup_work: Callable[[PeriodicSweeps], Awaitable[int]] | None = None
@@ -47,6 +48,7 @@ class PeriodicSweeps:
         session_factory: async_sessionmaker[AsyncSession],
         previews: TemporaryPreviews,
         batches: BatchLifecycle,
+        watch: WorkerWatch,
         *,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -54,6 +56,7 @@ class PeriodicSweeps:
         self._sf = session_factory
         self._previews = previews
         self._batches = batches
+        self._watch = watch
         self._clock = clock
         self._last_success: dict[str, float] = {}
         # Sweeps whose current run of failures is already in the Admin log.
@@ -74,11 +77,15 @@ class PeriodicSweeps:
         for sweep in SWEEPS:
             if sweep.at_worker_startup:
                 await self._run(sweep, sweep.work)
+        await self._watch.record_beat()
 
     async def run(self, task_name: str) -> int:
-        """Run one sweep now, returning how much it handled (0 when it failed)."""
+        """Run one sweep now in the worker, returning how much it handled (0 when it failed)."""
         sweep = next(s for s in SWEEPS if s.task_name == task_name)
-        return await self._run(sweep, sweep.work)
+        count = await self._run(sweep, sweep.work)
+        # A failed sweep counts too: the worker is alive, and the failure has its own log row.
+        await self._watch.record_beat()
+        return count
 
     def _web_sweeps(self) -> list[Sweep]:
         return [s for s in SWEEPS if s.in_production_web or not self._production]
@@ -115,6 +122,10 @@ class PeriodicSweeps:
             log.warning("periodic_sweep_log_write_failed", sweep=sweep.name, error=type(write_exc).__name__)
             return
         self._reported.add(sweep.name)
+
+    async def _check_worker(self) -> int:
+        await self._watch.check()
+        return 0
 
     async def _recover_stale(self) -> int:
         return await self._batches.recover_stale()
@@ -163,4 +174,5 @@ SWEEPS: tuple[Sweep, ...] = (
         cron="15 3 * * *",
         local_every=timedelta(hours=24),
     ),
+    Sweep("worker_watch", "check_worker", PeriodicSweeps._check_worker, cron=None, in_production_web=True),
 )
