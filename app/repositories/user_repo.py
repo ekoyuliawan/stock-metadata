@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import utcnow
 from app.models import ContextPreset, PasswordResetToken, Plan, Subscription, User, UserSession
-from app.models.enums import SubscriptionStatus
+from app.models.enums import SubscriptionStatus, UserRole
 
 
 async def get_user(session: AsyncSession, user_id: uuid.UUID) -> User | None:
@@ -61,6 +61,13 @@ async def list_users_with_plan_slugs(
     )
     rows = await session.execute(stmt)
     return [(user, str(slug or "")) for user, slug in rows.all()]
+
+
+async def list_active_admin_emails(session: AsyncSession) -> list[str]:
+    result = await session.scalars(
+        select(User.email).where(User.role == UserRole.ADMIN, User.is_active.is_(True)).order_by(User.email)
+    )
+    return list(result.all())
 
 
 async def prune_expired_auth_records(session: AsyncSession, now: datetime) -> int:

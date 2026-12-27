@@ -30,6 +30,7 @@ from app.schemas.provider import ApiKeyIn, ProviderUpdate
 from app.services.catalog_service import ScopedCatalog
 from app.services.periodic_sweeps import PeriodicSweeps
 from app.services.transit_storage import LocalTransitStorage
+from app.services.worker_watch import WorkerWatch
 from app.worker.queue import InProcessTaskQueue
 from tests.conftest import (
     FakeProviderAdapter,
@@ -445,7 +446,11 @@ async def test_local_mode_expiry_uses_commit_with_retry_and_isolates_errors_from
                 yield session
 
         flaky_sweeps = PeriodicSweeps(
-            container1.settings, _flaky_commit_session, container1.previews, container1.batches  # type: ignore[arg-type]
+            container1.settings,
+            _flaky_commit_session,  # type: ignore[arg-type]
+            container1.previews,
+            container1.batches,
+            WorkerWatch(container1.heartbeat, real_session_factory, container1.settings, container1.mail),
         )
         expired_count = await flaky_sweeps.run("cleanup_expired_assets")
 

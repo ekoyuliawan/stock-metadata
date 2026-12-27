@@ -21,6 +21,12 @@ from app.services.temporary_previews import TemporaryPreviews
 from app.services.transit_storage import TransitStorage, build_storage
 from app.services.turnstile_service import TurnstileService
 from app.services.url_guard import install_ssrf_network_guard
+from app.services.worker_watch import (
+    InMemoryWorkerHeartbeat,
+    RedisWorkerHeartbeat,
+    WorkerHeartbeat,
+    WorkerWatch,
+)
 from app.worker.processor import BatchProcessor
 from app.worker.queue import InProcessTaskQueue, TaskiqTaskQueue, TaskQueue
 
@@ -42,6 +48,7 @@ class Container:
     turnstile: TurnstileService
     limiter: RateLimiter
     mail: MailSender
+    heartbeat: WorkerHeartbeat
     periodic_sweeps: PeriodicSweeps
     redis: Any = None
     watchdog_task: asyncio.Task[None] | None = None
@@ -94,13 +101,16 @@ async def build_container(settings: Settings, *, enqueue_via_taskiq: bool | None
     pacer: RpmPacer
     events: EventBus
     limiter: RateLimiter
+    heartbeat: WorkerHeartbeat
     if use_redis:
         from redis.asyncio import Redis
 
         redis = Redis.from_url(settings.redis_url, protocol=2)
         pacer, events, limiter = RedisRpmPacer(redis), RedisEventBus(redis), RedisSlidingWindowLimiter(redis)
+        heartbeat = RedisWorkerHeartbeat(redis)
     else:
         pacer, events, limiter = InMemoryRpmPacer(), InMemoryEventBus(), SlidingWindowLimiter()
+        heartbeat = InMemoryWorkerHeartbeat()
     model_dispatcher = ModelDispatcher(factory, http, pacer, settings)
     previews = TemporaryPreviews(storage)
     turnstile = TurnstileService(factory, http, settings)
@@ -122,6 +132,8 @@ async def build_container(settings: Settings, *, enqueue_via_taskiq: bool | None
     processor = BatchProcessor(batches, previews, model_dispatcher)
     if inproc is not None:
         inproc.processor = processor
+    mail = SmtpMailSender(settings)
+    watch = WorkerWatch(heartbeat, factory, settings, mail)
     return Container(
         settings=settings,
         engine=engine,
@@ -137,7 +149,8 @@ async def build_container(settings: Settings, *, enqueue_via_taskiq: bool | None
         processor=processor,
         turnstile=turnstile,
         limiter=limiter,
-        mail=SmtpMailSender(settings),
-        periodic_sweeps=PeriodicSweeps(settings, factory, previews, batches),
+        mail=mail,
+        heartbeat=heartbeat,
+        periodic_sweeps=PeriodicSweeps(settings, factory, previews, batches, watch),
         redis=redis,
     )

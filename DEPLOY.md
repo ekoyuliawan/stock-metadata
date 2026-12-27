@@ -76,6 +76,7 @@ TASK_QUEUE_BACKEND=taskiq
 STORAGE_BACKEND=local
 TRANSIT_STORAGE_DIR=/var/tmp/stock-metadata-transit
 
+# Alarm (misalnya worker berhenti) dikirim ke email semua Admin aktif: pakai kotak surat yang dibaca.
 BOOTSTRAP_ADMIN_EMAIL=admin@aidoforyou.com
 BOOTSTRAP_ADMIN_USERNAME=admin
 BOOTSTRAP_ADMIN_PASSWORD=<strong-initial-admin-password>
@@ -122,7 +123,17 @@ curl -fsS http://127.0.0.1:8000/readyz
 ```
 `stock-metadata-web` harus tampil `healthy`. `worker` dan `scheduler` tidak punya healthcheck (keduanya tidak melayani HTTP), jadi cukup tampil `Up`; periksa log-nya bila ragu.
 
-Target output `/readyz`: `{"status":"ready","db":true,"storage":true,"redis":true}`.
+Target output `/readyz`: `{"status":"ready","db":true,"storage":true,"redis":true,"worker":true}`.
+
+`"worker":false` (HTTP 503) berarti worker tidak menyelesaikan satu pun tugas terjadwal selama 12 menit: worker atau scheduler berhenti, macet, atau seluruh 50 tempat tugas worker terpakai selama itu. Periksa dengan:
+```bash
+docker compose -f docker-compose.prod.yml ps
+docker compose -f docker-compose.prod.yml logs -n 100 worker scheduler
+```
+- Sekitar satu menit kemudian web menulis satu baris di Admin › Logs (kategori `system`) dan, kalau SMTP terisi, mengirim email ke semua Admin aktif. Satu gangguan hanya satu alarm; saat worker kembali hanya ada satu baris log lagi.
+- Tidak ada alarm dalam 12 menit pertama sejak web menyala, supaya deploy atau restore tidak memicunya.
+- Tidak ada yang di-restart otomatis, dan Batch tetap bisa dikirim. Healthcheck Docker memakai `/healthz`, jadi status container tidak berubah. Pemantau uptime dari luar cukup memantau `/readyz`.
+- Batasan: worker yang menyala lalu mati berulang kali dalam selang kurang dari 12 menit masih dianggap hidup.
 
 > Setelah login Admin pertama kali dan mengganti/memverifikasi akun admin, Anda bisa mengubah `BOOTSTRAP_ADMIN_PASSWORD=` (kosong) atau membiarkan idempotent, serta menjaga `SEED_ON_STARTUP=true` hanya jika ingin sinkronisasi plan/preset awal otomatis.
 

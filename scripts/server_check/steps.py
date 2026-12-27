@@ -203,15 +203,22 @@ class ServerCheck:
         # Docker gives the web container a new port each time it starts.
         self.base_url = f"http://{self.stack.compose('port', 'stock-metadata-web', '8000').splitlines()[-1]}"
 
+        # Not `worker`: it follows its last beat, and the `worker watch` step takes that away.
         def ready() -> bool:
             try:
-                with self.open("/readyz") as response:
-                    body = json.load(response)
-            except OSError:
+                _, body = self.readiness()
+            except (OSError, ValueError):
                 return False
             return all(body.get(part) is True for part in ("db", "storage", "redis"))
 
         wait_for("ready answer from /readyz", 90, ready)
+
+    def readiness(self) -> tuple[int, dict[str, Any]]:
+        try:
+            with self.open("/readyz") as response:
+                return response.status, json.load(response)
+        except urllib.error.HTTPError as exc:  # A degraded answer is a 503 with the same body.
+            return exc.code, json.load(exc)
 
     def set_up(self) -> None:
         settings = self.stack.settings
@@ -285,18 +292,26 @@ class ServerCheck:
         files = self.transit_files()
         expect(not files, f"Temporary Previews left in Transit: {files}")
 
-    def scheduler(self) -> None:
-        def redis(*args: str) -> str:
-            return self.stack.compose("exec", "-T", "redis", "redis-cli", *args)
+    def redis(self, *args: str) -> str:
+        return self.stack.compose("exec", "-T", "redis", "redis-cli", *args)
 
+    def scheduler(self) -> None:
         def handled() -> bool:
             # Recovery also runs at worker startup and in the web watchdog, but never through the stream.
-            if "recover_stale_jobs" not in redis("XRANGE", "taskiq", "-", "+"):
+            if "recover_stale_jobs" not in self.redis("XRANGE", "taskiq", "-", "+"):
                 return False
-            groups = json.loads(redis("--json", "XINFO", "GROUPS", "taskiq"))
+            groups = json.loads(self.redis("--json", "XINFO", "GROUPS", "taskiq"))
             return any(g["name"] == "taskiq" and g["pending"] == 0 and g["lag"] == 0 for g in groups)
 
         wait_for("scheduled task handled by the worker", SCHEDULER_SECONDS, handled)
+
+    def worker_watch(self) -> None:
+        status, body = self.readiness()
+        expect(status == 200 and body.get("worker") is True, f"with a worker /readyz answered {status}: {body}")
+        # Stands in for the 12 minutes without finished work after which the key expires.
+        self.redis("DEL", "worker:alive")
+        status, body = self.readiness()
+        expect(status == 503 and body.get("worker") is False, f"without a beat /readyz answered {status}: {body}")
 
     def container_health(self) -> None:
         # A health check that does not fit the service leaves it "unhealthy" after about two minutes.
@@ -419,6 +434,7 @@ class ServerCheck:
             ("Credits charged", self.credits),
             ("Temporary Preview purged", self.purge),
             ("scheduler sends a task and the worker finishes it", self.scheduler),
+            ("/readyz follows the worker's beat", self.worker_watch),
             ("container health", self.container_health),
             ("clean run: no restarts or failed sweeps", self.clean_run),
             ("memory limits, and no container out of memory", self.memory_limits),

@@ -31,8 +31,18 @@ async def readyz(container: ContainerDep) -> JSONResponse:
             redis_ok = bool(await container.redis.ping())
         except Exception:
             redis_ok = False
-    ok = db_ok and storage_ok and redis_ok
+    try:
+        worker_ok = await container.heartbeat.is_alive()
+    except Exception:
+        worker_ok = False
+    ok = db_ok and storage_ok and redis_ok and worker_ok
     return JSONResponse(
         status_code=200 if ok else 503,
-        content={"status": "ready" if ok else "degraded", "db": db_ok, "storage": storage_ok, "redis": redis_ok},
+        content={
+            "status": "ready" if ok else "degraded",
+            "db": db_ok,
+            "storage": storage_ok,
+            "redis": redis_ok,
+            "worker": worker_ok,
+        },
     )

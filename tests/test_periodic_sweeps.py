@@ -30,6 +30,12 @@ from app.services import admin_service, billing_service
 from app.services.batch_lifecycle import BatchLifecycle
 from app.services.periodic_sweeps import PeriodicSweeps
 from app.services.temporary_previews import TemporaryPreviews
+from app.services.worker_watch import (
+    InMemoryWorkerHeartbeat,
+    RedisWorkerHeartbeat,
+    WorkerHeartbeat,
+    WorkerWatch,
+)
 from tests.conftest import (
     bootstrap_sqlite_schema,
     build_local_file_settings,
@@ -52,16 +58,19 @@ def _sweeps(
     production: bool = False,
     session_factory: Any = None,
     clock: Callable[[], float] | None = None,
+    heartbeat: WorkerHeartbeat | None = None,
 ) -> PeriodicSweeps:
     """A fresh PeriodicSweeps over the running app's services."""
     settings = container.settings
     if production:
         settings = settings.model_copy(update={"task_queue_backend": "taskiq"})
+    factory = session_factory or container.session_factory
     return PeriodicSweeps(
         settings,
-        session_factory or container.session_factory,
+        factory,
         container.previews,
         container.batches,
+        WorkerWatch(heartbeat or InMemoryWorkerHeartbeat(), factory, settings, container.mail),
         clock=clock or _Clock(),
     )
 
@@ -219,6 +228,8 @@ async def test_worker_starts_when_its_startup_recovery_fails(
     stubs = _stub_sweeps(monkeypatch)
     stubs["recovery"].side_effect = RuntimeError("Simulated Recovery fault")
     monkeypatch.setattr(worker, "get_settings", lambda: settings)
+    beat = AsyncMock()
+    monkeypatch.setattr(RedisWorkerHeartbeat, "beat", beat)
 
     state = TaskiqState()
     for event in (TaskiqEvents.WORKER_STARTUP, TaskiqEvents.WORKER_SHUTDOWN):
@@ -233,6 +244,8 @@ async def test_worker_starts_when_its_startup_recovery_fails(
     }
     # The web process may be working on an Item, so the worker only recovers stale ones.
     assert not stubs["recovery"].await_args_list[0].kwargs.get("fail_all_inflight")
+    # A fresh deploy is ready at once, also when a startup sweep failed.
+    assert beat.await_count == 1
 
 
 async def test_pruning_retries_a_locked_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -290,6 +303,8 @@ async def test_scheduler_sends_each_sweep_to_the_worker_on_its_cron(
             assert not result.is_err, result.error
             assert stubs[sweep_name].await_count == before + 1
         assert sum(_await_counts(stubs).values()) == len(TASKS)
+        # The web process checks on the worker, so the scheduler never sends that to the worker.
+        assert worker.broker.find_task("check_worker") is None
 
 
 async def test_production_web_process_only_runs_recovery(
@@ -420,4 +435,69 @@ async def test_renewal_failure_reports_how_many_were_renewed(
 
         assert [row.details for row in await _sweep_log_rows(app)] == [
             {"sweep": "subscription_renewal", "error": "SubscriptionRenewalError", "renewed": 2, "failed": 1}
+        ]
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["succeeds", "fails"])
+async def test_a_worker_sweep_records_a_beat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fails: bool
+) -> None:
+    async with _running_app(await _local_settings(tmp_path)) as app:
+        stubs = _stub_sweeps(monkeypatch)
+        if fails:
+            stubs["expiry"].side_effect = RuntimeError("fault")
+        heartbeat = AsyncMock(spec=InMemoryWorkerHeartbeat)
+
+        await _sweeps(app.state.container, production=True, heartbeat=heartbeat).run("cleanup_expired_assets")
+
+        assert heartbeat.beat.await_count == 1
+
+
+async def test_a_beat_that_cannot_be_recorded_does_not_fail_the_sweep(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with _running_app(await _local_settings(tmp_path)) as app:
+        stubs = _stub_sweeps(monkeypatch)
+        stubs["expiry"].return_value = 3
+        heartbeat = AsyncMock(spec=InMemoryWorkerHeartbeat)
+        heartbeat.beat.side_effect = ConnectionError("Redis is gone")
+
+        sweeps = _sweeps(app.state.container, production=True, heartbeat=heartbeat)
+
+        assert await sweeps.run("cleanup_expired_assets") == 3
+        assert await _sweep_log_rows(app) == []
+
+
+async def test_a_sweep_in_the_web_process_records_no_beat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with _running_app(await _local_settings(tmp_path)) as app:
+        _stub_sweeps(monkeypatch)
+        for production in (False, True):
+            heartbeat = AsyncMock(spec=InMemoryWorkerHeartbeat)
+            heartbeat.is_alive.return_value = True
+            heartbeat.clear_outage_reported.return_value = False
+            sweeps = _sweeps(app.state.container, production=production, heartbeat=heartbeat)
+
+            await sweeps.run_web_startup()
+            await sweeps.run_due()
+
+            assert heartbeat.beat.await_count == 0
+            # It checks on the worker at startup and on every tick.
+            assert heartbeat.is_alive.await_count == 2
+
+
+async def test_an_unreachable_heartbeat_is_a_failed_sweep_not_an_outage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with _running_app(await _local_settings(tmp_path)) as app:
+        _stub_sweeps(monkeypatch)
+        heartbeat = AsyncMock(spec=InMemoryWorkerHeartbeat)
+        heartbeat.is_alive.side_effect = ConnectionError("Redis is gone")
+
+        await _sweeps(app.state.container, production=True, heartbeat=heartbeat).run_due()
+
+        assert heartbeat.mark_outage_reported.await_count == 0
+        assert [row.details for row in await _sweep_log_rows(app)] == [
+            {"sweep": "worker_watch", "error": "ConnectionError"}
         ]
