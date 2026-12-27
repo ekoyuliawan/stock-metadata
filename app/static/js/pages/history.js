@@ -149,6 +149,12 @@ window.historyApp = function historyApp() {
       }
     },
 
+    onRowClick(batch, event) {
+      // The buttons answer for themselves; a click that dismisses a menu does nothing else.
+      if (event.target.closest('.hist-actions')) return undefined;
+      if (this.menuKey) return this.closeMenu();
+      return this.openDetail(batch);
+    },
     openDetail(batch) {
       if (this.isRunning(batch)) return undefined;
       this.closeMenu();
@@ -192,9 +198,16 @@ window.historyApp = function historyApp() {
     selectedPosition() {
       return this.items().findIndex((i) => i.id === this.selectedId) + 1;
     },
+    // On a phone the pane that had the focus is hidden, so it moves to the other one. Where both panes
+    // show, the back button is not displayed and focusing it does nothing.
     selectItem(id) {
       this.selectedId = id;
       this.showItem = true;
+      this.$nextTick?.(() => this.$refs.detailDialog.querySelector('.hist-back')?.focus());
+    },
+    showList() {
+      this.showItem = false;
+      this.$nextTick?.(() => this.$refs.detailDialog.querySelector('.hist-items [aria-current]')?.focus());
     },
     stepItem(step) {
       const next = this.items()[this.selectedPosition() - 1 + step];

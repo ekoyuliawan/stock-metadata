@@ -1,5 +1,6 @@
 """The History page: what each Batch is called, and the credit history."""
 
+import itertools
 import json
 import re
 from typing import Any
@@ -95,4 +96,12 @@ async def test_each_media_batch_is_named_by_its_first_item_and_partial_refunds_a
         entries = await credit_repo.list_history(session, admin.id)
         assert ("50 reserved, 20 refunded", -30) in [(e.note, e.delta) for e in entries]
         assert len(await credit_repo.list_history(session, admin.id, limit=2)) == 2
+        # A grant between a Reservation and its Refund keeps them apart, so every balance still adds up.
+        batch_id = batches[0].id
+        await credit_repo.reserve(session, admin.id, 10, CreditReason.GENERATION_RESERVE, batch_id)
+        await credit_repo.grant(session, admin.id, 50, CreditReason.ADMIN_ADJUSTMENT)
+        await credit_repo.grant(session, admin.id, 5, CreditReason.GENERATION_REFUND, batch_id)
+        newest = await credit_repo.list_history(session, admin.id, limit=4)
+        assert [e.delta for e in newest[:3]] == [5, 50, -10]
+        assert all(a.balance_after - a.delta == b.balance_after for a, b in itertools.pairwise(newest))
     await engine.dispose()

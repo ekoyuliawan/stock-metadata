@@ -169,3 +169,16 @@ test('the export links name the format, and credit changes keep their sign', () 
   assert.equal(app.signed(-5), '-5');
   assert.equal(app.signed(0), '0');
 });
+
+test('a row click opens Details, except on its buttons or while a menu is open', () => {
+  const { app, dialog } = load();
+  const click = (inActions) => ({ target: { closest: () => (inActions ? {} : null) } });
+  app.onRowClick(batch('a'), click(true));
+  assert.equal(dialog.open, false);
+  app.menuKey = 'a';
+  app.onRowClick(batch('a'), click(false));
+  assert.equal(app.menuKey, '');
+  assert.equal(dialog.open, false);
+  app.onRowClick(batch('a'), click(false));
+  assert.equal(dialog.open, true);
+});

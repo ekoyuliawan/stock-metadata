@@ -168,17 +168,17 @@ async def list_transactions(session: AsyncSession, user_id: uuid.UUID, limit: in
 
 
 async def list_history(session: AsyncSession, user_id: uuid.UUID, limit: int = 50) -> list[CreditEntry]:
-    """Newest first. The Reservations and Refunds of one Batch make one entry, dated at the latest of them."""
+    """Newest first. Neighbouring Reservations and Refunds of one Batch make one entry, dated at the latest."""
     tx = CreditTransaction
     of_batch = tx.reason.in_([CreditReason.GENERATION_RESERVE, CreditReason.GENERATION_REFUND]) & tx.batch_id.is_not(
         None
     )
     group = case((of_batch, tx.batch_id), else_=tx.id)
-
-    def total(reason: str) -> ColumnElement[int]:
-        return func.sum(case((tx.reason == reason, tx.delta), else_=0)).over(partition_by=group)
-
-    ranked = (
+    order = (tx.created_at, tx.id)
+    # Only neighbouring rows are merged, so that each entry's change still leads to its balance. Rows of one
+    # group are neighbours while their position in the whole ledger and in the group advance together.
+    island = func.row_number().over(order_by=order) - func.row_number().over(partition_by=group, order_by=order)
+    ledger = (
         select(
             tx.id,
             tx.reason,
@@ -186,14 +186,26 @@ async def list_history(session: AsyncSession, user_id: uuid.UUID, limit: int = 5
             tx.balance_after,
             tx.note,
             tx.created_at,
-            func.count().over(partition_by=group).label("rows"),
-            total(CreditReason.GENERATION_RESERVE).label("reserved"),
-            total(CreditReason.GENERATION_REFUND).label("refunded"),
-            func.row_number().over(partition_by=group, order_by=(tx.created_at.desc(), tx.id.desc())).label("rank"),
+            group.label("batch_group"),
+            island.label("island"),
         )
         .where(tx.user_id == user_id)
         .subquery()
     )
+    merged = (ledger.c.batch_group, ledger.c.island)
+
+    def total(reason: str) -> ColumnElement[int]:
+        return func.sum(case((ledger.c.reason == reason, ledger.c.delta), else_=0)).over(partition_by=merged)
+
+    ranked = select(
+        ledger,
+        func.count().over(partition_by=merged).label("rows"),
+        total(CreditReason.GENERATION_RESERVE).label("reserved"),
+        total(CreditReason.GENERATION_REFUND).label("refunded"),
+        func.row_number()
+        .over(partition_by=merged, order_by=(ledger.c.created_at.desc(), ledger.c.id.desc()))
+        .label("rank"),
+    ).subquery()
     rows = await session.execute(
         select(ranked).where(ranked.c.rank == 1).order_by(ranked.c.created_at.desc(), ranked.c.id.desc()).limit(limit)
     )

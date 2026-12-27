@@ -24,7 +24,7 @@
       <p class="hist-menu-note" x-text="exportNote({{ batch }})"></p>
       <template x-for="f in formats" :key="f.id">
         <a role="menuitem" tabindex="-1" class="ui-menu-item" :href="exportHref({{ batch }}, f.id)"
-           :download="exportName({{ batch }}, f.id)" @click="closeMenu(true)">
+           :download="exportName({{ batch }}, f.id)" @click.stop="closeMenu(true)">
           <span x-text="f.label"></span><span class="hist-menu-icon">{{ icon('download-simple', 16) }}</span>
         </a>
       </template>
@@ -93,7 +93,7 @@
               <h2 class="hist-day" x-text="day.label"></h2>
               <ul class="hist-list">
                 <template x-for="b in day.batches" :key="b.id">
-                  <li class="hist-row" :class="!isRunning(b) && 'hist-row-open'" @click="openDetail(b)">
+                  <li class="hist-row" :class="!isRunning(b) && 'hist-row-open'" @click="onRowClick(b, $event)">
                     <span class="ui-tile" :class="b.input_mode === 'text' ? 'ui-tile-orange' : 'ui-tile-violet'">
                       <template x-if="b.input_mode === 'text'">{{ icon('text-align-left', 16) }}</template>
                       <template x-if="b.input_mode !== 'text'">{{ icon('images-square', 16) }}</template>
@@ -104,7 +104,7 @@
                     </span>
                     <time class="hist-time ui-muted ui-num" :datetime="b.created_at" :title="`UTC: ${b.created_at}`" x-text="timeOf(b.created_at)"></time>
                     <span class="hist-status">{{ status('batchStatus(b)') }}</span>
-                    <span class="hist-actions" @click.stop>
+                    <span class="hist-actions">
                       <template x-if="isRunning(b)">
                         <a href="/" class="ui-btn ui-btn-sm">{{ icon('images-square', 16) }}Open in Studio</a>
                       </template>
@@ -201,7 +201,7 @@
         <template x-if="selected()">
           <article class="hist-item">
             <div class="hist-item-nav">
-              <button type="button" class="ui-btn ui-btn-sm ui-btn-ghost hist-back" @click="showItem = false">{{ icon('arrow-left', 16) }}All items</button>
+              <button type="button" class="ui-btn ui-btn-sm ui-btn-ghost hist-back" @click="showList()">{{ icon('arrow-left', 16) }}All items</button>
               <span class="ui-muted ui-num" x-text="`${selectedPosition()} of ${detail.items.length}`"></span>
               <button type="button" class="ui-btn ui-btn-sm ui-btn-icon" @click="stepItem(-1)" :disabled="selectedPosition() <= 1" aria-label="Previous item">{{ icon('caret-left', 16) }}</button>
               <button type="button" class="ui-btn ui-btn-sm ui-btn-icon" @click="stepItem(1)" :disabled="selectedPosition() >= detail.items.length" aria-label="Next item">{{ icon('caret-right', 16) }}</button>
