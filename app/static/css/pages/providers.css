@@ -90,7 +90,7 @@
     line-clamp: 2;
   }
 
-  .pm-sub { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .pm-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; min-width: 0; }
   .pm-sub small { min-width: 0; color: var(--mu); font-size: 13px; line-height: 1.35; }
   .pm-warn .pm-sub small { color: var(--am); }
 
