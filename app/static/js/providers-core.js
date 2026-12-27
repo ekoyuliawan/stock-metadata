@@ -90,5 +90,8 @@ window.Metadata.createProviderCore = function createProviderCore({ apiBase, boot
       await call(`/models/${id}`, 'DELETE');
       this.models = this.models.filter((m) => m.id !== id);
     },
+    async apiReloadModels() {
+      this.models = await call('/models', 'GET');
+    },
   };
 };

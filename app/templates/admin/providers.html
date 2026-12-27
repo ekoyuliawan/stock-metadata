@@ -1,186 +1,141 @@
 {% extends "base.html" %}
-{% from "components/_macros.html" import add_model_form, connection_test_alert, edit_model_dialog, edit_provider_dialog, key_pool_section, model_form_error_alert, preset_picker, toggle_switch %}
+{% from "components/_icons.html" import icon %}
+{% from "components/_connection_dialog.html" import connection_dialog, live_logo, tier_icon %}
+{% from "components/_connection_details.html" import connection_details, edit_model_dialog, status_icon %}
 {% block title %}Providers &amp; Models{% endblock %}
 {% block heading %}Providers &amp; Models{% endblock %}
 {% block heading_note %}The AI accounts behind Lite, Flash and Pro, and who takes over when one fails.{% endblock %}
+{% block page_css %}<link rel="stylesheet" href="/static/css/components/connection.css?v={{ ASSET_VERSION }}" />
+<link rel="stylesheet" href="/static/css/pages/providers.css?v={{ ASSET_VERSION }}" />{% endblock %}
+{% block heading_action %}
+<button type="button" class="ui-btn ui-btn-primary" @click="$dispatch('providers-add')">{{ icon('plus', 16) }}Add provider</button>
+{% endblock %}
+
+{#- One Model of a column; `row` comes from backupColumns() in static/js/pages/admin-providers.js. -#}
+{% macro model_row() %}
+<li class="pm-model" :class="{ 'pm-first': row.rank === 1, 'pm-skipped': row.note }">
+  <span class="pm-rank ui-num" x-text="row.model.allow_auto_fallback ? (row.rank ?? '–') : ''"></span>
+  {{ live_logo('row.provider.slug', 'row.provider.name') }}
+  <span class="pm-text">
+    <strong :title="`${row.model.label} (${row.model.model_id})`" x-text="row.model.label"></strong>
+    <span class="pm-sub">
+      <small class="ui-ellipsis" :title="row.note || row.model.provider_name" x-text="row.note || row.model.provider_name"></small>
+      <span class="pm-default" x-show="row.model.is_default">Default</span>
+    </span>
+  </span>
+  <span class="pm-moves">
+    {% for way, word, name in [(-1, 'up', 'arrow-up'), (1, 'down', 'arrow-down')] %}
+    <button type="button" class="ui-btn ui-btn-ghost ui-btn-icon pm-move" :class="!canMove(row, {{ way }}) && 'pm-hidden'"
+            :data-move="`{{ way }}:${row.model.id}`" :aria-label="`Move ${row.model.label} {{ word }}`"
+            :aria-disabled="isBusy('order')" @click="move(row, {{ way }}, $el)">{{ icon(name, 15) }}</button>
+    {% endfor %}
+  </span>
+  <div class="conn-more" @keydown="onMenuKeydown($event)" @click.outside="openMenu === 'o' + row.model.id && closeMenu()">
+    <button type="button" class="ui-btn ui-btn-ghost ui-btn-sm ui-btn-icon" aria-haspopup="menu"
+            :aria-expanded="openMenu === 'o' + row.model.id" :aria-label="'More for ' + row.model.label"
+            @click="toggleMenu('o' + row.model.id, $el)">{{ icon('dots-three-vertical', 17) }}</button>
+    <div class="ui-menu" role="menu" x-show="openMenu === 'o' + row.model.id" x-cloak>
+      <button type="button" role="menuitem" tabindex="-1" class="ui-menu-item" @click="openEditModel(row.model)">{{ icon('pencil-simple', 16) }}Edit</button>
+      <button type="button" role="menuitem" tabindex="-1" class="ui-menu-item" x-show="!row.model.is_default && row.model.is_active" @click="makeDefault(row.model)">{{ icon('check-circle', 16) }}Make default</button>
+      <button type="button" role="menuitem" tabindex="-1" class="ui-menu-item" @click="setActive(row.model, !row.model.is_active)">{{ icon('power', 16) }}<span x-text="row.model.is_active ? 'Switch off' : 'Switch on'"></span></button>
+      <button type="button" role="menuitem" tabindex="-1" class="ui-menu-item conn-red" @click="removeModel(row.model)">{{ icon('trash', 16) }}Delete</button>
+    </div>
+  </div>
+</li>
+{% endmacro %}
+
 {% block content %}
-<div x-data="adminProviders()" x-init="init()" class="space-y-6 min-w-0">
-  <!-- Providers & Keys -->
-  <div class="ds-card p-6 space-y-5">
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <h2 class="ds-section-title">Platform AI Providers &amp; Key Pools</h2>
-        <p class="text-[13px] ds-muted mt-0.5">Manage encrypted API key pools, proxy toggles, and health checks</p>
-      </div>
-      <button type="button" @click="showAddProvider = !showAddProvider" class="ds-btn ds-btn-primary ds-btn-sm whitespace-nowrap">
-        <span x-text="showAddProvider ? 'Close Form' : '+ New Provider'"></span>
-      </button>
-    </div>
-
-    <div x-show="showAddProvider" x-cloak class="ds-inset p-4 space-y-4">
-      {{ preset_picker('provForm') }}
-
-      <form @submit.prevent="createProvider" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-4 items-start">
-        <div class="ds-field lg:col-span-3">
-          <label for="adm-prov-name" class="ds-label">Provider Name</label>
-          <input id="adm-prov-name" type="text" x-model="provForm.name" required placeholder="e.g. 9Router Gateway" class="ds-input" />
-        </div>
-        <div class="ds-field lg:col-span-3">
-          <label for="adm-prov-proto" class="ds-label">Protocol</label>
-          <select id="adm-prov-proto" x-model="provForm.protocol" class="ds-select">
-            <option value="gemini_native">Google Gemini API</option>
-            <option value="openai_compatible">OpenAI-Compatible</option>
-            <option value="anthropic_native">Anthropic Claude API</option>
-          </select>
-        </div>
-        <div class="ds-field lg:col-span-3">
-          <label for="adm-prov-base" class="ds-label">Base URL</label>
-          <input id="adm-prov-base" type="text" x-model="provForm.base_url" placeholder="https://..." class="ds-input ds-mono" />
-          <p x-show="selectedPresetNote()" x-cloak class="ds-help" x-text="selectedPresetNote()"></p>
-        </div>
-        <div class="ds-field lg:col-span-1">
-          <label for="adm-prov-rpm" class="ds-label">RPM</label>
-          <input id="adm-prov-rpm" type="number" x-model.number="provForm.peak_rpm" min="1" max="600" class="ds-input ds-mono" />
-        </div>
-        <div class="lg:col-span-2 lg:pt-6">
-          <button type="submit" :disabled="creatingProvider" :aria-busy="creatingProvider" class="ds-btn ds-btn-primary ds-btn-md w-full whitespace-nowrap">
-            <span x-show="creatingProvider" class="ds-spinner"></span>
-            <span x-text="creatingProvider ? 'Adding...' : 'Add Provider'"></span>
-          </button>
-        </div>
-      </form>
-    </div>
-
-    <div class="space-y-3">
-      <template x-for="prov in providers" :key="prov.id">
-        <div class="ds-inset p-4 space-y-3">
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <div class="min-w-0">
-              <div class="flex flex-wrap items-center gap-2">
-                <span class="ds-card-title" x-text="prov.name"></span>
-                <span x-show="prov.keys.length === 0" class="ds-badge ds-badge-warning">0 keys · models hidden in Metadata Studio</span>
-              </div>
-              <div class="flex flex-wrap items-center gap-2 text-[12.5px] ds-muted ds-mono mt-1">
-                <span class="ds-badge ds-badge-neutral font-sans" x-text="window.Metadata.formatLabel('protocol', prov.protocol)"></span>
-                <span class="truncate max-w-[220px] sm:max-w-[340px]" :title="prov.base_url || 'Default endpoint'" x-text="prov.base_url || 'Default endpoint'"></span>
-                <span class="ds-badge ds-badge-neutral" x-text="`${prov.peak_rpm} RPM`"></span>
-              </div>
-            </div>
-            <div class="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
-              <div x-show="prov.protocol === 'gemini_native'">
-                {{ toggle_switch('Use Default Proxy', 'prov.use_proxy', 'toggleProxy(prov, $event)', "isBusy('proxy:' + prov.id)", 'text-sm font-medium pr-1') }}
-              </div>
-              <button type="button" @click="openKeyForms[prov.id] = !openKeyForms[prov.id]" class="ds-btn ds-btn-secondary ds-btn-sm whitespace-nowrap">
-                <span x-text="openKeyForms[prov.id] ? 'Close Key Form' : '+ Add Key'"></span>
-              </button>
-              <button type="button" @click="openEditProvider(prov)" class="ds-btn ds-btn-secondary ds-btn-sm whitespace-nowrap">Edit</button>
-              <button type="button" @click="testProv(prov)" :disabled="isBusy('test:' + prov.id)" :aria-busy="isBusy('test:' + prov.id)" class="ds-btn ds-btn-secondary ds-btn-sm whitespace-nowrap">
-                <span x-show="isBusy('test:' + prov.id)" class="ds-spinner"></span>
-                <span x-text="isBusy('test:' + prov.id) ? 'Testing...' : 'Test'"></span>
-              </button>
-              <button type="button" @click="deleteProvider(prov)" :disabled="isBusy('delProv:' + prov.id)" :aria-busy="isBusy('delProv:' + prov.id)" class="ds-btn ds-btn-danger ds-btn-sm whitespace-nowrap">
-                <span x-show="isBusy('delProv:' + prov.id)" class="ds-spinner"></span>
-                <span x-text="isBusy('delProv:' + prov.id) ? 'Deleting...' : 'Delete'"></span>
-              </button>
-            </div>
-          </div>
-
-          {{ key_pool_section('adm-k', 'ds-card p-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end') }}
-
-          <!-- Inline Test Result (3-state: healthy / degraded / failed) -->
-          {{ connection_test_alert() }}
-        </div>
-      </template>
-    </div>
+<div x-data="adminProviders()" @providers-add.window="openAddConnection()" @hashchange.window="readTab()">
+  <div class="ui-card ui-empty" x-show="!providers.length" x-cloak>
+    <span class="ui-tile ui-tile-violet">{{ icon('cube', 16) }}</span>
+    <p>The AI accounts behind Lite, Flash and Pro will be listed here.</p>
+    <button type="button" class="ui-btn" @click="openAddConnection()">{{ icon('plus', 16) }}Add provider</button>
   </div>
 
-  <!-- Model Catalog & Auto-Fallback Order -->
-  <div class="ds-card p-6 space-y-5">
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <h2 class="ds-section-title">Model Catalog &amp; Auto-Fallback Priority</h2>
-        <p class="text-[13px] ds-muted mt-0.5">Auto-fallback stays strictly within the same tier ordered by priority ascending</p>
+  <section class="ui-card pm" x-show="providers.length" x-cloak>
+    <div class="ui-tabs pm-tabs" role="tablist" aria-label="Providers and models" @keydown="onTabKeydown($event)">
+      {% for key, label in [('order', 'Backup order'), ('providers', 'Providers')] %}
+      <button type="button" role="tab" id="pm-tab-{{ key }}" aria-controls="pm-{{ key }}" :aria-selected="tab === '{{ key }}'"
+              :tabindex="tab === '{{ key }}' ? 0 : -1" @click="setTab('{{ key }}')">{{ label }}</button>
+      {% endfor %}
+    </div>
+
+    <div id="pm-order" class="pm-panel" role="tabpanel" aria-labelledby="pm-tab-order" x-show="tab === 'order'">
+      <p class="ui-muted pm-lead">A file starts with the model chosen in Metadata Studio. If that model fails, the numbered ones in its column take over, starting at 1.</p>
+      <label class="ui-field pm-search" x-show="searchable()">
+        <span class="ui-sr-only">Search models</span>
+        <input type="search" x-model="search" placeholder="Search models" autocomplete="off">
+      </label>
+      <div class="ui-notice ui-notice-error pm-error" role="alert" x-show="orderError">
+        {{ icon('x-circle') }}
+        <span class="conn-wrap" x-text="orderError"></span>
       </div>
-      <div class="flex flex-wrap items-center gap-2.5">
-        <div class="ds-segmented" role="tablist" aria-label="Filter models by tier">
-          <button type="button" @click="tierFilter=''" :class="tierFilter==='' ? 'is-active' : ''" class="ds-segmented-btn">All</button>
-          <button type="button" @click="tierFilter='lite'" :class="tierFilter==='lite' ? 'is-active' : ''" class="ds-segmented-btn">Lite</button>
-          <button type="button" @click="tierFilter='flash'" :class="tierFilter==='flash' ? 'is-active' : ''" class="ds-segmented-btn">Flash</button>
-          <button type="button" @click="tierFilter='pro'" :class="tierFilter==='pro' ? 'is-active' : ''" class="ds-segmented-btn">Pro</button>
-        </div>
-        <select x-model="providerFilter" aria-label="Filter models by provider" class="ds-select ds-select-sm w-auto">
-          <option value="">All Providers</option>
-          <template x-for="p in providers" :key="p.id">
-            <option :value="p.id" x-text="p.name"></option>
-          </template>
-        </select>
-        <button type="button" @click="showAddModel = !showAddModel" class="ds-btn ds-btn-secondary ds-btn-sm whitespace-nowrap">
-          <span x-text="showAddModel ? 'Close Form' : '+ Add Model'"></span>
-        </button>
+      <p class="ui-sr-only" role="status" x-text="orderNews"></p>
+
+      <div class="pm-columns">
+        <template x-for="col in columns()" :key="col.tier">
+          <section class="pm-column" :aria-labelledby="'pm-tier-' + col.tier">
+            <h2 class="pm-column-head" :id="'pm-tier-' + col.tier">
+              {{ tier_icon('col.tier') }}<span x-text="col.name"></span>
+              <small class="ui-muted ui-num" x-text="col.cost"></small>
+            </h2>
+            <ol class="pm-list" x-show="col.ranked.length">
+              <template x-for="row in col.ranked" :key="row.model.id">
+                {{ model_row() }}
+              </template>
+            </ol>
+            <div x-show="col.manual.length">
+              <h3 class="pm-manual ui-muted">Only when chosen</h3>
+              <ul class="pm-list">
+                <template x-for="row in col.manual" :key="row.model.id">
+                  {{ model_row() }}
+                </template>
+              </ul>
+            </div>
+            <p class="ui-muted pm-none" x-show="col.empty">No models in this tier yet.</p>
+            <p class="ui-muted pm-none" x-show="searching() && !col.empty && !col.ranked.length && !col.manual.length">No model matches that.</p>
+          </section>
+        </template>
       </div>
     </div>
 
-    {{ model_form_error_alert() }}
-    {{ add_model_form('adm-m', is_admin=True, collapsible=True) }}
-
-    <div class="ds-table-wrap ds-scroll" tabindex="0" role="region" aria-label="Model catalog">
-      <table class="ds-table ds-table-compact ds-table-responsive">
-        <thead>
-          <tr>
-            <th>Model</th>
-            <th>Provider</th>
-            <th>Tier &amp; Thinking</th>
-            <th>Fallback</th>
-            <th class="text-center">Default</th>
-            <th class="text-right">Actions</th>
-          </tr>
-        </thead>
-        <tbody>
-          <template x-for="m in filteredModels()" :key="m.id">
-            <tr>
-              <td data-label="Model" class="max-w-[220px]">
-                <div class="font-semibold truncate" :title="m.label" x-text="m.label"></div>
-                <div class="ds-mono text-xs ds-muted truncate" :title="m.model_id" x-text="m.model_id"></div>
-              </td>
-              <td data-label="Provider" class="text-[13px]" x-text="m.provider_name"></td>
-              <td data-label="Tier & Thinking">
-                <div class="inline-flex items-center gap-1.5">
-                  <span class="ds-badge ds-badge-neutral ds-mono" x-text="window.Metadata.formatLabel('tier', m.tier)"></span>
-                  <span class="ds-mono text-xs ds-muted" x-text="window.Metadata.formatLabel('thinking', m.thinking_level)"></span>
-                </div>
-              </td>
-              <td data-label="Fallback">
-                <span class="ds-badge ds-mono" :class="m.allow_auto_fallback ? 'ds-badge-accent' : 'ds-badge-neutral'"
-                      x-text="m.allow_auto_fallback ? `#${m.fallback_priority} Auto` : 'Manual'"></span>
-              </td>
-              <td data-label="Default" class="text-center">
-                <input type="radio" name="def_model" :checked="m.is_default" :disabled="settingDefaultId === m.id"
-                       @change="setDefault(m, $event)" aria-label="Default model" class="w-4 h-4 cursor-pointer" />
-              </td>
-              <td data-label="Actions" class="text-right whitespace-nowrap space-x-1.5">
-                <button type="button" @click="openEditModel(m)" class="ds-btn ds-btn-secondary ds-btn-sm">Edit</button>
-                <button type="button" @click="deleteModel(m)" :disabled="isBusy('delModel:' + m.id)" :aria-busy="isBusy('delModel:' + m.id)"
-                        class="ds-btn ds-btn-danger ds-btn-sm">
-                  <span x-show="isBusy('delModel:' + m.id)" class="ds-spinner"></span>
-                  <span x-text="isBusy('delModel:' + m.id) ? 'Deleting...' : 'Delete'"></span>
-                </button>
-              </td>
-            </tr>
-          </template>
-          <tr x-show="filteredModels().length === 0">
-            <td colspan="6" class="ds-empty-state">No models match the active filters.</td>
-          </tr>
-        </tbody>
-      </table>
+    <div id="pm-providers" class="pm-panel pm-panel-list" role="tabpanel" aria-labelledby="pm-tab-providers" x-show="tab === 'providers'">
+      <ul class="pm-providers">
+        <template x-for="p in providers" :key="p.id">
+          <li class="pm-provider">
+            {{ live_logo('p.slug', 'p.name', 36) }}
+            <span class="pm-name">
+              <strong class="ui-ellipsis" :title="p.name" x-text="p.name"></strong>
+              <small class="ui-muted" x-text="modelCountText(p)"></small>
+            </span>
+            <span class="ui-muted ui-num pm-keys" x-text="keysText(p)"></span>
+            <span class="ui-status pm-state">
+              {{ status_icon('statusOf(p).kind') }}
+              <span x-text="statusOf(p).text"></span>
+            </span>
+            <button type="button" class="ui-btn ui-btn-sm pm-manage" @click="openManage(p)"
+                    :aria-label="(p.keys.length ? 'Manage ' : 'Add a key to ') + p.name"
+                    x-text="p.keys.length ? 'Manage' : 'Add key'"></button>
+          </li>
+        </template>
+      </ul>
     </div>
-  </div>
+  </section>
 
-  {{ edit_provider_dialog() }}
+  <dialog x-ref="manageDialog" class="ui-dialog conn-manage" closedby="any" :aria-label="current()?.name" @close="onManageClosed()">
+    <template x-for="p in current() ? [current()] : []" :key="p.id">
+      {{ connection_details('Delete provider', 'Send Gemini requests through a proxy', in_dialog=True) }}
+    </template>
+  </dialog>
+
+  {{ connection_dialog(choose_protocol=True) }}
+
   {{ edit_model_dialog() }}
 </div>
 {% endblock %}
 {% block scripts %}
 <script id="providers-boot-data" type="application/json">{{ boot_data|tojson }}</script>
 <script src="/static/js/providers-core.js?v={{ ASSET_VERSION }}"></script>
-<script src="/static/js/pages/providers.js?v={{ ASSET_VERSION }}"></script>
+<script src="/static/js/connection-parts.js?v={{ ASSET_VERSION }}"></script>
+<script src="/static/js/pages/admin-providers.js?v={{ ASSET_VERSION }}"></script>
 {% endblock %}

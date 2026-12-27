@@ -16,6 +16,7 @@ from app.core.constants import (
 from app.domain.catalog_scope import PLATFORM_SCOPE, ByokUserScope
 from app.domain.temporary_preview import clamp_preview_limit_mb
 from app.models import User
+from app.repositories import provider_repo
 from app.services import (
     admin_service,
     auth_service,
@@ -161,6 +162,10 @@ async def admin_settings_ctx(
 async def admin_providers_ctx(request: Request, session: AsyncSession, user: User) -> dict[str, Any]:
     ctx = await base_ctx(request, session, user, "admin_providers")
     ctx.update(await ScopedCatalog(session, PLATFORM_SCOPE).boot_context())
+    cfg = await provider_repo.get_settings_row(session)
+    ctx["boot_data"]["tier_costs"] = {
+        "lite": cfg.tier_cost_lite, "flash": cfg.tier_cost_flash, "pro": cfg.tier_cost_pro,
+    }
     return ctx
 
 

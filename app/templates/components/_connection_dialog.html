@@ -1,5 +1,5 @@
 {#- "Add connection" in three steps: service, key, models. The page mixes `createConnectionDialog()` from
-    static/js/pages/connections.js into its Alpine component. Styles: static/css/pages/connections.css. -#}
+    static/js/connection-parts.js into its Alpine component. Styles: static/css/components/connection.css. -#}
 {% from "components/_icons.html" import icon %}
 
 {#- A service's logo chosen in the browser, or the first letter of its name. -#}
@@ -16,7 +16,8 @@
 <span class="ui-pink" x-show="{{ tier }} === 'pro'">{{ icon('sketch-logo', 16) }}</span>
 {%- endmacro %}
 
-{% macro connection_dialog() %}
+{#- `choose_protocol`: "Other service" also asks which protocol it speaks. -#}
+{% macro connection_dialog(choose_protocol=False) %}
 <dialog x-ref="connectionDialog" class="ui-dialog conn-dialog" closedby="any" aria-labelledby="conn-dialog-title" @close="onWizardClosed()">
   <div class="ui-dialog-body">
     <div class="conn-step">
@@ -54,6 +55,17 @@
           <input type="url" x-model="wizard.address" maxlength="500" :required="needsAddress()" :readonly="finding()" placeholder="https://">
         </label>
         <p class="ui-muted conn-help" x-show="addressHint() || keyNote()" x-text="addressHint() || keyNote()"></p>
+        {% if choose_protocol %}
+        <label class="ui-field conn-gap" x-show="needsName()">
+          <span>Protocol</span>
+          <select class="ui-select" x-model="wizard.protocol" x-init="$nextTick(() => $el.value = wizard.protocol)"
+                  :disabled="finding() || Boolean(wizard.providerId)">
+            <option value="">OpenAI-compatible</option>
+            <option value="anthropic_native">Anthropic Claude API</option>
+            <option value="gemini_native">Google Gemini API</option>
+          </select>
+        </label>
+        {% endif %}
         <label class="ui-field conn-gap" x-show="!keySaved()">
           <span>API key</span>
           <input type="password" x-model="wizard.key" autocomplete="off" maxlength="500" spellcheck="false"

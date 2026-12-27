@@ -4,7 +4,10 @@ import path from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const SCRIPTS = ['app/static/js/workspace.js', 'app/static/js/providers-core.js', 'app/static/js/pages/connections.js'];
+const SCRIPTS = [
+  'app/static/js/workspace.js', 'app/static/js/providers-core.js', 'app/static/js/connection-parts.js',
+  'app/static/js/pages/connections.js',
+];
 
 const PRESETS = [
   ['gemini', 'Google Gemini', 'gemini_native', 'https://generativelanguage.googleapis.com', 5],
@@ -584,7 +587,7 @@ test('the dialog still closes when the form that opened it has left the page', a
 
 test('deleting the selected connection selects another one', async () => {
   const { app } = load({ boot: { providers: [provider('p'), provider('q', { keys: [key('a')] })] } });
-  await app.deleteConnection(app.providers[0]);
+  await app.deleteProvider(app.providers[0]);
   assert.equal(app.selectedId, 'q');
   assert.equal(app.providers.length, 1);
 });
