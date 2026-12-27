@@ -1,0 +1,276 @@
+/* One connection's details and the "Add connection" dialog, on API Connections and Providers & Models. */
+@layer components {
+  .conn-details { padding: 20px 22px 10px; container-type: inline-size; }
+
+  .conn-head {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+
+  .conn-head-text { flex: 1; min-width: 0; }
+
+  .conn-head h2 {
+    margin: 0;
+    font-size: 21px;
+    font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: -0.015em;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+
+  .conn-head p { margin: 0; }
+  .conn-gap { margin-top: 16px; }
+  .conn-end { margin-left: auto; }
+  .conn-wrap { min-width: 0; overflow-wrap: anywhere; }
+  .conn-red { color: var(--red); }
+
+  .ui-notice:has(> .conn-end) { align-items: center; }
+  .ui-notice > .conn-end { flex: none; margin-top: -5px; margin-bottom: -5px; }
+  .ui-notice > .conn-wrap { flex: 1; }
+
+  .conn-section { margin-top: 20px; }
+
+  .conn-section-head {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--ln);
+  }
+
+  .conn-section-head h3 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -0.005em;
+  }
+
+  .conn-section-head .ui-num { font-size: 13px; }
+
+  .conn-key {
+    display: grid;
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1.1fr) 150px;
+    gap: 2px 14px;
+    align-items: center;
+    min-height: 52px;
+    padding: 6px 0;
+  }
+
+  .conn-key + .conn-key { border-top: 1px solid var(--ln); }
+  .conn-key-name { display: flex; flex-direction: column; min-width: 0; }
+  .conn-key strong,
+  .conn-model strong { font-weight: 600; }
+  .conn-key small { font: 500 12px/1.3 var(--mono); }
+  .conn-actions { display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+  .conn-more { position: relative; flex: none; }
+
+  .conn-more > .ui-menu {
+    top: calc(100% + 4px);
+    right: 0;
+    width: 190px;
+  }
+
+  .conn-model {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 84px auto auto;
+    gap: 0 12px;
+    align-items: center;
+    min-height: 52px;
+  }
+
+  .conn-model + .conn-model { border-top: 1px solid var(--ln); }
+
+  .conn-tier {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .conn-row-error {
+    grid-column: 1 / -1;
+    margin: 0 0 8px;
+    color: var(--red);
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+
+  .conn-none { margin: 14px 0; }
+
+  .conn-inline { max-width: 440px; padding: 12px 0 4px; }
+  .conn-inline p { margin: 10px 0 14px; }
+
+  .conn-advanced { margin-top: 12px; }
+  .conn-advanced-toggle { margin-left: -10px; }
+  .conn-caret { display: flex; transition: transform 160ms var(--ease); }
+  .conn-advanced-toggle[aria-expanded='true'] .conn-caret { transform: rotate(180deg); }
+
+  .conn-advanced form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 170px;
+    gap: 14px;
+    padding: 10px 0 12px;
+  }
+
+  .conn-advanced form > p { margin: 0; font-size: 13px; }
+  .conn-wide,
+  .conn-proxy { grid-column: 1 / -1; }
+  .conn-proxy { display: flex; flex-direction: column; gap: 8px; }
+  .conn-switch-row { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+  .conn-settings-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+
+  /* The dialog */
+  .conn-step {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: -6px -8px 6px 0;
+    font-size: 13px;
+  }
+
+  .conn-dialog-title {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: -0.015em;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+  }
+
+  .conn-services { margin-top: 14px; }
+  .conn-services > p { margin: 0; }
+
+  .conn-services > div {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  .conn-service {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 48px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--el);
+    color: inherit;
+    font: 600 14px/1.3 var(--sans);
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 140ms var(--ease);
+  }
+
+  .conn-service:hover { background: var(--hov); }
+
+  .conn-help { margin: 8px 0 0; font-size: 13px; }
+  .conn-safe { display: flex; align-items: center; gap: 8px; margin: 14px 0 0; }
+  .conn-lead { margin: 4px 0 8px; }
+  .conn-loading { display: flex; align-items: center; gap: 8px; margin: 16px 0 0; }
+
+  .conn-found {
+    max-height: min(340px, 42dvh);
+    margin: 0;
+    padding: 0 3px;
+    overflow-y: auto;
+    list-style: none;
+  }
+
+  .conn-found li + li { border-top: 1px solid var(--ln); }
+
+  .conn-found-row {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-height: 52px;
+  }
+
+  .conn-found-row > strong { flex: 1; font-weight: 600; }
+  .conn-added { font-size: 13px; }
+
+  .conn-pick {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    flex: none;
+  }
+
+  .conn-pick select {
+    height: 32px;
+    padding: 0 2px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: var(--pan);
+    color: var(--tx);
+    font: 600 13px/1 var(--sans);
+    cursor: pointer;
+  }
+
+  .conn-pick select:hover:not(:disabled) { border-color: var(--bd); }
+
+  .conn-hand { display: flex; align-items: flex-end; gap: 8px; }
+  .conn-hand .ui-field { flex: 1; min-width: 0; }
+  .conn-hand .ui-btn { height: 42px; }
+
+  /* The details in a dialog of their own */
+  .conn-manage .conn-details { padding: 18px 22px 10px; }
+  .conn-close { flex: none; margin-right: -8px; }
+
+  .conn-pair {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  @media (max-width: 900px) {
+    .conn-details { padding: 16px 16px 6px; }
+    .conn-head { flex-wrap: wrap; }
+    .conn-head > .conn-test { width: 100%; order: 1; }
+    .ui-notice:has(> .conn-end) { flex-wrap: wrap; }
+
+    .conn-model { grid-template-columns: minmax(0, 1fr) 68px auto auto; gap: 0 8px; }
+    .conn-service { height: 54px; }
+    .conn-pick select { height: 44px; font-size: 16px; }
+    .conn-hand .ui-btn { height: 48px; }
+    .conn-advanced form { grid-template-columns: minmax(0, 1fr); }
+  }
+
+  /* The details are narrow on a phone and in a dialog. */
+  @container (max-width: 600px) {
+    .conn-key {
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 4px 10px;
+      padding: 10px 0;
+    }
+
+    .conn-key-used { order: 3; }
+    .conn-actions { order: 4; }
+  }
+
+  @media (max-width: 420px) {
+    .conn-pair { grid-template-columns: minmax(0, 1fr); }
+    .conn-found-row { flex-wrap: wrap; gap: 4px 8px; padding: 6px 0; }
+    .conn-found-row > strong { min-width: calc(100% - 40px); }
+    .conn-found-row > .conn-pick { margin-left: 36px; margin-right: auto; }
+  }
+
+  @media (forced-colors: active) {
+    .conn-service { border: 1px solid CanvasText; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .conn-service,
+    .conn-caret { transition: none; }
+  }
+}

@@ -251,22 +251,6 @@ _metadataRoot.Metadata = Object.assign(_metadataRoot.Metadata || {}, (() => {
     };
   }
 
-  function alertClassForTest(res) {
-    if (!res) return '';
-    if (res.status === 'healthy' || (res.success && !res.status)) return 'ds-alert-success';
-    if (res.status === 'degraded') return 'ds-alert-warning';
-    return 'ds-alert-danger';
-  }
-
-  function formatTestHeadline(res) {
-    if (!res) return '';
-    if (res.status === 'healthy' || res.success) {
-      const prefix = res.model_id ? `OK · ${res.model_id}` : 'OK';
-      return `${prefix} (${res.latency_ms} ms): ${res.response_text}`;
-    }
-    return res.error || 'Connection test failed.';
-  }
-
   return {
     getCookie,
     readJsonScript,
@@ -278,8 +262,6 @@ _metadataRoot.Metadata = Object.assign(_metadataRoot.Metadata || {}, (() => {
     formatMetadataBundle,
     humanizeModelLabel,
     localizeTimestamps,
-    alertClassForTest,
-    formatTestHeadline,
     confirm,
     setLabels,
     formatLabel,

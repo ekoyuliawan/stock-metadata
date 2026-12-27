@@ -1,20 +1,15 @@
 {% extends "base.html" %}
 {% from "components/_icons.html" import icon %}
-{% from "components/_connection_dialog.html" import connection_dialog, live_logo, tier_icon %}
+{% from "components/_connection_dialog.html" import connection_dialog, live_logo %}
+{% from "components/_connection_details.html" import connection_details, edit_model_dialog, status_icon %}
 {% block title %}API Connections{% endblock %}
-{% block page_css %}<link rel="stylesheet" href="/static/css/pages/connections.css?v={{ ASSET_VERSION }}" />{% endblock %}
+{% block page_css %}<link rel="stylesheet" href="/static/css/components/connection.css?v={{ ASSET_VERSION }}" />
+<link rel="stylesheet" href="/static/css/pages/connections.css?v={{ ASSET_VERSION }}" />{% endblock %}
 {% block heading %}API Connections{% endblock %}
 {% block heading_note %}Use your own AI account and generate for 0 credits.{% endblock %}
 {% block heading_action %}
 <button type="button" class="ui-btn ui-btn-primary" @click="$dispatch('connections-add')">{{ icon('plus', 16) }}Add connection</button>
 {% endblock %}
-
-{% macro status_icon(kind) -%}
-<span class="ui-status-ok" x-show="{{ kind }} === 'ok'">{{ icon('check-circle', 16) }}</span>
-<span class="ui-status-warn" x-show="{{ kind }} === 'warn'">{{ icon('warning-circle', 16) }}</span>
-<span class="ui-status-wait" x-show="{{ kind }} === 'wait'">{{ icon('circle-dashed', 16) }}</span>
-<span class="ui-status-rest" x-show="{{ kind }} === 'rest'">{{ icon('moon', 16) }}</span>
-{%- endmacro %}
 
 {% block content %}
 <div x-data="connectionsApp()" @connections-add.window="openAddConnection()">
@@ -44,198 +39,19 @@
 
     <div x-ref="details" class="conn-main">
       <template x-for="p in current() ? [current()] : []" :key="p.id">
-        <section class="ui-card conn-details" :aria-label="p.name">
-          <header class="conn-head">
-            {{ live_logo('p.slug', 'p.name', 44) }}
-            <div class="conn-head-text">
-              <h2 :title="p.name" x-text="p.name"></h2>
-              <p class="ui-muted" x-text="subtitle(p)"></p>
-            </div>
-            <button type="button" class="ui-btn" x-show="activeKeys(p).length" @click="testConnection(p)" :disabled="testing(p)" :aria-busy="testing(p)">
-              <span class="ui-spinner" x-show="testing(p)"></span>
-              <span x-show="!testing(p)">{{ icon('pulse', 17) }}</span>
-              <span x-text="testing(p) ? 'Testing…' : 'Test connection'"></span>
-            </button>
-          </header>
-
-          <div role="status">
-            <template x-if="testSummary(p)">
-              <div class="ui-notice conn-gap">
-                <span class="ui-status-ok" x-show="testSummary(p).kind === 'ok'">{{ icon('check-circle') }}</span>
-                <span class="ui-status-warn" x-show="testSummary(p).kind === 'warn'">{{ icon('warning-circle') }}</span>
-                <span class="ui-status-fail" x-show="testSummary(p).kind === 'fail'">{{ icon('x-circle') }}</span>
-                <span class="conn-wrap" x-text="testSummary(p).text"></span>
-                <button type="button" class="ui-btn ui-btn-sm conn-end" x-show="testSummary(p).found" @click="openFound(p)"
-                        x-text="`Found ${testSummary(p).found} ${testSummary(p).found === 1 ? 'model' : 'models'}`"></button>
-              </div>
-            </template>
-          </div>
-
-          <div class="ui-notice ui-notice-info conn-gap" x-show="restNotice(p)">
-            {{ icon('moon', 20) }}
-            <span class="conn-wrap" x-text="restNotice(p)"></span>
-          </div>
-
-          <div class="conn-section">
-            <div class="conn-section-head">
-              <span class="ui-tile ui-tile-green">{{ icon('key', 15) }}</span>
-              <h3>API keys</h3>
-              <span class="ui-muted ui-num" x-text="p.keys.length || ''"></span>
-              <button type="button" class="ui-btn ui-btn-sm conn-end" x-show="p.keys.length" @click="openAddKey(p)">{{ icon('plus', 14) }}Add key</button>
-            </div>
-            <template x-for="(k, i) in p.keys" :key="k.id">
-              <div class="conn-key">
-                <div class="conn-key-name">
-                  <strong class="ui-ellipsis" :title="keyName(k, i)" x-text="keyName(k, i)"></strong>
-                  <small class="ui-muted ui-ellipsis" x-text="k.key_hint"></small>
-                </div>
-                <span class="ui-muted ui-num conn-key-used" x-text="requestsText(k)"></span>
-                <span class="ui-status conn-key-state">
-                  {{ status_icon('keyStatus(k).kind') }}
-                  <span x-text="keyStatus(k).text"></span>
-                </span>
-                <div class="conn-actions">
-                  <button type="button" class="ui-btn ui-btn-sm" x-show="restMinutes(k)" @click="useKeyNow(p, k)" :disabled="isBusy('resetKey:' + k.id)">Use it now</button>
-                  <div class="conn-more" @keydown="onMenuKeydown($event)" @click.outside="openMenu === 'k' + k.id && closeMenu()">
-                    <button type="button" class="ui-btn ui-btn-ghost ui-btn-sm ui-btn-icon" aria-haspopup="menu"
-                            :aria-expanded="openMenu === 'k' + k.id" :aria-label="'More for ' + keyName(k, i)" @click="toggleMenu('k' + k.id, $el)">{{ icon('dots-three-vertical', 17) }}</button>
-                    <div class="ui-menu" role="menu" x-show="openMenu === 'k' + k.id" x-cloak>
-                      <button type="button" role="menuitem" tabindex="-1" class="ui-menu-item conn-red" @click="removeKey(p, k, i)">{{ icon('trash', 16) }}Remove</button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </template>
-            <template x-if="!p.keys.length">
-              <form class="conn-inline" @submit.prevent="connectInline(p)">
-                <label class="ui-field">
-                  <span>API key</span>
-                  <input type="password" x-model="inlineKey" autocomplete="off" maxlength="500" spellcheck="false" :placeholder="keyPlaceholder(p.slug)">
-                </label>
-                <p class="ui-muted">Copy it from your account page at the service. It is stored encrypted and never shown again.</p>
-                <button type="submit" class="ui-btn" :disabled="!inlineKey.trim()" x-text="modelsOf(p.id).length ? 'Add key' : 'Find models'">Find models</button>
-              </form>
-            </template>
-          </div>
-
-          <div class="conn-section">
-            <div class="conn-section-head">
-              <span class="ui-tile ui-tile-violet">{{ icon('cube', 15) }}</span>
-              <h3>Models</h3>
-              <span class="ui-muted ui-num" x-text="modelsText(p)"></span>
-              <button type="button" class="ui-btn ui-btn-sm conn-end" @click="openAddModel(p)">{{ icon('plus', 14) }}Add model</button>
-            </div>
-            <p class="ui-muted conn-none" x-show="!modelsOf(p.id).length">No models yet. Add one to choose it in Metadata Studio.</p>
-            <template x-for="m in modelsOf(p.id)" :key="m.id">
-              <div class="conn-model">
-                <strong class="ui-ellipsis" :title="`${m.label} (${m.model_id})`" x-text="m.label"></strong>
-                <span class="conn-tier">{{ tier_icon('m.tier') }}<span x-text="tierName(m.tier)"></span></span>
-                <input type="checkbox" role="switch" class="ui-switch" :aria-label="m.label" :checked="m.is_active"
-                       :disabled="isBusy('model:' + m.id)" @change="toggleModel(m, $event)">
-                <div class="conn-more" @keydown="onMenuKeydown($event)" @click.outside="openMenu === 'm' + m.id && closeMenu()">
-                  <button type="button" class="ui-btn ui-btn-ghost ui-btn-sm ui-btn-icon" aria-haspopup="menu"
-                          :aria-expanded="openMenu === 'm' + m.id" :aria-label="'More for ' + m.label" @click="toggleMenu('m' + m.id, $el)">{{ icon('dots-three-vertical', 17) }}</button>
-                  <div class="ui-menu" role="menu" x-show="openMenu === 'm' + m.id" x-cloak>
-                    <button type="button" role="menuitem" tabindex="-1" class="ui-menu-item" x-show="activeKeys(p).length" @click="testConnection(p, m)">{{ icon('pulse', 16) }}Test this model</button>
-                    <button type="button" role="menuitem" tabindex="-1" class="ui-menu-item" @click="openEditModel(m)">{{ icon('pencil-simple', 16) }}Edit</button>
-                    <button type="button" role="menuitem" tabindex="-1" class="ui-menu-item conn-red" @click="removeModel(m)">{{ icon('trash', 16) }}Delete</button>
-                  </div>
-                </div>
-                <p class="conn-row-error" role="alert" x-show="modelErrors[m.id]" x-text="modelErrors[m.id]"></p>
-              </div>
-            </template>
-          </div>
-
-          <div class="conn-advanced">
-            <button type="button" class="ui-btn ui-btn-ghost ui-btn-sm conn-advanced-toggle" :aria-expanded="advancedOpen" @click="advancedOpen = !advancedOpen">
-              {{ icon('gear-six', 17) }}Advanced settings<span class="conn-caret">{{ icon('caret-down', 13) }}</span>
-            </button>
-            <form x-show="advancedOpen" x-cloak @submit.prevent="saveSettings()">
-              <label class="ui-field">
-                <span>Name</span>
-                <input type="text" x-model="settings.name" required maxlength="80">
-              </label>
-              <label class="ui-field">
-                <span>Requests a minute</span>
-                <input type="number" x-model.number="settings.peak_rpm" required min="1" max="600">
-              </label>
-              <label class="ui-field conn-wide">
-                <span>Address</span>
-                <input type="text" x-model="settings.base_url" maxlength="500" :required="p.protocol !== 'gemini_native'" spellcheck="false"
-                       :placeholder="p.protocol === 'gemini_native' ? 'Leave blank for the usual Google address' : 'https://'">
-              </label>
-              <template x-if="p.protocol === 'gemini_native'">
-                <div class="conn-proxy">
-                  <label class="conn-switch-row">
-                    <input type="checkbox" role="switch" class="ui-switch" :checked="p.use_proxy" :disabled="isBusy('proxy:' + p.id)" @change="toggleProxy(p, $event)">
-                    Send Gemini requests through a custom proxy
-                  </label>
-                  <label class="ui-field">
-                    <span>Proxy address</span>
-                    <input type="url" x-model="settings.custom_proxy_url" maxlength="500" placeholder="Leave blank for the default proxy, if there is one">
-                  </label>
-                </div>
-              </template>
-              <p class="ui-muted conn-wide">Speaks <span x-text="window.Metadata.formatLabel('protocol', p.protocol)"></span>.</p>
-              <div class="ui-notice ui-notice-error conn-wide" role="alert" x-show="settingsError">
-                {{ icon('x-circle') }}
-                <span class="conn-wrap" x-text="settingsError"></span>
-              </div>
-              <div class="conn-wide conn-settings-actions">
-                <button type="submit" class="ui-btn" :disabled="!settingsDirty() || isBusy('saveSettings')" :aria-busy="isBusy('saveSettings')">
-                  <span class="ui-spinner" x-show="isBusy('saveSettings')"></span>Save settings
-                </button>
-                <button type="button" class="ui-btn ui-btn-danger conn-end" @click="deleteConnection(p)" :disabled="isBusy('delProv:' + p.id)">{{ icon('trash', 16) }}Delete connection</button>
-              </div>
-            </form>
-          </div>
-        </section>
+        {{ connection_details('Delete connection', 'Send Gemini requests through a custom proxy') }}
       </template>
     </div>
   </div>
 
   {{ connection_dialog() }}
 
-  <dialog x-ref="editModelDialog" class="ui-dialog" closedby="any" aria-labelledby="edit-model-title">
-    <form class="ui-dialog-body" @submit.prevent="saveModelEdit()">
-      <div class="ui-dialog-head">
-        <h2 id="edit-model-title">Edit model</h2>
-        <button type="button" class="ui-btn ui-btn-ghost ui-btn-icon" @click="closeEditModel()" aria-label="Close">{{ icon('x') }}</button>
-      </div>
-      <label class="ui-field conn-gap"><span>Model ID</span><input type="text" x-model="editForm.model_id" required maxlength="120" spellcheck="false"></label>
-      <label class="ui-field conn-gap"><span>Name</span><input type="text" x-model="editForm.label" required maxlength="80"></label>
-      <div class="conn-pair conn-gap">
-        <label class="ui-field">
-          <span>Tier</span>
-          <select class="ui-select" x-model="editForm.tier"><option value="lite">Lite</option><option value="flash">Flash</option><option value="pro">Pro</option></select>
-        </label>
-        <label class="ui-field">
-          <span>Thinking</span>
-          <select class="ui-select" x-model="editForm.thinking_level"><option value="high">High</option><option value="low">Low</option><option value="none">Off</option></select>
-        </label>
-        <label class="ui-field">
-          <span>Priority (1 goes first)</span>
-          <input type="number" x-model.number="editForm.fallback_priority" required min="1" max="1000">
-        </label>
-      </div>
-      <label class="ui-check conn-gap"><input type="checkbox" x-model="editForm.supports_vision">Can read photos</label>
-      <label class="ui-check"><input type="checkbox" x-model="editForm.allow_auto_fallback">Takes over when another model of its tier fails</label>
-      <div class="ui-notice ui-notice-error conn-gap" role="alert" x-show="editError">
-        {{ icon('x-circle') }}
-        <span class="conn-wrap" x-text="editError"></span>
-      </div>
-      <div class="ui-dialog-actions">
-        <button type="button" class="ui-btn" @click="closeEditModel()">Cancel</button>
-        <button type="submit" class="ui-btn ui-btn-primary" :disabled="isBusy('saveModel')" :aria-busy="isBusy('saveModel')">
-          <span class="ui-spinner" x-show="isBusy('saveModel')"></span>Save changes
-        </button>
-      </div>
-    </form>
-  </dialog>
+  {{ edit_model_dialog() }}
 </div>
 {% endblock %}
 {% block scripts %}
 <script id="providers-boot-data" type="application/json">{{ boot_data|tojson }}</script>
 <script src="/static/js/providers-core.js?v={{ ASSET_VERSION }}"></script>
+<script src="/static/js/connection-parts.js?v={{ ASSET_VERSION }}"></script>
 <script src="/static/js/pages/connections.js?v={{ ASSET_VERSION }}"></script>
 {% endblock %}
