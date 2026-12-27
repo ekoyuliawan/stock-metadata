@@ -12,7 +12,8 @@ from app.core.logging import get_logger
 from app.db.base import utcnow
 from app.db.session import commit_with_retry
 from app.domain.billing import initial_period_end, is_subscription_renewal_eligible, next_billing_period_end
-from app.models import AppSettings, CreditTransaction, Plan, User
+from app.domain.credit_history import CreditEntry
+from app.models import AppSettings, Plan, User
 from app.models.enums import CreditReason, ModelTier, PlanSlug
 from app.repositories import credit_repo, user_repo
 
@@ -37,10 +38,8 @@ async def user_nav_summary(session: AsyncSession, user: User) -> tuple[str, bool
     return (plan.slug if plan else ""), trial_active(user)
 
 
-async def list_credit_transactions(
-    session: AsyncSession, user_id: uuid.UUID, *, limit: int = 50
-) -> list[CreditTransaction]:
-    return await credit_repo.list_transactions(session, user_id, limit=limit)
+async def list_credit_history(session: AsyncSession, user_id: uuid.UUID, *, limit: int = 50) -> list[CreditEntry]:
+    return await credit_repo.list_history(session, user_id, limit=limit)
 
 
 async def activate_plan(

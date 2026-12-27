@@ -339,3 +339,25 @@ async def count_items_with_source_by_batch(
     )
     rows = (await session.execute(stmt)).all()
     return {batch_id: SourceCounts(items=int(total), failed_items=int(failed)) for batch_id, total, failed in rows}
+
+
+async def first_item_names_by_batch(
+    session: AsyncSession, user_id: uuid.UUID, batch_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, str]:
+    """What to call each Batch: its first Item's file name, or the start of its Text Concept."""
+    if not batch_ids:
+        return {}
+    name = case(
+        (GenerationItem.text_input != "", func.substr(GenerationItem.text_input, 1, 200)),
+        else_=GenerationItem.original_filename,
+    )
+    position = func.row_number().over(
+        partition_by=GenerationItem.batch_id, order_by=(GenerationItem.created_at, GenerationItem.id)
+    )
+    ranked = (
+        select(GenerationItem.batch_id, name.label("name"), position.label("position"))
+        .where(GenerationItem.user_id == user_id, GenerationItem.batch_id.in_(batch_ids))
+        .subquery()
+    )
+    rows = await session.execute(select(ranked.c.batch_id, ranked.c.name).where(ranked.c.position == 1))
+    return {batch_id: str(first) for batch_id, first in rows.all()}
