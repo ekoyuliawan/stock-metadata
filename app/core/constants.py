@@ -62,6 +62,11 @@ REGISTRATION_CLOSED_MESSAGE: Final[str] = "Registration is not open yet. Please 
 TURNSTILE_VERIFY_URL: Final[str] = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
 MAX_REGENERATE: Final[int] = 3
 
+# Shown on the privacy policy and terms of service. Change the date whenever either text changes.
+LEGAL_OPERATOR_NAME: Final[str] = "AIdoforyou.com"
+LEGAL_CONTACT_EMAIL: Final[str] = "admin@aidoforyou.com"
+LEGAL_LAST_UPDATED: Final[str] = "27 December 2026"
+
 
 @dataclass(frozen=True)
 class ProviderPreset:

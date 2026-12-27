@@ -7,7 +7,12 @@ from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
-from app.core.constants import REGISTRATION_CLOSED_MESSAGE
+from app.core.constants import (
+    LEGAL_CONTACT_EMAIL,
+    LEGAL_LAST_UPDATED,
+    LEGAL_OPERATOR_NAME,
+    REGISTRATION_CLOSED_MESSAGE,
+)
 from app.domain.catalog_scope import PLATFORM_SCOPE, ByokUserScope
 from app.domain.temporary_preview import clamp_preview_limit_mb
 from app.models import User
@@ -62,6 +67,23 @@ async def register_page_ctx(
 async def forgot_password_ctx(request: Request, session: AsyncSession, settings: Settings) -> dict[str, Any]:
     ctx = await base_ctx(request, session, None, "login")
     ctx["email_enabled"] = settings.email_enabled
+    return ctx
+
+
+async def legal_ctx(
+    request: Request, session: AsyncSession, user: User | None, page: str
+) -> dict[str, Any]:
+    cfg = await admin_service.get_settings(session)
+    ctx = await base_ctx(request, session, user, page)
+    ctx.update(
+        {
+            "operator_name": LEGAL_OPERATOR_NAME,
+            "contact_email": LEGAL_CONTACT_EMAIL,
+            "last_updated": LEGAL_LAST_UPDATED,
+            "trial_credits": cfg.trial_credits,
+            "trial_days": cfg.trial_days,
+        }
+    )
     return ctx
 
 

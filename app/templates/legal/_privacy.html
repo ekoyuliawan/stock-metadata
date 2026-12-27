@@ -1,0 +1,99 @@
+{# States only what the code does: whoever changes what is stored or sent changes this text too. #}
+{% set link = "text-[var(--accent-text)] font-semibold hover:underline" %}
+<section class="space-y-2">
+  <p>
+    {{ operator_name }} turns small previews of your stock work, or written descriptions, into stock metadata.
+    This page says what we keep, who receives it and for how long.
+    Contact us at <a href="mailto:{{ contact_email }}" class="{{ link }}">{{ contact_email }}</a>.
+  </p>
+</section>
+
+<section class="space-y-2">
+  <h2 class="ds-card-title">Your original files</h2>
+  <p>
+    Your original files never leave your browser. The browser makes a small preview (for a video, one image of
+    six frames) and uploads that. We delete the preview when its item completes. A preview that is still there
+    30 minutes after upload, for example because its item failed or was canceled, is removed by a cleanup
+    that runs every 15 minutes.
+  </p>
+</section>
+
+<section class="space-y-2">
+  <h2 class="ds-card-title">What we store for your account</h2>
+  <ul class="space-y-2">
+    <li>Email address, username and password (stored only as a hash), and when you last signed in.</li>
+    <li>Your plan, credits and credit history.</li>
+    <li>Your batches, including file names, written descriptions, Contributor Context and the generated results.</li>
+    <li>Your Context Presets.</li>
+    <li>Your own AI provider connections and their API keys (encrypted).</li>
+  </ul>
+  <p>We keep this until you ask us to delete your account.</p>
+</section>
+
+<section class="space-y-2">
+  <h2 class="ds-card-title">Sign-in, logs and backups</h2>
+  <ul class="space-y-2">
+    <li>
+      <strong>Sign-in:</strong> your IP address and browser name for each session. A session lasts at most 7 days,
+      and a daily cleanup removes it after it ends or after it has been signed out for 7 days.
+    </li>
+    <li><strong>Application logs:</strong> records of errors and security checks are deleted after 30 days.</li>
+    <li>
+      <strong>Server logs:</strong> contain IP addresses. They are limited by size rather than by age.
+    </li>
+    <li>
+      <strong>Backups:</strong> we back up the database and keep backups for 14 days, so deleted data can remain
+      in one for that long.
+    </li>
+  </ul>
+</section>
+
+<section class="space-y-2">
+  <h2 class="ds-card-title">Who receives your content</h2>
+  <p>
+    To generate metadata we send an AI provider the preview or your written description, the original file name
+    and your Contributor Context. Which company receives them depends on the model you choose, for example Google,
+    DeepSeek, Zhipu or Anthropic. If that model fails, another model may be tried, possibly from another company.
+  </p>
+  <p>
+    With your own API key, your content goes to the provider you set up, under your own agreement with it.
+    Requests to Google Gemini can pass through a relay server.
+  </p>
+  <p>
+    Our own Gemini key uses Google's paid quota, so Google does not use content sent through our platform models
+    to improve its products. With your own Gemini key this depends on your quota: on free quota Google may use
+    the content to improve its products and people may read it. See the
+    <a href="https://ai.google.dev/gemini-api/terms" class="{{ link }}" rel="noopener noreferrer">Gemini API terms</a>.
+    We make no such statement about other providers.
+  </p>
+</section>
+
+<section class="space-y-2">
+  <h2 class="ds-card-title">Other services</h2>
+  <ul class="space-y-2">
+    <li>
+      Your browser loads fonts from Google Fonts, a script library from jsDelivr and, when the security check is
+      on, Cloudflare Turnstile. Each of them sees your IP address. We also send Cloudflare your IP address to
+      verify the security check.
+    </li>
+    <li>Password reset emails are delivered through an email service, which receives your email address.</li>
+  </ul>
+</section>
+
+<section class="space-y-2">
+  <h2 class="ds-card-title">Cookies</h2>
+  <p>
+    We use cookies only to keep you signed in and to protect forms. Your theme, sidebar and running batch are
+    remembered in your browser. We use no analytics and no ads.
+  </p>
+</section>
+
+<section class="space-y-2">
+  <h2 class="ds-card-title">Your rights</h2>
+  <p>
+    You can ask to see, correct or delete your personal data, or withdraw your consent, by writing to
+    <a href="mailto:{{ contact_email }}" class="{{ link }}">{{ contact_email }}</a> from your account's email address.
+    We act on the request within 3 days (3 x 24 hours), as set by Indonesia's Personal Data Protection Law
+    (UU PDP), and tell you when your data has been deleted. Deletion is done by hand.
+  </p>
+</section>
