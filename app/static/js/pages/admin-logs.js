@@ -3,16 +3,27 @@ window.adminLogs = function adminLogs() {
   return {
     category: '',
     clearing: false,
+    menuOpen: false,
     init() {
       this.category = this.$el.dataset.category || '';
     },
+    toggleMenu() {
+      this.menuOpen = !this.menuOpen;
+      if (this.menuOpen) this.$nextTick(() => this.$refs.clearItem?.focus());
+    },
+    closeMenu({ refocus = false } = {}) {
+      if (!this.menuOpen) return;
+      this.menuOpen = false;
+      if (refocus) this.$refs.menuButton?.focus();
+    },
     async clearLogs() {
+      this.closeMenu({ refocus: true });
       if (this.clearing) return;
-      const scopeLabel = this.category ? `"${this.category}" logs` : 'ALL system logs';
+      const scope = this.category ? `all ${this.category} logs` : 'ALL system logs';
       const ok = await window.Metadata.confirm({
         title: 'Clear error logs?',
-        message: `Permanently delete ${scopeLabel}? This action cannot be undone.`,
-        confirmLabel: 'Clear Logs',
+        message: `Permanently delete ${scope}? This action cannot be undone.`,
+        confirmLabel: 'Clear logs',
         danger: true,
       });
       if (!ok) return;
@@ -25,6 +36,9 @@ window.adminLogs = function adminLogs() {
         window.Metadata.toast(e.message || 'Failed to clear logs', 'error');
         this.clearing = false;
       }
+    },
+    copy(el) {
+      window.Metadata.copyText(el.dataset.value);
     },
   };
 };
