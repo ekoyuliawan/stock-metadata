@@ -2,10 +2,11 @@
 
 import uuid
 
-from sqlalchemy import select, update
+from sqlalchemy import ColumnElement, case, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import DomainValidationError, InsufficientCreditsError
+from app.domain.credit_history import CreditEntry
 from app.models import CreditTransaction, GenerationItem, User
 from app.models.enums import CreditReason, ItemStatus
 
@@ -164,3 +165,45 @@ async def list_transactions(session: AsyncSession, user_id: uuid.UUID, limit: in
         .limit(limit)
     )
     return list(result.all())
+
+
+async def list_history(session: AsyncSession, user_id: uuid.UUID, limit: int = 50) -> list[CreditEntry]:
+    """Newest first. The Reservations and Refunds of one Batch make one entry, dated at the latest of them."""
+    tx = CreditTransaction
+    of_batch = tx.reason.in_([CreditReason.GENERATION_RESERVE, CreditReason.GENERATION_REFUND]) & tx.batch_id.is_not(
+        None
+    )
+    group = case((of_batch, tx.batch_id), else_=tx.id)
+
+    def total(reason: str) -> ColumnElement[int]:
+        return func.sum(case((tx.reason == reason, tx.delta), else_=0)).over(partition_by=group)
+
+    ranked = (
+        select(
+            tx.id,
+            tx.reason,
+            tx.delta,
+            tx.balance_after,
+            tx.note,
+            tx.created_at,
+            func.count().over(partition_by=group).label("rows"),
+            total(CreditReason.GENERATION_RESERVE).label("reserved"),
+            total(CreditReason.GENERATION_REFUND).label("refunded"),
+            func.row_number().over(partition_by=group, order_by=(tx.created_at.desc(), tx.id.desc())).label("rank"),
+        )
+        .where(tx.user_id == user_id)
+        .subquery()
+    )
+    rows = await session.execute(
+        select(ranked).where(ranked.c.rank == 1).order_by(ranked.c.created_at.desc(), ranked.c.id.desc()).limit(limit)
+    )
+    entries = []
+    for row in rows.all():
+        reason, delta, note = row.reason, row.delta, row.note or ""
+        if row.rows > 1:
+            reserved, refunded = -int(row.reserved), int(row.refunded)
+            reason = CreditReason.GENERATION_RESERVE if reserved else CreditReason.GENERATION_REFUND
+            delta = refunded - reserved
+            note = f"{reserved} reserved, {refunded} refunded" if refunded else f"{reserved} reserved"
+        entries.append(CreditEntry(row.id, reason, delta, row.balance_after, note, row.created_at))
+    return entries

@@ -604,13 +604,19 @@ class BatchLifecycle:
         *,
         limit: int = 30,
         offset: int = 0,
+        with_names: bool = False,
     ) -> list[BatchOut]:
         async with self._sf() as session:
             rows = await generation_repo.list_batches(session, user_id, limit=limit, offset=offset)
             counts = await generation_repo.count_items_with_source_by_batch(
                 session, [b.id for b in rows], now=self._clock()
             )
-            return [_build_batch_out(b, sources=counts.get(b.id, SourceCounts())) for b in rows]
+            out = [_build_batch_out(b, sources=counts.get(b.id, SourceCounts())) for b in rows]
+            if with_names:
+                names = await generation_repo.first_item_names_by_batch(session, user_id, [b.id for b in rows])
+                for batch in out:
+                    batch.first_item_name = names.get(batch.id, "")
+            return out
 
     async def active_batch_id(self, user_id: uuid.UUID) -> str:
         async with self._sf() as session:
