@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% from "components/_macros.html" import add_model_form, connection_test_alert, edit_model_dialog, edit_provider_dialog, key_pool_section, model_form_error_alert, preset_picker, toggle_switch %}
-{% block title %}Providers &amp; Models — Admin{% endblock %}
-{% block header_title %}Admin · Providers &amp; Models{% endblock %}
+{% block title %}Providers &amp; Models{% endblock %}
+{% block heading %}Providers &amp; Models{% endblock %}
+{% block heading_note %}The AI accounts behind Lite, Flash and Pro, and who takes over when one fails.{% endblock %}
 {% block content %}
 <div x-data="adminProviders()" x-init="init()" class="space-y-6 min-w-0">
   <!-- Providers & Keys -->

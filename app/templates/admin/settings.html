@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% from "components/_macros.html" import password_field %}
-{% block title %}Admin Settings — AIdoforyou Stock Metadata{% endblock %}
-{% block header_title %}Admin · Settings &amp; Prompts{% endblock %}
+{% block title %}Settings &amp; Prompts{% endblock %}
+{% block heading %}Settings &amp; Prompts{% endblock %}
+{% block heading_note %}Limits, prices, bot protection and the instructions the AI follows.{% endblock %}
 {% block content %}
 <div x-data="adminSettings()" :class="hasAnyUnsaved() ? 'pb-24' : ''" class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
   <div class="lg:col-span-8 space-y-6">

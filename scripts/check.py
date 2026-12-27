@@ -14,16 +14,13 @@ Add --full before the command to see untrimmed output.
 """
 
 import argparse
-import io
 import json
 import os
-import re
 import secrets
 import shutil
 import socket
 import subprocess
 import sys
-import tarfile
 import tempfile
 import time
 import urllib.error
@@ -174,23 +171,6 @@ def postgres(args: Sequence[str], *, full: bool) -> bool:
         return not args or run("pytest on PostgreSQL", pytest_command(args), full=full, env=env)
 
 
-def alpine_copy(work: Path) -> dict[str, str] | None:
-    """The Alpine file the pages load from a CDN that cloud threads refuse, taken from npm instead."""
-    base = (ROOT / "app" / "templates" / "base.html").read_text(encoding="utf-8")
-    match = re.search(r"https://cdn\.jsdelivr\.net/npm/alpinejs@([\d.]+)/dist/cdn\.min\.js", base)
-    if match is None:
-        return None
-    tarball = f"https://registry.npmjs.org/alpinejs/-/alpinejs-{match[1]}.tgz"
-    with urllib.request.urlopen(tarball, timeout=30) as response:
-        archive = io.BytesIO(response.read())
-    with tarfile.open(fileobj=archive) as tar:
-        member = tar.extractfile("package/dist/cdn.min.js")
-        assert member is not None
-        target = work / "alpine.min.js"
-        target.write_bytes(member.read())
-    return {"url": match[0], "file": str(target)}
-
-
 def app_environment(work: Path, password: str) -> dict[str, str]:
     """Settings for a throwaway Local Mode server. It runs in `work`, so no `.env` is read."""
     return {
@@ -250,12 +230,6 @@ def capture(node: str, work: Path, out: Path, paths: Sequence[str], *, worst: bo
         print("FAIL shots: the demo data could not be written")
         return False
     accounts = json.loads(seed.stdout.strip().splitlines()[-1])
-    try:
-        alpine = alpine_copy(work)
-    except (OSError, KeyError, tarfile.TarError) as exc:
-        print(f"FAIL shots: Alpine could not be downloaded from registry.npmjs.org ({exc})")
-        return False
-
     port = free_port()
     base_url = f"http://127.0.0.1:{port}"
     config = work / "shots.json"
@@ -267,7 +241,6 @@ def capture(node: str, work: Path, out: Path, paths: Sequence[str], *, worst: bo
                 "baseUrl": base_url,
                 "outDir": str(out),
                 "paths": list(paths),
-                "alpine": alpine,
             }
         ),
         encoding="utf-8",

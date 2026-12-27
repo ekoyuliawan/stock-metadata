@@ -42,12 +42,7 @@ function overflowing() {
 }
 
 async function newContext(browser, config, options) {
-  const context = await browser.newContext({ baseURL: config.baseUrl, reducedMotion: 'reduce', ...options });
-  if (config.alpine) {
-    await context.route(config.alpine.url, (route) =>
-      route.fulfill({ path: config.alpine.file, contentType: 'text/javascript' }));
-  }
-  return context;
+  return browser.newContext({ baseURL: config.baseUrl, reducedMotion: 'reduce', ...options });
 }
 
 async function signIn(browser, config, identifier) {

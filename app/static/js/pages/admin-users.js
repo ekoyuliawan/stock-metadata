@@ -10,8 +10,7 @@ window.adminUsers = function adminUsers() {
     updatingPlan: {},
     syncHeaderCredits(res) {
       if (res && res.id === this.currentUserId) {
-        const el = document.getElementById('header-credit-balance');
-        if (el) el.textContent = res.credit_balance;
+        window.Metadata.showCreditBalance(res.credit_balance);
       }
     },
     async changePlan(u, ev) {

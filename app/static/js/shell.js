@@ -1,4 +1,4 @@
-/* Global application shell controller: theme, navigation drawer, command palette, toasts, and CSRF. */
+/* Global application shell controller: theme, avatar menu, quick switcher, toasts, and sign-out. */
 (() => {
   const boot = window.Metadata.readJsonScript('metadata-shell-boot', {});
   window.Metadata.setLabels(boot.ui_labels || {});
@@ -9,19 +9,11 @@
     if (meta) meta.content = schemeHint || (dark ? 'dark' : 'light');
   }
 
-  function readSidebarPref() {
-    try {
-      return localStorage.getItem('metadata_sidebar') !== 'collapsed';
-    } catch {
-      return true;
-    }
-  }
-
   function buildCommands(shell) {
     const items = [
       { id: 'nav-metadata', label: 'Metadata Studio', group: 'Workspace', hint: 'Go', href: '/' },
       { id: 'nav-history', label: 'History & Credits', group: 'Workspace', hint: 'Go', href: '/history' },
-      { id: 'nav-connections', label: 'API Connections (BYOK)', group: 'Workspace', hint: 'Go', href: '/connections' },
+      { id: 'nav-connections', label: 'API Connections', group: 'Workspace', hint: 'Go', href: '/connections' },
     ];
     if (shell.isAdmin) {
       items.push(
@@ -32,8 +24,7 @@
       );
     }
     items.push(
-      { id: 'act-theme', label: 'Toggle Light / Dark Theme', group: 'Action', hint: 'Theme', action: () => shell.toggleTheme() },
-      { id: 'act-sidebar', label: 'Toggle Sidebar Width', group: 'Action', hint: 'Layout', action: () => shell.toggleSidebar() }
+      { id: 'act-theme', label: 'Toggle Light / Dark Theme', group: 'Action', hint: 'Theme', action: () => shell.toggleTheme() }
     );
     return items;
   }
@@ -41,8 +32,7 @@
   window.metadataShell = function metadataShell(isAdmin = boot.is_admin || false) {
     return {
       isAdmin: Boolean(isAdmin),
-      sidebarOpen: readSidebarPref(),
-      mobileMenuOpen: false,
+      accountMenuOpen: false,
       signingOut: false,
       cmdQuery: '',
       cmdIndex: 0,
@@ -50,7 +40,8 @@
       toasts: [],
       init() {
         window.Metadata.localizeTimestamps();
-        this._bindDialog(this.$refs.mobileDrawer, () => { this.mobileMenuOpen = false; });
+        // On a phone the admin pages are a row that scrolls sideways; show the current one.
+        document.querySelector('.ui-side [aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         this._bindDialog(this.$refs.cmdDialog, () => {
           this.cmdQuery = '';
           this.cmdIndex = 0;
@@ -87,6 +78,51 @@
           this.isDark = dark;
           applyTheme(dark, (e.newValue === 'dark' || e.newValue === 'light') ? e.newValue : 'light dark');
         });
+      },
+      accountItems() {
+        return Array.from(this.$refs.accountMenu?.querySelectorAll('[role="menuitem"]') || []);
+      },
+      toggleAccountMenu() {
+        if (this.accountMenuOpen) {
+          this.closeAccountMenu();
+          return;
+        }
+        this.accountMenuOpen = true;
+        this.$nextTick(() => this.accountItems()[0]?.focus());
+      },
+      closeAccountMenu({ refocus = false } = {}) {
+        if (!this.accountMenuOpen) return;
+        this.accountMenuOpen = false;
+        if (refocus) this.$refs.accountButton?.focus();
+      },
+      onAccountKeydown(ev) {
+        if (!this.accountMenuOpen) return;
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          this.closeAccountMenu({ refocus: true });
+          return;
+        }
+        if (ev.key === 'Tab') {
+          // Not prevented: the focus goes on to whatever follows the avatar button.
+          this.closeAccountMenu({ refocus: true });
+          return;
+        }
+        const items = this.accountItems();
+        const at = items.indexOf(document.activeElement);
+        const next = {
+          ArrowDown: (at + 1) % items.length,
+          ArrowUp: (at <= 0 ? items.length : at) - 1,
+          Home: 0,
+          End: items.length - 1,
+        }[ev.key];
+        if (next === undefined || !items.length) return;
+        ev.preventDefault();
+        items[next].focus();
+      },
+      openSwitcherFromMenu() {
+        // Focus goes back to the avatar button first, so closing the switcher returns it there.
+        this.closeAccountMenu({ refocus: true });
+        this.openCommandPalette();
       },
       allCommands() {
         return buildCommands(this);
@@ -134,22 +170,6 @@
         if (!dlg) return;
         if (dlg.open) this.closeCommandPalette();
         else this.openCommandPalette();
-      },
-      openMobileDrawer() {
-        const drawer = this.$refs.mobileDrawer;
-        if (drawer && !drawer.open) {
-          this.mobileMenuOpen = true;
-          drawer.showModal();
-        }
-      },
-      closeMobileDrawer() {
-        const drawer = this.$refs.mobileDrawer;
-        if (drawer && drawer.open) drawer.close();
-        this.mobileMenuOpen = false;
-      },
-      toggleSidebar() {
-        this.sidebarOpen = !this.sidebarOpen;
-        try { localStorage.setItem('metadata_sidebar', this.sidebarOpen ? 'expanded' : 'collapsed'); } catch {}
       },
       pushToast(detail) {
         const id = Date.now() + Math.random();

@@ -1,13 +1,16 @@
 {% extends "base.html" %}
-{% block title %}{{ page_title }} — AIdoforyou Stock Metadata{% endblock %}
-{% block header_title %}{{ page_title.split()[0] }}{% endblock %}
+{% block title %}{{ page_title }}{% endblock %}
+{% block heading %}{{ page_title }}{% endblock %}
+{% block heading_note %}{{ operator_name }} · Last updated {{ last_updated }}{% endblock %}
 
-{% macro legal_card() %}
+{% macro legal_card(with_heading) %}
 <article class="w-full max-w-lg mx-auto ds-card p-8 space-y-6 text-sm leading-relaxed">
+  {% if with_heading %}
   <header class="space-y-1">
     <h1 class="ds-page-title">{{ page_title }}</h1>
     <p class="ds-muted">{{ operator_name }} · Last updated {{ last_updated }}</p>
   </header>
+  {% endif %}
   {{ caller() }}
   <footer class="ds-divider py-4 space-y-2 ds-muted">
     <p>
@@ -25,12 +28,12 @@
 {% endmacro %}
 
 {% block content %}
-{% call legal_card() %}{{ self.legal_text() }}{% endcall %}
+{% call legal_card(false) %}{{ self.legal_text() }}{% endcall %}
 {% endblock %}
 
 {% block auth_content %}
 <div class="w-full py-10">
-  {% call legal_card() %}{{ self.legal_text() }}{% endcall %}
+  {% call legal_card(true) %}{{ self.legal_text() }}{% endcall %}
 </div>
 {% endblock %}
 

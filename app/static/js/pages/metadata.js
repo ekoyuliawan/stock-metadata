@@ -275,8 +275,7 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
       try {
         const me = await window.Metadata.apiFetch('/api/v1/auth/me');
         this.userCredits = me.credit_balance;
-        const el = typeof document !== 'undefined' ? document.getElementById('header-credit-balance') : null;
-        if (el) el.textContent = me.credit_balance;
+        window.Metadata.showCreditBalance(me.credit_balance);
       } catch {}
     },
     isRunning() {
