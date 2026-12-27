@@ -560,7 +560,7 @@ async def test_workspace_renders_regenerate_ux_and_history_omits_it(test_app: Fa
         assert 'x-ref="regenerateDialog"' in workspace_html
         assert 'aria-labelledby="regenerate-modal-title"' in workspace_html
         assert "isPartialRegenerate()" in workspace_html
-        assert "showPurgedMediaNote()" in workspace_html
+        assert "regenerateReason()" in workspace_html
 
         history_res = await client.get("/history")
         assert history_res.status_code == 200
