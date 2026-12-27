@@ -1,195 +1,265 @@
 {% extends "base.html" %}
-{% block title %}History &amp; Credits{% endblock %}
-{% block heading %}History &amp; Credits{% endblock %}
-{% block heading_note %}Your past batches and every credit you used.{% endblock %}
+{% from "components/_icons.html" import icon %}
+
+{# The icon beside a status word; `kind` is an Alpine expression. #}
+{% macro status(info) %}
+<span class="ui-status" :class="`ui-status-${ {running: 'wait', canceled: 'wait'}[{{ info }}.kind] || {{ info }}.kind }`">
+  <template x-if="{{ info }}.kind === 'ok'">{{ icon('check-circle', 16) }}</template>
+  <template x-if="{{ info }}.kind === 'warn'">{{ icon('warning-circle', 16) }}</template>
+  <template x-if="{{ info }}.kind === 'fail'">{{ icon('x-circle', 16) }}</template>
+  <template x-if="{{ info }}.kind === 'canceled'">{{ icon('circle-dashed', 16) }}</template>
+  <template x-if="{{ info }}.kind === 'running'"><span class="ui-spinner" aria-hidden="true"></span></template>
+  <span x-text="{{ info }}.text"></span>
+</span>
+{% endmacro %}
+
+{% macro export_menu(key, batch, small=true) %}
+<div class="hist-menu-wrap" @keydown="onMenuKey($event)" @click.outside="menuKey === {{ key }} && closeMenu()">
+  <button type="button" class="ui-btn{{ ' ui-btn-sm' if small }}" @click="toggleMenu({{ key }}, $event)"
+          aria-haspopup="menu" :aria-expanded="menuKey === {{ key }}">
+    {{ icon('download-simple', 16) }}Export CSV{{ icon('caret-down', 12) }}
+  </button>
+  <template x-if="menuKey === {{ key }}">
+    <div class="ui-menu" :class="menuUp && 'hist-menu-up'" role="menu" aria-label="Export CSV">
+      <p class="hist-menu-note" x-text="exportNote({{ batch }})"></p>
+      <template x-for="f in formats" :key="f.id">
+        <a role="menuitem" tabindex="-1" class="ui-menu-item" :href="exportHref({{ batch }}, f.id)"
+           :download="exportName({{ batch }}, f.id)" @click.stop="closeMenu(true)">
+          <span x-text="f.label"></span><span class="hist-menu-icon">{{ icon('download-simple', 16) }}</span>
+        </a>
+      </template>
+    </div>
+  </template>
+</div>
+{% endmacro %}
+
+{% macro copy_button(key, text) %}
+<button type="button" class="ui-btn ui-btn-sm" @click="copyField({{ key }}, {{ text }})">
+  <span x-show="copiedKey !== {{ key }}">{{ icon('copy', 15) }}</span>
+  <span x-show="copiedKey === {{ key }}" x-cloak class="ui-green">{{ icon('check', 15) }}</span>
+  <span x-text="copiedKey === {{ key }} ? 'Copied' : 'Copy'">Copy</span>
+</button>
+{% endmacro %}
+
+{% block title %}History{% endblock %}
+{% block heading %}History{% endblock %}
+{% block heading_note %}Your finished batches and where your credits went.{% endblock %}
+{% block heading_action %}
+<a href="/" class="ui-btn ui-btn-primary">{{ icon('plus', 16) }}New batch</a>
+{% endblock %}
+{% block page_css %}
+<link rel="stylesheet" href="/static/css/pages/history.css?v={{ ASSET_VERSION }}" />
+{% endblock %}
+
 {% block content %}
-<div x-data="historyApp()" x-init="init()" class="space-y-6">
-  <div class="ds-card overflow-hidden">
-    <div class="px-6 py-4 border-b border-[var(--border-subtle)] flex flex-wrap justify-between items-center gap-4">
-      <div>
-        <h2 class="ds-section-title">Recent Batches</h2>
-        <p class="text-[13px] ds-muted mt-0.5">Inspect generated metadata or export CSV files in your preferred stock format</p>
-      </div>
-      <div class="flex flex-wrap items-center gap-2.5">
-        <div class="ds-segmented" role="tablist" aria-label="Filter batches by status">
-          <button type="button" @click="statusFilter=''" :class="statusFilter==='' ? 'is-active' : ''" class="ds-segmented-btn">All</button>
-          <button type="button" @click="statusFilter='completed'" :class="statusFilter==='completed' ? 'is-active' : ''" class="ds-segmented-btn">Completed</button>
-          <button type="button" @click="statusFilter='partial_failure'" :class="statusFilter==='partial_failure' ? 'is-active' : ''" class="ds-segmented-btn">Partial</button>
-          <button type="button" @click="statusFilter='failed'" :class="statusFilter==='failed' ? 'is-active' : ''" class="ds-segmented-btn">Failed</button>
+<div x-data="historyApp()" x-cloak>
+  <div class="ui-card">
+    <div class="ui-tabs hist-tabs" role="tablist" aria-label="History" @keydown="onTabKey($event)">
+      {% for id, label, glyph, tone in [('batches', 'Batches', 'images-square', 'violet'), ('credits', 'Credits', 'coins', 'amber')] %}
+      <button type="button" role="tab" id="history-tab-{{ id }}" aria-controls="history-panel-{{ id }}"
+              :aria-selected="tab === '{{ id }}'" :tabindex="tab === '{{ id }}' ? 0 : -1" @click="setTab('{{ id }}')">
+        <span class="ui-tile ui-tile-{{ tone }}">{{ icon(glyph, 16) }}</span>{{ label }}
+      </button>
+      {% endfor %}
+    </div>
+
+    <section id="history-panel-batches" role="tabpanel" aria-labelledby="history-tab-batches" x-show="tab === 'batches'">
+      <template x-if="batches.length === 0">
+        <div class="ui-empty">
+          <span class="ui-violet">{{ icon('images-square', 32) }}</span>
+          <p>Your finished batches will be listed here.</p>
+          <a href="/" class="ui-btn">{{ icon('plus', 16) }}Start a batch</a>
         </div>
-        <select x-model="exportFormat" aria-label="CSV export preset" class="ds-select ds-select-sm w-auto">
-          <option value="adobe_stock">Adobe Stock CSV</option>
-          <option value="shutterstock">Shutterstock CSV</option>
-          <option value="freepik">Freepik CSV</option>
-        </select>
-        <a href="/" class="ds-btn ds-btn-primary ds-btn-sm whitespace-nowrap shrink-0">+ New Generation</a>
-      </div>
-    </div>
-    {% if not batches %}
-    <div class="ds-empty-state">No generation batches yet. Start your first run in Metadata Studio.</div>
-    {% else %}
-    <div class="ds-table-wrap border-0 rounded-none" tabindex="0" role="region" aria-label="Recent batches">
-      <table class="ds-table ds-table-responsive">
-        <thead>
-          <tr>
-            <th data-tz-header>Date (UTC)</th>
-            <th>Mode</th>
-            <th>Status</th>
-            <th>Items</th>
-            <th class="text-right">Actions</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for b in batches %}
-          <tr x-show="!statusFilter || statusFilter === '{{ b.status }}'" class="cursor-pointer" @click="openBatchDetail('{{ b.id }}')">
-            <td data-label="Date" class="ds-mono text-[13px] ds-muted">
-              <time data-utc="{{ b.created_at.strftime('%Y-%m-%dT%H:%M:%SZ') }}"
-                    data-utc-display="{{ b.created_at.strftime('%Y-%m-%d %H:%M UTC') }}"
-                    title="UTC: {{ b.created_at.strftime('%Y-%m-%d %H:%M UTC') }}">{{ b.created_at.strftime('%Y-%m-%d %H:%M') }} UTC</time>
-            </td>
-            <td data-label="Mode" class="text-[13px] font-semibold">{{ b.input_mode|ui_label('input_mode') }} <span class="ds-muted font-normal">({{ b.key_source|ui_label('key_source') }})</span></td>
-            <td data-label="Status">
-              <span class="ds-badge {{ 'ds-badge-success' if b.status == 'completed' else ('ds-badge-danger' if b.status == 'failed' else ('ds-badge-warning' if b.status == 'partial_failure' else ('ds-badge-neutral' if b.status == 'canceled' else 'ds-badge-accent'))) }}">
-                <span class="ds-badge-dot"></span>{{ b.status|ui_label('status') }}
-              </span>
-            </td>
-            <td data-label="Items" class="ds-mono text-[13px]">{{ b.completed_items }} / {{ b.total_items }} ok{% if b.failed_items %}, {{ b.failed_items }} failed{% endif %}</td>
-            <td data-label="Actions" class="text-right whitespace-nowrap space-x-2" @click.stop>
-              <button type="button" @click="openBatchDetail('{{ b.id }}')" class="ds-btn ds-btn-secondary ds-btn-sm whitespace-nowrap shrink-0">Details</button>
-              {% if b.completed_items > 0 %}
-              <a :href="`/api/v1/batches/{{ b.id }}/export.csv?format=${exportFormat}`"
-                 :download="`aidoforyou_${exportFormat}_{{ (b.id|string)[:8] }}.csv`"
-                 class="ds-btn ds-btn-secondary ds-btn-sm whitespace-nowrap shrink-0">Export CSV</a>
-              {% endif %}
-            </td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-    {% endif %}
-  </div>
-
-  <div class="ds-card overflow-hidden">
-    <div class="px-6 py-4 border-b border-[var(--border-subtle)]">
-      <h2 class="ds-section-title">Credit Ledger</h2>
-      <p class="text-[13px] ds-muted mt-0.5">Immutable transaction history of grants, reservations, and refunds</p>
-    </div>
-    {% if not transactions %}
-    <div class="ds-empty-state">No credit transactions recorded.</div>
-    {% else %}
-    <div class="ds-table-wrap border-0 rounded-none" tabindex="0" role="region" aria-label="Credit ledger">
-      <table class="ds-table ds-table-responsive">
-        <thead>
-          <tr>
-            <th data-tz-header>Date (UTC)</th>
-            <th>Reason</th>
-            <th>Delta</th>
-            <th>Balance After</th>
-            <th>Note</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for tx in transactions %}
-          <tr>
-            <td data-label="Date" class="ds-mono text-[13px] ds-muted">
-              <time data-utc="{{ tx.created_at.strftime('%Y-%m-%dT%H:%M:%SZ') }}"
-                    data-utc-display="{{ tx.created_at.strftime('%Y-%m-%d %H:%M UTC') }}"
-                    title="UTC: {{ tx.created_at.strftime('%Y-%m-%d %H:%M UTC') }}">{{ tx.created_at.strftime('%Y-%m-%d %H:%M') }} UTC</time>
-            </td>
-            <td data-label="Reason" class="text-[13px] font-semibold">{{ tx.reason|ui_label('ledger_reason') }}</td>
-            <td data-label="Delta" class="ds-mono font-bold {{ 'text-[var(--status-success-text)]' if tx.delta >= 0 else 'text-[var(--status-danger-text)]' }}">{{ '%+d'|format(tx.delta) }}</td>
-            <td data-label="Balance After" class="ds-mono font-semibold">{{ tx.balance_after }}</td>
-            <td data-label="Note" class="text-[13px] ds-muted">{{ tx.note or '-' }}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-    {% endif %}
-  </div>
-
-  <!-- Native Top-Layer Batch Detail Modal -->
-  <dialog x-ref="detailDialog" closedby="any" class="ds-dialog ds-dialog-lg" aria-labelledby="batch-detail-title">
-    <div class="p-6 space-y-5 overflow-y-auto ds-scroll">
-      <div class="flex items-start justify-between gap-4">
+      </template>
+      <template x-if="batches.length > 0">
         <div>
-          <h3 id="batch-detail-title" class="ds-section-title">Batch Details</h3>
-          <p class="text-xs ds-muted ds-mono mt-0.5" x-text="detailBatch ? `${detailBatch.id.slice(0, 8)} · ${window.Metadata.formatLabel('input_mode', detailBatch.input_mode)} · ${window.Metadata.formatLabel('status', detailBatch.status)}` : ''"></p>
-        </div>
-        <button type="button" @click="closeDetail()" autofocus class="ds-icon-btn shrink-0" aria-label="Close batch details">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
-        </button>
-      </div>
-
-      <div x-show="detailLoading" class="py-10 text-center ds-muted flex items-center justify-center gap-2.5">
-        <span class="ds-spinner"></span>
-        <span>Loading batch items...</span>
-      </div>
-
-      <div x-show="detailError" x-cloak class="ds-alert ds-alert-danger" role="alert" x-text="detailError"></div>
-
-      <div x-show="detailBatch && !detailLoading" x-cloak class="space-y-4">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <span class="text-[13px] ds-muted ds-mono"
-                x-text="`${detailBatch?.completed_items || 0} completed · ${detailBatch?.failed_items || 0} failed · ${detailBatch?.canceled_items || 0} canceled`"></span>
-          <a x-show="(detailBatch?.completed_items || 0) > 0"
-             :href="`/api/v1/batches/${detailBatch?.id}/export.csv?format=${exportFormat}`"
-             :download="`aidoforyou_${exportFormat}_${(detailBatch?.id || '').slice(0, 8)}.csv`"
-             class="ds-btn ds-btn-primary ds-btn-sm whitespace-nowrap">Export CSV</a>
-        </div>
-
-        <template x-for="it in (detailBatch?.items || [])" :key="it.id">
-          <div class="ds-inset p-4 space-y-2.5">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <span class="font-semibold text-sm" x-text="it.original_filename"></span>
-              <span class="ds-badge"
-                    :class="it.status === 'completed' ? 'ds-badge-success' : (it.status === 'failed' ? 'ds-badge-danger' : 'ds-badge-neutral')"
-                    x-text="window.Metadata.formatLabel('status', it.status)"></span>
+          <div class="hist-filter">
+            <div class="ui-segmented" role="group" aria-label="Show batches">
+              {% for id, label in [('all', 'All'), ('ready', 'Ready'), ('failures', 'With failures')] %}
+              <button type="button" :aria-pressed="filter === '{{ id }}'" @click="filter = '{{ id }}'; closeMenu()">{{ label }}</button>
+              {% endfor %}
             </div>
-            <template x-if="it.status === 'completed'">
-              <div class="space-y-2 text-[13px]">
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                  <span class="ds-muted">Category: <strong class="text-[var(--text-primary)]" x-text="`${it.category} (#${it.category_id})`"></strong></span>
-                  <div class="flex items-center gap-2">
-                    <span class="ds-mono text-xs ds-muted" x-text="it.model_label_used"></span>
-                    <button type="button" @click="copyField(it.id + ':all', window.Metadata.formatMetadataBundle(it))"
-                            :class="copiedKey === it.id + ':all' ? 'text-[var(--status-success-text)] border-[var(--status-success)]' : ''"
-                            class="ds-btn ds-btn-secondary ds-btn-sm whitespace-nowrap"
-                            x-text="copiedKey === it.id + ':all' ? 'Copied \u2713' : 'Copy All'"></button>
+            <span class="ui-muted">Your last 50 batches are listed.</span>
+          </div>
+
+          <div class="ui-empty" x-show="filteredBatches().length === 0">
+            <span class="ui-muted">{{ icon('magnifying-glass', 32) }}</span>
+            <p x-text="filter === 'failures' ? 'No batch in this list has failures.' : 'No batch in this list is fully ready.'"></p>
+            <button type="button" class="ui-btn" @click="filter = 'all'">Show all batches</button>
+          </div>
+
+          <template x-for="day in dayGroups()" :key="day.key">
+            <div>
+              <h2 class="hist-day" x-text="day.label"></h2>
+              <ul class="hist-list">
+                <template x-for="b in day.batches" :key="b.id">
+                  <li class="hist-row" :class="!isRunning(b) && 'hist-row-open'" @click="onRowClick(b, $event)">
+                    <span class="ui-tile" :class="b.input_mode === 'text' ? 'ui-tile-orange' : 'ui-tile-violet'">
+                      <template x-if="b.input_mode === 'text'">{{ icon('text-align-left', 16) }}</template>
+                      <template x-if="b.input_mode !== 'text'">{{ icon('images-square', 16) }}</template>
+                    </span>
+                    <span class="hist-name">
+                      <b class="ui-ellipsis" x-text="batchName(b)" :title="batchName(b)"></b>
+                      <span class="ui-muted" x-text="moreLabel(b)" x-show="moreLabel(b)"></span>
+                    </span>
+                    <time class="hist-time ui-muted ui-num" :datetime="b.created_at" :title="`UTC: ${b.created_at}`" x-text="timeOf(b.created_at)"></time>
+                    <span class="hist-status">{{ status('batchStatus(b)') }}</span>
+                    <span class="hist-actions">
+                      <template x-if="isRunning(b)">
+                        <a href="/" class="ui-btn ui-btn-sm">{{ icon('images-square', 16) }}Open in Studio</a>
+                      </template>
+                      <template x-if="!isRunning(b)">
+                        <button type="button" class="ui-btn ui-btn-sm ui-btn-ghost" @click="openDetail(b)"
+                                :aria-label="`Details of ${batchName(b)}`">Details</button>
+                      </template>
+                      <template x-if="!isRunning(b) && b.completed_items > 0">
+                        {{ export_menu('b.id', 'b') }}
+                      </template>
+                    </span>
+                  </li>
+                </template>
+              </ul>
+            </div>
+          </template>
+        </div>
+      </template>
+    </section>
+
+    <section id="history-panel-credits" role="tabpanel" aria-labelledby="history-tab-credits" x-show="tab === 'credits'" x-cloak>
+      <div class="hist-balance">
+        <span class="ui-tile ui-tile-amber">{{ icon('coins', 22) }}</span>
+        <p><b class="ui-num" x-text="balance.toLocaleString()"></b><span class="ui-muted" x-text="balance === 1 ? 'credit left' : 'credits left'"></span></p>
+      </div>
+      <template x-if="credits.length === 0">
+        <div class="ui-empty">
+          <span class="ui-amber">{{ icon('coins', 32) }}</span>
+          <p>Every credit you receive or use will be listed here.</p>
+          <a href="/" class="ui-btn">{{ icon('plus', 16) }}Start a batch</a>
+        </div>
+      </template>
+      <ul class="hist-list" x-show="credits.length > 0">
+        <template x-for="c in credits" :key="c.id">
+          <li class="hist-credit">
+            <span class="ui-tile" :class="{generation_reserve: 'ui-tile-violet', generation_refund: 'ui-tile-green', admin_adjustment: 'ui-tile-blue', trial_grant: 'ui-tile-pink'}[c.reason] || 'ui-tile-amber'">
+              <template x-if="c.reason === 'generation_reserve'">{{ icon('images-square', 16) }}</template>
+              <template x-if="c.reason === 'generation_refund'">{{ icon('arrow-counter-clockwise', 16) }}</template>
+              <template x-if="c.reason === 'admin_adjustment'">{{ icon('sliders-horizontal', 16) }}</template>
+              <template x-if="c.reason === 'trial_grant'">{{ icon('gift', 16) }}</template>
+              <template x-if="!['generation_reserve', 'generation_refund', 'admin_adjustment', 'trial_grant'].includes(c.reason)">{{ icon('coins', 16) }}</template>
+            </span>
+            <span class="hist-reason">
+              <b x-text="c.label"></b>
+              <span class="ui-muted" x-text="c.note" x-show="c.note"></span>
+            </span>
+            <time class="hist-when ui-muted ui-num" :datetime="c.created_at" :title="`UTC: ${c.created_at}`" x-text="dateTimeOf(c.created_at)"></time>
+            <b class="hist-delta ui-num" :class="c.delta > 0 ? 'ui-green' : (c.delta < 0 ? 'ui-coral' : 'ui-muted')" x-text="signed(c.delta)"></b>
+            <span class="hist-after ui-muted ui-num" x-text="`${c.balance_after.toLocaleString()} after`"></span>
+          </li>
+        </template>
+      </ul>
+      <p class="hist-foot ui-muted" x-show="credits.length > 0">Your last 50 entries are listed.</p>
+    </section>
+  </div>
+
+  <dialog x-ref="detailDialog" closedby="any" class="ui-dialog hist-dialog" aria-labelledby="history-detail-title"
+          @close="onDetailClosed()">
+    <div class="hist-head">
+      <div class="hist-head-text">
+        <h2 id="history-detail-title">Batch details</h2>
+        <p class="ui-muted" x-text="opened ? `${dateTimeOf(opened.created_at)} · ${batchStatus(opened).text}` : ''"></p>
+      </div>
+      <template x-if="detail && detail.completed_items > 0">
+        {{ export_menu("'detail'", 'detail') }}
+      </template>
+      <button type="button" class="ui-btn ui-btn-ghost ui-btn-icon" @click="closeDetail()" autofocus aria-label="Close">{{ icon('x') }}</button>
+    </div>
+
+    <div class="hist-loading" x-show="detailLoading" role="status">
+      <span class="ui-sr-only">Loading the batch</span>
+      {% for width in ['w-2/3', 'w-full', 'w-5/6', 'w-1/2'] %}<span class="ui-skeleton {{ width }}"></span>{% endfor %}
+    </div>
+
+    <div class="ui-empty" x-show="detailError" role="alert">
+      <span class="ui-coral">{{ icon('x-circle', 32) }}</span>
+      <p x-text="detailError"></p>
+      <button type="button" class="ui-btn" @click="loadDetail()">{{ icon('arrow-counter-clockwise', 16) }}Try again</button>
+    </div>
+
+    <template x-if="detail">
+      <div class="hist-panes" :class="showItem && 'hist-panes-item'">
+        <ul class="hist-items" aria-label="Items">
+          <template x-for="it in detail.items" :key="it.id">
+            <li>
+              <button type="button" :aria-current="it.id === selectedId ? 'true' : null" @click="selectItem(it.id)">
+                <b class="ui-ellipsis" x-text="itemName(it)" :title="itemName(it)"></b>
+                {{ status('itemStatus(it)') }}
+              </button>
+            </li>
+          </template>
+        </ul>
+
+        <template x-if="selected()">
+          <article class="hist-item">
+            <div class="hist-item-nav">
+              <button type="button" class="ui-btn ui-btn-sm ui-btn-ghost hist-back" @click="showList()">{{ icon('arrow-left', 16) }}All items</button>
+              <span class="ui-muted ui-num" x-text="`${selectedPosition()} of ${detail.items.length}`"></span>
+              <button type="button" class="ui-btn ui-btn-sm ui-btn-icon" @click="stepItem(-1)" :disabled="selectedPosition() <= 1" aria-label="Previous item">{{ icon('caret-left', 16) }}</button>
+              <button type="button" class="ui-btn ui-btn-sm ui-btn-icon" @click="stepItem(1)" :disabled="selectedPosition() >= detail.items.length" aria-label="Next item">{{ icon('caret-right', 16) }}</button>
+            </div>
+            <h3 class="hist-file" x-text="itemName(selected())"></h3>
+
+            <template x-if="selected().status === 'failed'">
+              <div class="ui-notice ui-notice-error">{{ icon('x-circle') }}<span x-text="selected().error_message || 'Processing failed.'"></span></div>
+            </template>
+            <template x-if="selected().status !== 'failed' && selected().status !== 'completed'">
+              <div class="ui-notice ui-notice-info">{{ icon('info') }}<span>This item has no metadata.</span></div>
+            </template>
+
+            <template x-if="selected().status === 'completed'">
+              <div>
+                <div class="hist-block">
+                  <div class="hist-block-head">
+                    <span class="ui-tile ui-tile-orange">{{ icon('text-t', 16) }}</span><b>Title</b>
+                    <span class="ui-muted ui-num" x-text="`${selected().title.length} characters`"></span>
+                    {{ copy_button("selected().id + ':title'", 'selected().title') }}
                   </div>
+                  <p class="hist-title" x-text="selected().title"></p>
                 </div>
-                <div class="space-y-1">
-                  <div class="flex justify-between items-center">
-                    <span class="ds-label text-xs">Title</span>
-                    <button type="button" @click="copyField(it.id + ':title', it.title)"
-                            :class="copiedKey === it.id + ':title' ? 'text-[var(--status-success-text)] font-semibold' : ''"
-                            class="ds-btn ds-btn-ghost ds-btn-sm"
-                            x-text="copiedKey === it.id + ':title' ? 'Copied \u2713' : 'Copy'"></button>
+                <div class="hist-block">
+                  <div class="hist-block-head">
+                    <span class="ui-tile ui-tile-pink">{{ icon('tag', 16) }}</span><b>Keywords</b>
+                    <span class="ui-muted ui-num" x-text="`${keywordList(selected()).length} of 49`"></span>
+                    {{ copy_button("selected().id + ':keywords'", 'selected().keywords') }}
                   </div>
-                  <p class="ds-code-surface text-xs" x-text="it.title"></p>
+                  <ul class="hist-chips">
+                    <template x-for="(word, i) in keywordList(selected())" :key="i">
+                      <li :class="i < 5 && 'hist-chip-top'" x-text="word"></li>
+                    </template>
+                  </ul>
                 </div>
-                <div class="space-y-1">
-                  <div class="flex justify-between items-center">
-                    <span class="ds-label text-xs">Keywords</span>
-                    <button type="button" @click="copyField(it.id + ':keywords', it.keywords)"
-                            :class="copiedKey === it.id + ':keywords' ? 'text-[var(--status-success-text)] font-semibold' : ''"
-                            class="ds-btn ds-btn-ghost ds-btn-sm"
-                            x-text="copiedKey === it.id + ':keywords' ? 'Copied \u2713' : 'Copy'"></button>
+                <div class="hist-block">
+                  <div class="hist-block-head">
+                    <span class="ui-tile ui-tile-blue">{{ icon('squares-four', 16) }}</span><b>Category</b>
+                    <span></span>
+                    {{ copy_button("selected().id + ':category'", 'selected().category') }}
                   </div>
-                  <p class="ds-code-surface text-xs" x-text="it.keywords"></p>
+                  <p x-text="category(selected())"></p>
+                </div>
+                <div class="hist-block hist-extra">
+                  <span class="ui-muted" x-text="selected().model_label_used ? `Made with ${selected().model_label_used}` : ''"></span>
+                  <button type="button" class="ui-btn ui-btn-sm" @click="copyAll(selected())">
+                    {{ icon('copy', 15) }}<span x-text="copiedKey === selected().id + ':all' ? 'Copied' : 'Copy all'">Copy all</span>
+                  </button>
                 </div>
               </div>
             </template>
-            <template x-if="it.status === 'failed'">
-              <p class="text-[13px] text-[var(--status-danger-text)]" x-text="it.error_message || 'Processing failed.'"></p>
-            </template>
-          </div>
+          </article>
         </template>
       </div>
-    </div>
+    </template>
   </dialog>
 </div>
+<script id="history-boot" type="application/json">{{ boot_data|tojson }}</script>
 {% endblock %}
 {% block scripts %}
 <script src="/static/js/pages/history.js?v={{ ASSET_VERSION }}"></script>

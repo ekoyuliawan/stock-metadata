@@ -12,6 +12,7 @@ from app.core.constants import (
     LEGAL_LAST_UPDATED,
     LEGAL_OPERATOR_NAME,
     REGISTRATION_CLOSED_MESSAGE,
+    format_ui_label,
 )
 from app.domain.catalog_scope import PLATFORM_SCOPE, ByokUserScope
 from app.domain.temporary_preview import clamp_preview_limit_mb
@@ -115,13 +116,46 @@ async def metadata_ctx(
     return ctx
 
 
+HISTORY_LIMIT = 50
+
+
 async def history_ctx(
     request: Request, session: AsyncSession, user: User, batches: BatchLifecycle
 ) -> dict[str, Any]:
-    recent_batches = await batches.list_for_contributor(user.id, limit=50)
-    txs = await billing_service.list_credit_transactions(session, user.id, limit=50)
+    recent = await batches.list_for_contributor(user.id, limit=HISTORY_LIMIT, with_names=True)
+    entries = await billing_service.list_credit_history(session, user.id, limit=HISTORY_LIMIT)
     ctx = await base_ctx(request, session, user, "history")
-    ctx.update({"batches": recent_batches, "transactions": txs})
+    ctx["boot_data"] = {
+        "balance": user.credit_balance,
+        "batches": [
+            batch.model_dump(
+                mode="json",
+                include={
+                    "id",
+                    "input_mode",
+                    "status",
+                    "total_items",
+                    "completed_items",
+                    "failed_items",
+                    "created_at",
+                    "first_item_name",
+                },
+            )
+            for batch in recent
+        ],
+        "credits": [
+            {
+                "id": str(entry.id),
+                "reason": entry.reason,
+                "label": format_ui_label(entry.reason, "ledger_reason"),
+                "delta": entry.delta,
+                "balance_after": entry.balance_after,
+                "note": entry.note,
+                "created_at": entry.created_at.isoformat(),
+            }
+            for entry in entries
+        ],
+    }
     return ctx
 
 
