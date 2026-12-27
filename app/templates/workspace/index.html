@@ -425,7 +425,7 @@
         <h2 id="fallback-modal-title">Retry failed files</h2>
         <button type="button" class="ui-btn ui-btn-ghost ui-btn-icon" @click="closeFallbackModal()" aria-label="Close">{{ icon('x') }}</button>
       </div>
-      <p>Choose a model to retry them with.</p>
+      <p>Choose a model to retry the failed items.</p>
       <p x-show="isPartialRetry()">Only <span class="ui-num" x-text="activeBatch?.retryable_items || 0"></span> of <span class="ui-num" x-text="activeBatch?.failed_items || 0"></span> failed files can be retried; the other temporary previews are gone.</p>
       <div class="ui-field ui-studio-dialogfield">
         <label for="fallback-model-select">Model</label>
