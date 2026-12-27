@@ -1,0 +1,7 @@
+{# Light or dark, for the pages a signed-out visitor sees. Inside the app the header has its own. #}
+{% from "components/_icons.html" import icon %}
+<button type="button" @click="toggleTheme()" class="ui-btn ui-btn-ghost ui-btn-icon"
+        :title="isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'" aria-label="Switch light or dark">
+  <span x-show="isDark">{{ icon('sun', 19) }}</span>
+  <span x-show="!isDark" x-cloak>{{ icon('moon', 19) }}</span>
+</button>

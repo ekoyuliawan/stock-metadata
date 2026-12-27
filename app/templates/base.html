@@ -163,16 +163,12 @@
     </div>
   </dialog>
   {% else %}
-  <div class="ui-corner">
-    <button type="button" @click="toggleTheme()" class="ui-btn ui-btn-ghost ui-btn-icon"
-            :title="isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'" aria-label="Switch light or dark">
-      <span x-show="isDark">{{ icon('sun', 19) }}</span>
-      <span x-show="!isDark" x-cloak>{{ icon('moon', 19) }}</span>
-    </button>
-  </div>
-  <main id="main-content" class="min-h-screen flex items-center justify-center p-5">
+  {# Signed out there is no header: the sign-in and legal pages bring their own theme button. #}
+  {% block signed_out %}
+  <main id="main-content">
     {% block auth_content %}{% endblock %}
   </main>
+  {% endblock %}
   {% endif %}
 
   <script id="metadata-shell-boot" type="application/json">{{ {'is_admin': (true if (user and user.role == 'admin') else false), 'ui_labels': UI_LABELS}|tojson }}</script>

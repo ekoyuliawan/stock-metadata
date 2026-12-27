@@ -1,3 +1,12 @@
 {% extends "legal/base.html" %}
 {% set page_title = "Privacy Policy" %}
+{% set sections = [
+  ("your-original-files", "Your original files"),
+  ("what-we-store-for-your-account", "What we store for your account"),
+  ("sign-in-logs-and-backups", "Sign-in, logs and backups"),
+  ("who-receives-your-content", "Who receives your content"),
+  ("other-services", "Other services"),
+  ("cookies", "Cookies"),
+  ("your-rights", "Your rights"),
+] %}
 {% block legal_text %}{% include "legal/_privacy.html" %}{% endblock %}
