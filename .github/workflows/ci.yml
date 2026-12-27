@@ -44,8 +44,8 @@ jobs:
         run: .venv/bin/python scripts/check.py --full postgres tests
 
       # The Redis version of the Peak RPM pacer is skipped without a server.
-      - name: Peak RPM pacer on Redis 8
-        run: .venv/bin/python scripts/check.py --full redis tests/test_rpm_pacer.py
+      - name: Redis twins on Redis 8
+        run: .venv/bin/python scripts/check.py --full redis tests/test_rpm_pacer.py tests/test_worker_watch.py
 
   # Separate from `verify` so the two run in parallel. Standard library only, so nothing to install.
   server:
