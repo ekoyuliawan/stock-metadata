@@ -23,7 +23,7 @@
   }
 
   .legal section { margin-top: 28px; }
-  .legal section > p + p { margin-top: 10px; }
+  .legal section > :is(p, ul) + :is(p, ul) { margin-top: 10px; }
   .legal section ul { padding-left: 20px; list-style: disc; }
   .legal section li + li { margin-top: 6px; }
   .legal strong { font-weight: 600; }

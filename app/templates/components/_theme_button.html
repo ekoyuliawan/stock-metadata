@@ -1,4 +1,4 @@
-{# Light or dark, for the pages a signed-out visitor sees. Inside the app the header has its own. #}
+{# Light or dark: in the app header and on the pages a signed-out visitor sees. #}
 {% from "components/_icons.html" import icon %}
 <button type="button" @click="toggleTheme()" class="ui-btn ui-btn-ghost ui-btn-icon"
         :title="isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'" aria-label="Switch light or dark">

@@ -7,13 +7,20 @@
     form.$nextTick(() => nextFrame(() => nextFrame(() => form.$refs[ref]?.focus())));
   }
 
+  // What to do about a field the API rejects. The pattern of a username says nothing to a person.
+  const FIELD_HELP = {
+    email: 'Enter a valid email address.',
+    username: 'Use 3 to 32 letters, numbers, dots, dashes or underscores for the username.',
+    password: 'Use a password of 8 to 128 characters.',
+    identifier: 'Enter your email or username.',
+    token: 'This reset link is not complete. Request a new one.',
+  };
+
   // A field the API rejects comes as a list, which apiFetch cannot put into words.
   function refusal(e) {
     const rejected = e.data?.detail;
     if (!Array.isArray(rejected) || !rejected.length) return e.message;
-    const field = String(rejected[0].loc?.at(-1) || '');
-    if (field === 'token') return 'This reset link is not complete. Request a new one.';
-    return `${field.charAt(0).toUpperCase()}${field.slice(1)}: ${rejected[0].msg}`;
+    return FIELD_HELP[rejected[0].loc?.at(-1)] || rejected[0].msg;
   }
 
   /* One POST at a time. A refusal is shown in the form, and what was typed stays. */
@@ -95,7 +102,10 @@
       loading: false,
       submit() {
         const body = { token: this.token, password: this.password };
-        return send(this, '/api/v1/auth/reset-password', body, (res) => { this.message = res.message; });
+        return send(this, '/api/v1/auth/reset-password', body, (res) => {
+          this.message = res.message;
+          focusOn(this, 'done');
+        });
       },
     };
   };

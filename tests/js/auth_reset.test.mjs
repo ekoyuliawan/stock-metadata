@@ -10,6 +10,7 @@ function createForm(hash) {
   const posted = [];
   const window = {
     location: { hash },
+    requestAnimationFrame: (run) => run(),
     Metadata: {
       apiFetch: async (url, options) => {
         posted.push({ url, ...options.json });
@@ -19,7 +20,8 @@ function createForm(hash) {
   };
   const source = fs.readFileSync(AUTH_JS_PATH, 'utf8');
   vm.runInNewContext(source, { window, URLSearchParams }, { filename: AUTH_JS_PATH });
-  return { form: window.resetPasswordForm(), posted };
+  const form = window.resetPasswordForm();
+  return { form: Object.assign(form, { $nextTick: (run) => run(), $refs: {} }), posted };
 }
 
 test('posts the token it takes from the part of the address after #', async () => {
@@ -47,6 +49,7 @@ function loadForms(apiFetch) {
       $refs: {
         error: { focus: () => focused.push('error') },
         sent: { focus: () => focused.push('sent') },
+        done: { focus: () => focused.push('done') },
       },
     });
   return { window, mount, focused };
@@ -93,10 +96,18 @@ test('a refused field is named in words, and a cut-off reset link says what to d
   const register = loadForms(refused('email', 'value is not a valid email address'));
   const form = register.mount(register.window.registerForm());
   await form.submit();
-  assert.equal(form.error, 'Email: value is not a valid email address');
+  assert.equal(form.error, 'Enter a valid email address.');
 
   const reset = loadForms(refused('token', 'String should have at least 10 characters'));
   const other = reset.mount(reset.window.resetPasswordForm());
   await other.submit();
   assert.equal(other.error, 'This reset link is not complete. Request a new one.');
+});
+
+test('a new password is confirmed by a message that gets the focus', async () => {
+  const { window, mount, focused } = loadForms(async () => ({ message: 'Password updated. Please sign in.' }));
+  const form = mount(window.resetPasswordForm());
+  await form.submit();
+  assert.equal(form.message, 'Password updated. Please sign in.');
+  assert.deepEqual(focused, ['done']);
 });
