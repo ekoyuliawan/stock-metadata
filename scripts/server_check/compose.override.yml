@@ -5,7 +5,7 @@ services:
     image: stock-metadata:server-check
     env_file: !override ["${SERVER_CHECK_ENV_FILE:?}"]
 
-  app:
+  stock-metadata-web:
     image: stock-metadata:server-check
     env_file: !override ["${SERVER_CHECK_ENV_FILE:?}"]
     ports: !override ["127.0.0.1::8000"]
