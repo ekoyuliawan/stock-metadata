@@ -397,8 +397,8 @@ async def test_workspace_html_renders_content_type_card_and_labels(test_app: Fas
         res = await client.get("/", headers=headers)
         assert res.status_code == 200
         html = res.text
-        assert '<span class="ds-label">Content Type</span>' in html
-        assert "formatLabel('content_type', singleItem().content_type)" in html
+        assert "<h3>Content type</h3>" in html
+        assert "formatLabel('content_type', current()?.item?.content_type)" in html
         assert "copyField('content_type'" in html
-        assert '<span class="ds-label">Media Type</span>' not in html
-        assert "singleItem().media_type" not in html
+        assert "media type" not in html.lower()
+        assert "media_type" not in html
