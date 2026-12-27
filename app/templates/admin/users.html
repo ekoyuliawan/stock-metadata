@@ -1,62 +1,106 @@
 {% extends "base.html" %}
+{% from "components/_icons.html" import icon %}
 {% block title %}Users &amp; Credits{% endblock %}
 {% block heading %}Users &amp; Credits{% endblock %}
 {% block heading_note %}Accounts, their plans and credit balances.{% endblock %}
+{% block page_css %}<link rel="stylesheet" href="/static/css/pages/admin.css?v={{ ASSET_VERSION }}" />{% endblock %}
+{% set plans = [('trial', 'Trial'), ('byok_free', 'BYOK Free'), ('pro', 'Pro'), ('agency', 'Agency')] %}
 {% block content %}
-<div x-data="adminUsers()" class="ds-card overflow-hidden">
-  <div class="px-6 py-4 border-b border-[var(--border-subtle)]">
-    <h2 class="ds-section-title">Registered Accounts</h2>
-    <p class="text-[13px] ds-muted mt-0.5">Manage subscription plans and adjust credit balances via the ledger</p>
-  </div>
-  <div class="ds-table-wrap border-0 rounded-none ds-scroll" tabindex="0" role="region" aria-label="Registered users">
-    <table class="ds-table ds-table-responsive">
-      <thead>
-        <tr>
-          <th>User</th>
-          <th>Plan</th>
-          <th>Credits</th>
-          <th>Adjust Credits</th>
-        </tr>
-      </thead>
-      <tbody>
-        <template x-for="u in users" :key="u.id">
-          <tr>
-            <td data-label="User">
-              <div class="font-semibold" x-text="u.username"></div>
-              <div class="text-[13px] ds-muted" x-text="u.email"></div>
-            </td>
-            <td data-label="Plan">
-              <select :value="u.plan_slug" :disabled="!!updatingPlan[u.id]" :aria-busy="!!updatingPlan[u.id]"
-                      aria-label="User plan" @change="changePlan(u, $event)"
-                      class="ds-select ds-select-sm w-36">
-                <option value="trial">Trial</option>
-                <option value="byok_free">BYOK Free</option>
-                <option value="pro">Pro</option>
-                <option value="agency">Agency</option>
-              </select>
-            </td>
-            <td data-label="Credits" class="ds-mono font-bold text-base" x-text="u.credit_balance"></td>
-            <td data-label="Adjust Credits" class="ds-td-stack">
-              <div class="flex flex-wrap items-center gap-2">
-                <input type="number" x-model.number="deltas[u.id]" aria-label="Credit delta" placeholder="+50 or -10" class="ds-input ds-input-sm ds-mono w-28" />
-                <input type="text" x-model="notes[u.id]" aria-label="Adjustment reason" placeholder="Reason (optional)" class="ds-input ds-input-sm w-44" />
-                <button type="button" @click="applyCredits(u)"
-                        :disabled="!!adjusting[u.id] || !deltas[u.id] || Number(deltas[u.id]) === 0"
-                        :aria-busy="!!adjusting[u.id]"
-                        class="ds-btn ds-btn-secondary ds-btn-sm">
-                  <span x-show="adjusting[u.id]" class="ds-spinner"></span>
-                  <span x-text="adjusting[u.id] ? 'Applying...' : 'Apply'"></span>
-                </button>
-              </div>
-            </td>
-          </tr>
-        </template>
-        <tr x-show="users.length === 0">
-          <td colspan="4" class="ds-empty-state">No registered accounts found.</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
+<div x-data="adminUsers()">
+  <section class="ui-card adm-panel" aria-label="Accounts">
+    <div class="adm-tools">
+      <div class="ui-field adm-search">
+        <label for="adm-user-search" class="ui-sr-only">Search by name or e-mail</label>
+        <span class="ui-muted">{{ icon('magnifying-glass', 16) }}</span>
+        <input id="adm-user-search" type="search" x-model="search" autocomplete="off" placeholder="Search by name or e-mail" />
+      </div>
+      <label for="adm-user-plan-filter" class="ui-sr-only">Filter by plan</label>
+      <select id="adm-user-plan-filter" x-model="planFilter" class="ui-select adm-filter">
+        <option value="">All plans</option>
+        {% for slug, label in plans %}<option value="{{ slug }}">{{ label }}</option>{% endfor %}
+      </select>
+      <span class="ui-muted ui-num adm-count" aria-live="polite" x-text="countLabel()"></span>
+    </div>
+    <p class="ui-notice ui-notice-warn adm-full" x-show="listFull()" x-cloak>
+      {{ icon('warning-circle') }}<span>This list holds the 200 newest accounts. Older accounts are not shown.</span>
+    </p>
+    <ul class="adm-list">
+      <template x-for="u in filtered()" :key="u.id">
+        <li class="adm-user">
+          <span class="adm-avatar" aria-hidden="true" x-text="u.username.slice(0, 1).toUpperCase()"></span>
+          <span class="adm-who">
+            <strong class="ui-ellipsis" x-text="u.username" :title="u.username"></strong>
+            <span class="ui-ellipsis ui-muted" x-text="u.email" :title="u.email"></span>
+          </span>
+          <span class="adm-plan ui-ellipsis" x-text="planLabel(u.plan_slug)"></span>
+          <span class="adm-credits ui-num"><span x-text="u.credit_balance"></span> <span class="ui-muted" x-text="u.credit_balance === 1 ? 'credit' : 'credits'"></span></span>
+          <span class="adm-joined ui-muted ui-num" x-text="'Joined ' + joined(u)"></span>
+          <button type="button" class="ui-btn ui-btn-sm adm-manage" @click="open(u)" :aria-label="'Manage ' + u.username">Manage</button>
+        </li>
+      </template>
+    </ul>
+    <div class="ui-empty" x-show="filtered().length === 0" x-cloak>
+      {{ icon('users', 28) }}
+      <p x-text="users.length ? 'No account matches this search.' : 'Accounts appear here when people register.'"></p>
+      <button type="button" class="ui-btn" x-show="users.length" @click="search = ''; planFilter = ''">Show all accounts</button>
+    </div>
+  </section>
+
+  <dialog x-ref="manageDialog" class="ui-dialog" closedby="any" aria-labelledby="adm-manage-title">
+    <template x-if="selected">
+      <div class="ui-dialog-body">
+        <div class="ui-dialog-head">
+          <div class="adm-dialog-who">
+            <h2 id="adm-manage-title" x-text="selected.username"></h2>
+            <span class="ui-muted" x-text="selected.email"></span>
+          </div>
+          <button type="button" class="ui-btn ui-btn-ghost ui-btn-icon" @click="close()" aria-label="Close">{{ icon('x') }}</button>
+        </div>
+
+        <section class="adm-part" aria-labelledby="adm-plan-title">
+          <h3 id="adm-plan-title">Plan</h3>
+          <div class="adm-line">
+            <label for="adm-plan" class="ui-sr-only">Plan</label>
+            <select id="adm-plan" class="ui-select" x-model="planDraft" x-init="$nextTick(() => $el.value = planDraft)"
+                    @change="planError = planDone = ''" :disabled="savingPlan">
+              <option value="" disabled>No plan</option>
+              {% for slug, label in plans %}<option value="{{ slug }}">{{ label }}</option>{% endfor %}
+            </select>
+            <button type="button" class="ui-btn" @click="changePlan()" :disabled="!canChangePlan()" :aria-busy="savingPlan">
+              <span class="ui-spinner" x-show="savingPlan" x-cloak></span>Change plan
+            </button>
+          </div>
+          <p class="adm-error" role="alert" x-show="planError">{{ icon('x-circle', 16) }}<span x-text="planError"></span></p>
+          <p class="adm-done" role="status" x-show="planDone">{{ icon('check-circle', 16) }}<span x-text="planDone"></span></p>
+        </section>
+
+        <form class="adm-part" aria-labelledby="adm-credits-title" @submit.prevent="saveCredits()" novalidate>
+          <h3 id="adm-credits-title">Credits</h3>
+          <div class="ui-segmented" role="group" aria-label="Add or remove">
+            <button type="button" :aria-pressed="creditMode === 'add'" @click="creditMode = 'add'; creditError = creditDone = ''">{{ icon('plus', 14) }}Add</button>
+            <button type="button" :aria-pressed="creditMode === 'remove'" @click="creditMode = 'remove'; creditError = creditDone = ''">{{ icon('minus', 14) }}Remove</button>
+          </div>
+          <div class="adm-pair">
+            <div class="ui-field">
+              <label for="adm-amount">Amount</label>
+              <input id="adm-amount" type="number" inputmode="numeric" min="1" step="1" x-model="amount" @input="creditError = creditDone = ''" />
+            </div>
+            <div class="ui-field">
+              <label for="adm-note">Note (optional)</label>
+              <input id="adm-note" type="text" maxlength="255" x-model="note" />
+            </div>
+          </div>
+          <p class="ui-muted ui-num adm-preview" aria-live="polite" x-text="creditPreview()"></p>
+          <p class="adm-error" role="alert" x-show="creditError">{{ icon('x-circle', 16) }}<span x-text="creditError"></span></p>
+          <p class="adm-done" role="status" x-show="creditDone">{{ icon('check-circle', 16) }}<span x-text="creditDone"></span></p>
+          <button type="submit" class="ui-btn ui-btn-primary adm-save-credits" :disabled="!canSaveCredits()" :aria-busy="savingCredits">
+            <span class="ui-spinner" x-show="savingCredits" x-cloak></span>
+            <span x-text="creditMode === 'add' ? 'Add credits' : 'Remove credits'"></span>
+          </button>
+        </form>
+      </div>
+    </template>
+  </dialog>
 </div>
 {% endblock %}
 {% block scripts %}

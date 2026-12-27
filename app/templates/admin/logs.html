@@ -1,65 +1,80 @@
 {% extends "base.html" %}
+{% from "components/_icons.html" import icon %}
 {% block title %}System Logs{% endblock %}
 {% block heading %}System Logs{% endblock %}
-{% block heading_note %}{{ total }} recorded {{ 'error' if total == 1 else 'errors' }}.{% endblock %}
+{% block heading_note %}{{ total }} recorded {{ 'error' if total == 1 else 'errors' }}{% if total > logs|length %}, showing the newest {{ logs|length }}{% endif %}.{% endblock %}
+{% block page_css %}<link rel="stylesheet" href="/static/css/pages/admin.css?v={{ ASSET_VERSION }}" />{% endblock %}
+{% set kinds = {
+  'provider': ('AI service', 'cube', 'ui-violet'),
+  'batch': ('Batch', 'stack', 'ui-coral'),
+  'auth': ('Sign-in', 'key', 'ui-green'),
+  'turnstile': ('Bot protection', 'shield-check', 'ui-amber'),
+  'storage': ('Storage', 'hard-drives', 'ui-blue'),
+  'system': ('System', 'warning-circle', 'ui-pink'),
+} %}
 {% block content %}
-<div x-data="adminLogs()" data-category="{{ category }}" class="ds-card overflow-hidden">
-  <div class="px-6 py-4 border-b border-[var(--border-subtle)] flex flex-wrap justify-between items-center gap-3">
-    <div>
-      <h2 class="ds-section-title">Error Logs</h2>
-      <p class="text-[13px] ds-muted mt-0.5">Filter by subsystem, inspect diagnostic context, or clear recorded entries</p>
-    </div>
-    <div class="flex flex-wrap items-center gap-2">
-      {% for cat, label in [('', 'All'), ('provider', 'Provider'), ('batch', 'Batch'), ('auth', 'Auth'), ('turnstile', 'Turnstile'), ('storage', 'Storage')] %}
-      <a href="/admin/logs{% if cat %}?category={{ cat }}{% endif %}"
-         class="ds-tab-btn {{ 'is-active' if category == cat else '' }}">{{ label }}</a>
+<section class="ui-card adm-panel" x-data="adminLogs()" data-category="{{ category }}" aria-label="Error logs">
+  <div class="adm-logs-head">
+    <nav class="ui-tabs" aria-label="Filter by category">
+      {% for cat, label in [('', 'All'), ('provider', 'AI service'), ('batch', 'Batch'), ('auth', 'Sign-in'), ('turnstile', 'Bot protection'), ('storage', 'Storage')] %}
+      <a href="/admin/logs{% if cat %}?category={{ cat }}{% endif %}" {% if category == cat %}aria-current="page"{% endif %}>{{ label }}</a>
       {% endfor %}
-      <button type="button" @click="clearLogs()" :disabled="clearing" :aria-busy="clearing"
-              class="ds-btn ds-btn-danger ds-btn-sm ml-1 whitespace-nowrap">
-        <span x-show="clearing" class="ds-spinner"></span>
-        <span x-text="clearing ? 'Clearing...' : (category ? `Clear ${category}` : 'Clear Logs')"></span>
+    </nav>
+    <div class="adm-more" @keydown.escape="closeMenu({ refocus: true })" @click.outside="closeMenu()">
+      <button type="button" x-ref="menuButton" class="ui-btn ui-btn-ghost ui-btn-icon" @click="toggleMenu()"
+              aria-haspopup="menu" :aria-expanded="menuOpen" aria-label="More" :disabled="clearing">
+        <span class="ui-spinner" x-show="clearing" x-cloak></span>
+        <span x-show="!clearing">{{ icon('dots-three', 18) }}</span>
       </button>
+      <div class="ui-menu adm-more-menu" role="menu" x-show="menuOpen" x-cloak @keydown.tab="closeMenu()">
+        <button type="button" role="menuitem" x-ref="clearItem" class="ui-menu-item adm-danger" @click="clearLogs()" {% if not logs %}disabled{% endif %}>
+          {{ icon('trash', 16) }}{% if category %}Clear {{ kinds[category][0] if category in kinds else category }} logs{% else %}Clear logs{% endif %}
+        </button>
+      </div>
     </div>
   </div>
+
   {% if not logs %}
-  <div class="ds-empty-state">
-    <span class="ds-badge ds-badge-success"><span class="ds-badge-dot"></span>No errors recorded</span>
+  <div class="ui-empty">
+    <span class="ui-green">{{ icon('check-circle', 28) }}</span>
+    {% if category %}
+    <p>No errors in this category.</p>
+    <a class="ui-btn" href="/admin/logs">Show all</a>
+    {% else %}
+    <p>No errors. Everything is running.</p>
+    {% endif %}
   </div>
   {% else %}
-  <div class="divide-y divide-[var(--border-subtle)]">
+  <ul class="adm-list">
     {% for log in logs %}
-    <div x-data="{ open: false }" class="px-6 py-4 space-y-2">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="flex flex-wrap items-center gap-2 text-xs ds-mono ds-muted">
-          <span class="ds-badge ds-badge-danger uppercase"><span class="ds-badge-dot"></span>{{ log.category }}</span>
-          <time data-utc="{{ log.created_at.strftime('%Y-%m-%dT%H:%M:%SZ') }}"
-                data-seconds="1"
-                data-utc-display="{{ log.created_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}"
-                title="UTC: {{ log.created_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}">{{ log.created_at.strftime('%Y-%m-%d %H:%M:%S') }} UTC</time>
-          {% if log.http_status > 0 %}
-          <span class="ds-badge ds-badge-neutral">HTTP {{ log.http_status }}</span>
-          {% else %}
-          <span class="ds-badge ds-badge-neutral">INTERNAL</span>
-          {% endif %}
+    {% set kind = kinds.get(log.category, (log.category, 'warning-circle', 'ui-pink')) %}
+    <li x-data="{ open: false }">
+      <button type="button" class="adm-log" @click="open = !open" :aria-expanded="open" aria-controls="adm-log-{{ log.id }}">
+        <span class="adm-kind"><span class="{{ kind[2] }}">{{ icon(kind[1], 18) }}</span><span class="ui-ellipsis">{{ kind[0] }}</span></span>
+        <span class="adm-message" :class="open && 'is-open'">{{ log.message }}</span>
+        <time class="ui-muted ui-num" data-utc="{{ log.created_at.strftime('%Y-%m-%dT%H:%M:%SZ') }}" data-seconds="1"
+              data-utc-display="{{ log.created_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}">{{ log.created_at.strftime('%Y-%m-%d %H:%M') }} UTC</time>
+        <span class="ui-muted adm-caret" :class="open && 'is-open'">{{ icon('caret-down', 14) }}</span>
+      </button>
+      <div class="adm-log-details" id="adm-log-{{ log.id }}" x-show="open" x-cloak>
+        <dl>
+          <dt>Status</dt>
+          <dd class="ui-num">{{ 'HTTP %d'|format(log.http_status) if log.http_status > 0 else 'Internal' }}</dd>
           {% if log.request_id and log.request_id != '-' %}
-          <span>&middot; Request ID: {{ log.request_id }}</span>
+          <dt>Request id</dt>
+          <dd class="adm-request">
+            <code>{{ log.request_id }}</code>
+            <button type="button" class="ui-btn ui-btn-sm" data-value="{{ log.request_id }}" @click="copy($el)">{{ icon('copy', 14) }}Copy</button>
+          </dd>
           {% endif %}
-        </div>
-        {% if log.details %}
-        <button type="button" @click="open = !open" :aria-expanded="open" class="ds-btn ds-btn-secondary ds-btn-sm">
-          <span x-text="open ? 'Hide Details' : 'View Details'"></span>
-        </button>
-        {% endif %}
+        </dl>
+        {% if log.details %}<pre tabindex="0" aria-label="Details">{{ log.details_json }}</pre>{% endif %}
       </div>
-      <div class="text-sm text-[var(--text-primary)] leading-relaxed break-words">{{ log.message }}</div>
-      {% if log.details %}
-      <pre x-show="open" x-cloak class="ds-code-surface text-xs overflow-x-auto ds-scroll">{{ log.details_json }}</pre>
-      {% endif %}
-    </div>
+    </li>
     {% endfor %}
-  </div>
+  </ul>
   {% endif %}
-</div>
+</section>
 {% endblock %}
 {% block scripts %}
 <script src="/static/js/pages/admin-logs.js?v={{ ASSET_VERSION }}"></script>
