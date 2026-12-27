@@ -16,11 +16,15 @@ Selera di sini menang atas nasihat umum skill desain lain bila berbeda.
 | "super premium" | Bahan, cahaya, dan jarak terasa mahal. Tidak ada bagian yang terlihat seperti template |
 | "rich di sini tidak harus berat tapi cukup kayak dengan icon dan semisalnya" | Setiap menu, pilihan, status, dan bagian penting punya ikon berwarna. Ikon garis tipis satu warna saja tidak cukup |
 | "modern … tampilan tidak plain, warna kuat, ukuran tipografi yang besar, kekinian" | Warna pekat ada di satu bidang besar (dinding galeri), sisanya tenang. Beda ukuran judul dan isi harus jelas, tetapi tetap seukuran alat kerja |
-| "terlalu berlebihan besarnya dan cenderung mirip tampilan game dibanding aplikasi web bertema Stock Metadata generator/extractor" | Ini komentar terbaru dan menang atas "ukuran tipografi yang besar". Jangan memakai ikon 3D seperti mainan, tombol raksasa yang menyala, atau huruf 800–900 yang gemuk. Dari sekali lihat harus jelas bahwa ini aplikasi untuk membuat judul, kata kunci, dan kategori foto |
+| "terlalu berlebihan besarnya dan cenderung mirip tampilan game dibanding aplikasi web bertema Stock Metadata generator/extractor" | Ini menang atas "ukuran tipografi yang besar". Jangan memakai ikon 3D seperti mainan, tombol raksasa yang menyala, atau huruf 800–900 yang gemuk. Dari sekali lihat harus jelas bahwa ini aplikasi untuk membuat judul, kata kunci, dan kategori foto |
+| "menu … secara UX kurang nyaman jika berada di situ" (baris alat yang padat di atas) | Kontrol diletakkan di dekat hal yang diubahnya. Di Studio: menu melayang di bawah foto |
+| "ada yang kurang enak dipandang yaitu block filename yang terletak di atas Title" | Nama file adalah keterangan foto, jadi letaknya di bawah foto |
+| "Ukuran file terlihat rancu karena bersanding dengan angka dari total file" | Angka yang tidak berhubungan tidak bersebelahan. Ukuran file menempel pada nama file |
+| "berganti baris antara tulisan \"Category\" dengan value-nya" | Judul bagian di satu baris, nilainya di baris berikutnya. Urutannya Title, Keywords, Category |
 | "clean, pro" | Satu tugas utama per layar, sedikit teks, susunan rapi |
 | "Intinya harus mudah, jangan sampai membingungkan pengguna" | Kalau gaya dan kejelasan bertabrakan, kejelasan menang |
 
-Riwayat: A–F ("masih kurang keren", "belum ada yang cocok"), G, dan I ditolak karena redup, hampir satu warna, dan hampir tanpa ikon. J dan L ditolak karena terlalu besar dan mirip game. H (Galeri) lalu K (Galeri Malam) paling disukai: foto di dinding galeri berwarna, dengan lampu sorot sebagai tanda foto sudah selesai. K2 adalah K yang dibuat ringkas seperti alat kerja, dan belum disetujui sebagai gaya akhir.
+Riwayat: A–F ("masih kurang keren", "belum ada yang cocok"), G, dan I ditolak karena redup, hampir satu warna, dan hampir tanpa ikon. J dan L ditolak karena terlalu besar dan mirip game. H (Galeri) lalu K (Galeri Malam) paling disukai: foto di dinding galeri berwarna, dengan lampu sorot sebagai tanda foto sudah selesai. **K2 disetujui Eko pada 27 Desember 2026 sebagai gaya semua halaman.** Aturannya ada di `DESIGN.md` dan gambarnya di `docs/design/k2/`; jangan mengusulkan gaya baru kecuali Eko meminta.
 
 Bahasa aplikasi: Inggris. Jangan menjadikan UI/UX Pro Max sebagai patokan gaya; pakai hanya untuk memeriksa aturan UX.
 
@@ -48,6 +52,6 @@ Dasarnya:
 2. Baca `frontend-design` dan `impeccable` untuk arah visual, `emil-design-eng` untuk gerak.
 3. Tunjukkan pilihan sebagai gambar yang bisa diklik, dengan isi asli aplikasi. Beberapa pilihan harus langsung terlihat berbeda dari jauh, bukan variasi kecil dari satu gagasan.
 4. Lihat hasilnya di 1366×860 dan 390×844. Bandingkan dengan tabel selera di atas dan perbaiki yang paling lemah sebelum mengirim.
-5. Kode halaman baru diubah setelah Eko memilih gaya. Lalu tulis gaya itu di `DESIGN.md`, dan uji dengan `break-ui`.
+5. Halaman yang sudah punya gambar K2 langsung dikerjakan mengikuti `DESIGN.md`. Susunan baru yang belum pernah dilihat Eko ditunjukkan dulu sebagai gambar. Uji dengan `break-ui`.
 
 Setiap komentar Eko tentang desain masuk ke bagian "Selera Eko" pada thread yang sama. `learn-taste` membantu mengubahnya menjadi aturan.

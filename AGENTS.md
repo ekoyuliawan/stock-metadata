@@ -6,7 +6,7 @@
 
 ## Alur Kerja Eko
 - **Before planning or executing any work**, and whenever Eko complains or corrects you, read `.claude/skills/alur-kerja/SKILL.md` and follow it (model and thread choice, tests, review, server access).
-- **Before designing, changing or judging how any page looks or works**, read `.claude/skills/ahli-ui-ux/SKILL.md` and take the role it describes. It holds Eko's taste and the design rules.
+- **Before designing, changing or judging how any page looks or works**, read `.claude/skills/ahli-ui-ux/SKILL.md` and take the role it describes. It holds Eko's taste. Follow `DESIGN.md` for the approved look (tokens, icons, components, placement) and compare with the images in `docs/design/k2/screens/`.
 - Cloud threads are the main workplace. The laptop is only for trying the app and for work that needs the accounts or files there.
 
 ## Delivery Workflow (Issues, Features & Bugfixes)

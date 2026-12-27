@@ -1,0 +1,10 @@
+<sc-if value="{{open}}">
+<div class="veil" onClick="{{close}}"></div>
+<section class="dlg" role="dialog" aria-modal="true" aria-label="{{dTitle}}">
+ <div class="dtop"><span class="n">{{stepNo}}</span><button class="b gh ib" type="button" onClick="{{close}}" aria-label="Close">[[p:x 17 bold]]</button></div>
+ <h2>{{dTitle}}</h2>
+ <sc-if value="{{s1}}"><p class="mu" style="margin-top: 14px">AI companies</p><div class="svcs"><sc-for list="{{direct}}" as="v"><button type="button" class="svc" onClick="{{v.pick}}"><span class="lg"><img src="{{v.lg}}" alt=""></span>{{v.name}}</button></sc-for></div><p class="mu" style="margin-top: 18px">Services that join many AI companies</p><div class="svcs"><sc-for list="{{gates}}" as="v"><button type="button" class="svc" onClick="{{v.pick}}"><span class="lg"><img src="{{v.lg}}" alt=""></span>{{v.name}}</button></sc-for></div></sc-if>
+ <sc-if value="{{s2}}"><label class="fld"><span>API key</span><input type="password" autocomplete="off" placeholder="Paste your {{svc}} key" value="{{key}}" onChange="{{setKey}}"></label><sc-if value="{{own}}"><label class="fld"><span>Address</span><input type="url" placeholder="https://"></label></sc-if><p class="mu" style="display: flex; align-items: center; gap: 8px; margin-top: 14px"><i class="gr">[[p:shield-check 20]]</i>Stored encrypted and never shown again.</p><div class="row2"><button class="b" type="button" onClick="{{back}}">Back</button><button class="b pr" type="button" onClick="{{next}}">Find models</button></div></sc-if>
+ <sc-if value="{{s3}}"><p class="mu" style="margin: 4px 0 8px">Switch on the ones you want to see in Metadata Studio.</p><sc-for list="{{foundList}}" as="m"><label class="mrow"><span class="lg"><img src="{{m.lg}}" alt=""></span><b class="fx">{{m.name}}</b><span style="width: 70px">%%INC tier.html%%</span><input class="sw" type="checkbox" checked="{{m.on}}" onChange="{{m.flip}}" aria-label="{{m.name}}"></label></sc-for><div class="row2"><button class="b" type="button" onClick="{{back}}">Back</button><button class="b pr" type="button" onClick="{{finish}}" disabled="{{noModel}}">{{saveLabel}}</button></div></sc-if>
+</section>
+</sc-if>
