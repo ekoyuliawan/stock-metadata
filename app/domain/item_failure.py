@@ -41,6 +41,7 @@ ASSET_EXPIRED: Final = (
 )
 STORAGE_ERROR: Final = "Temporary preview storage is unavailable. Please try again shortly."
 TIMEOUT: Final = "Generation timed out waiting for the AI Provider. Try again or choose another Model."
+QUEUE_TIMEOUT: Final = "The AI Provider's queue was too long. Try again later or choose another Model."
 INTERRUPTED: Final = "Processing was interrupted. Please try again."
 NOT_STARTED: Final = "Processing could not be started. Please try again in a moment."
 MODEL_MISSING: Final = "The selected Model was removed. Please choose another Model."

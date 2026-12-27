@@ -20,6 +20,7 @@ from app.models import User
 from app.models.enums import InputMode
 from app.schemas.generation import BatchCreate
 from app.services.catalog_service import ScopedCatalog
+from app.services.rpm_pacer import SlotWaits
 from app.worker.queue import InProcessTaskQueue
 from tests.conftest import (
     SAMPLE_TEXT_CONCEPT,
@@ -220,7 +221,7 @@ async def test_item_failure_logs_the_traceback_but_stores_only_the_class_name(se
             user_id, BatchCreate(input_mode=InputMode.TEXT, model_row_id=model_id, text_input=SAMPLE_TEXT_CONCEPT)
         )
 
-        async def _exec(_item: ClaimedItem) -> CompleteItem:
+        async def _exec(_item: ClaimedItem, _waits: SlotWaits) -> CompleteItem:
             _explode("executor-detail")
             raise AssertionError
 
@@ -249,7 +250,7 @@ async def test_item_error_that_escapes_the_item_is_logged_with_its_traceback(
         async def _broken_item(*_args: object, **_kwargs: object) -> None:
             _explode("escaped")
 
-        async def _unused(_item: ClaimedItem) -> CompleteItem:
+        async def _unused(_item: ClaimedItem, _waits: SlotWaits) -> CompleteItem:
             raise AssertionError
 
         monkeypatch.setattr(lifecycle, "_process_single_item", _broken_item)

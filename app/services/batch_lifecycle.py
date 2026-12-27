@@ -3,10 +3,12 @@
 import asyncio
 import contextlib
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, assert_never
+from enum import Enum, auto
+from typing import Any, Literal, assert_never
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -35,6 +37,7 @@ from app.domain.batch_lifecycle import (
     last_run_activity,
 )
 from app.domain.item_failure import ItemFailureCode
+from app.domain.temporary_preview import PREVIEW_TTL
 from app.models import GenerationBatch, GenerationItem, TemporaryPreview, User
 from app.models.enums import (
     RUNNING_BATCH_STATUSES,
@@ -48,6 +51,7 @@ from app.repositories import credit_repo, generation_repo, log_repo, provider_re
 from app.schemas.generation import BatchCreate, BatchOut, ItemOut
 from app.services import batch_events, csv_service, model_access
 from app.services.events import EventBus
+from app.services.rpm_pacer import SlotWaits, StillWanted
 from app.services.temporary_previews import TemporaryPreviews
 from app.services.turnstile_service import TurnstileService
 from app.worker.queue import TaskQueue
@@ -56,9 +60,129 @@ log = get_logger("batch_lifecycle")
 DEFAULT_ITEM_TIMEOUT_FLOOR = 120.0
 ENQUEUE_TIMEOUT_SECONDS = 10.0
 SETTLED_PUBLISH_TIMEOUT_SECONDS = 2.0
+# Below STALE_PROCESSING by far, and the longest that Cancel takes to reach a waiting Item.
+SLOT_HEARTBEAT_SECONDS = 15.0
+# How often a waiting Item looks for Cancel when it is about to ask for a slot again.
+SLOT_RECHECK_SECONDS = 1.0
 type SessionFactory = async_sessionmaker[AsyncSession]
 type Clock = Callable[[], datetime]
-type ItemExecutor = Callable[[ClaimedItem], Awaitable[ItemSettlement]]
+type ItemExecutor = Callable[[ClaimedItem, SlotWaits], Awaitable[ItemSettlement]]
+
+
+class _WaitOver(Enum):
+    """Why an Item stopped waiting for a Peak RPM slot without getting one."""
+
+    QUEUE_TOO_LONG = auto()
+    CANCELED = auto()
+    SETTLED_ELSEWHERE = auto()
+
+
+# The waits that end without the Item having anything to settle from its own work.
+type _Stopped = Literal[_WaitOver.CANCELED, _WaitOver.SETTLED_ELSEWHERE]
+
+
+class _ItemTime:
+    """The time of one claimed Item: its work and its waits for a Peak RPM slot are limited separately.
+
+    `beat` marks a waiting Item as alive and says whether it must stop. `announce` publishes whether it waits.
+    """
+
+    def __init__(
+        self,
+        item: ClaimedItem,
+        *,
+        beat: Callable[[], Awaitable[_WaitOver | None]],
+        announce: Callable[[bool], Awaitable[None]],
+        heartbeat_seconds: float,
+    ) -> None:
+        self._item = item
+        self._beat = beat
+        self._announce = announce
+        self._every = heartbeat_seconds
+        self._wait_ends = asyncio.get_running_loop().time() + item.max_wait_seconds
+        self._limit: asyncio.Timeout | None = None
+        self._over: _WaitOver | None = None
+        self._looked_at = 0.0  # when `beat` last ran, on the loop's clock
+
+    async def run(self, work: Callable[[], Awaitable[ItemSettlement]]) -> ItemSettlement | _Stopped:
+        """The result of `work` within the Item's limits, or why its wait was stopped."""
+        try:
+            async with asyncio.timeout(self._item.timeout_seconds) as self._limit:
+                return await work()
+        except TimeoutError:
+            match self._over:
+                case _WaitOver.CANCELED | _WaitOver.SETTLED_ELSEWHERE as stopped:
+                    return stopped
+                case _WaitOver.QUEUE_TOO_LONG:
+                    log.warning("item_queue_timeout", item_id=str(self._item.item_id))
+                    return FailItem(ItemFailureCode.TIMEOUT, item_failure.QUEUE_TIMEOUT)
+                case None:
+                    log.warning("item_timeout", item_id=str(self._item.item_id))
+                    return FailItem(ItemFailureCode.TIMEOUT, item_failure.TIMEOUT)
+
+    @asynccontextmanager
+    async def waiting(self) -> AsyncIterator[StillWanted]:
+        limit = self._limit
+        assert limit is not None, "only the work given to `run` waits"
+        work_ends = limit.when()
+        assert work_ends is not None
+        async def still_wanted() -> None:
+            await self._look_again(limit)
+
+        if limit.expired():
+            yield still_wanted  # out of time already; the cancellation is on its way
+            return
+        loop = asyncio.get_running_loop()
+        work_left = work_ends - loop.time()
+        limit.reschedule(self._wait_ends)
+        left = asyncio.Event()
+        heartbeat = asyncio.create_task(self._heartbeat(limit, left))
+        try:
+            yield still_wanted
+        finally:
+            left.set()
+            await heartbeat
+            if limit.expired():
+                self._over = self._over or _WaitOver.QUEUE_TOO_LONG
+            else:
+                self._over = None  # it got its slot just as a heartbeat stopped it
+                limit.reschedule(loop.time() + work_left)
+        await self._announce(False)
+
+    async def _heartbeat(self, limit: asyncio.Timeout, left: asyncio.Event) -> None:
+        while not left.is_set():
+            over = await self._look()
+            if left.is_set():
+                return
+            if over is not None:
+                self._stop(limit, over)
+                return
+            await self._announce(True)
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(self._every):
+                    await left.wait()
+
+    async def _look(self) -> _WaitOver | None:
+        self._looked_at = asyncio.get_running_loop().time()
+        try:
+            return await self._beat()
+        except Exception as exc:
+            log.warning("item_heartbeat_failed", item_id=str(self._item.item_id), error=type(exc).__name__)
+            return None
+
+    async def _look_again(self, limit: asyncio.Timeout) -> None:
+        if asyncio.get_running_loop().time() - self._looked_at < SLOT_RECHECK_SECONDS:
+            return
+        over = await self._look()
+        if over is not None:
+            self._stop(limit, over)
+            await asyncio.get_running_loop().create_future()  # never set: the cancellation ends it
+
+    def _stop(self, limit: asyncio.Timeout, over: _WaitOver) -> None:
+        """End the wait at once, by letting the Item's time run out."""
+        if not limit.expired():
+            self._over = over
+            limit.reschedule(asyncio.get_running_loop().time())
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +231,7 @@ class BatchLifecycle:
         turnstile: TurnstileService,
         *,
         clock: Clock = utcnow,
+        slot_heartbeat_seconds: float = SLOT_HEARTBEAT_SECONDS,
     ) -> None:
         self._sf = session_factory
         self._previews = previews
@@ -114,6 +239,7 @@ class BatchLifecycle:
         self._queue = queue
         self._turnstile = turnstile
         self._clock = clock
+        self._slot_heartbeat_seconds = slot_heartbeat_seconds
 
     async def _require_user(self, session: AsyncSession, user_id: uuid.UUID) -> User:
         user = await user_repo.get_user(session, user_id)
@@ -310,14 +436,7 @@ class BatchLifecycle:
             ):
                 raise ConflictError("This batch is not running.")
             for item in await generation_repo.items_by_status(session, batch.id, [ItemStatus.PENDING]):
-                if await generation_repo.transition_item_cas(
-                    session,
-                    item.id,
-                    allowed_statuses=(ItemStatus.PENDING,),
-                    values={"status": ItemStatus.CANCELED},
-                    now=now,
-                ):
-                    await credit_repo.refund_item_cas(session, item, "Batch canceled")
+                await self._cancel_item_cas(session, item, allowed_statuses=(ItemStatus.PENDING,), now=now)
             _counts, terminal_payload = await self._complete_if_settled(session, batch, now=now)
             sse_payload = terminal_payload or batch_events.snapshot_event(batch)
             detail = await self._build_batch_detail(session, batch, now=now)
@@ -576,6 +695,25 @@ class BatchLifecycle:
             )
         return True, err_msg
 
+    async def _cancel_item_cas(
+        self,
+        session: AsyncSession,
+        item: GenerationItem,
+        *,
+        allowed_statuses: tuple[str, ...],
+        now: datetime,
+    ) -> bool:
+        won = await generation_repo.transition_item_cas(
+            session,
+            item.id,
+            allowed_statuses=allowed_statuses,
+            values={"status": ItemStatus.CANCELED},
+            now=now,
+        )
+        if won:
+            await credit_repo.refund_item_cas(session, item, "Batch canceled")
+        return won
+
     async def _start_batch(self, batch_id: uuid.UUID) -> list[uuid.UUID] | None:
         now = self._clock()
         async with self._sf() as session:
@@ -627,15 +765,7 @@ class BatchLifecycle:
                 await commit_with_retry(session)
                 return None, None
             if batch.cancel_requested:
-                won = await generation_repo.transition_item_cas(
-                    session,
-                    item_id,
-                    allowed_statuses=(ItemStatus.PROCESSING,),
-                    values={"status": ItemStatus.CANCELED},
-                    now=now,
-                )
-                if won:
-                    await credit_repo.refund_item_cas(session, item, "Batch canceled")
+                await self._cancel_item_cas(session, item, allowed_statuses=(ItemStatus.PROCESSING,), now=now)
                 await generation_repo.recount_batch(session, batch_id, now=now)
                 await commit_with_retry(session)
                 ev = batch_events.item_event(
@@ -667,6 +797,7 @@ class BatchLifecycle:
                 user_context=batch.user_context,
                 filename=item.original_filename,
                 timeout_seconds=timeout_s,
+                max_wait_seconds=((preview.expires_at if preview else now + PREVIEW_TTL) - now).total_seconds(),
             )
             await commit_with_retry(session)
             return claimed, None
@@ -706,7 +837,11 @@ class BatchLifecycle:
         )
 
     async def _settle_item(
-        self, data: ClaimedItem, settlement: ItemSettlement, *, started_at: datetime
+        self,
+        data: ClaimedItem,
+        settlement: ItemSettlement | Literal[_WaitOver.CANCELED],
+        *,
+        started_at: datetime,
     ) -> None:
         now = self._clock()
         status, err_msg, counts = ItemStatus.FAILED, "", {}
@@ -715,6 +850,12 @@ class BatchLifecycle:
             if item is None or item.credits_refunded or item.status != ItemStatus.PROCESSING:
                 return
             match settlement:
+                case _WaitOver.CANCELED:
+                    if not await self._cancel_item_cas(
+                        session, item, allowed_statuses=(ItemStatus.PROCESSING,), now=now
+                    ):
+                        return
+                    status = ItemStatus.CANCELED
                 case CompleteItem():
                     if not await self._settle_complete(session, item, settlement, now=now):
                         return
@@ -767,18 +908,53 @@ class BatchLifecycle:
             str(batch_id),
             batch_events.item_event(batch_id, item_id, ItemStatus.PROCESSING, claimed.filename, ""),
         )
+        item_time = _ItemTime(
+            claimed,
+            beat=lambda: self._beat_waiting_item(claimed),
+            announce=lambda waiting: self._announce_waiting(claimed, waiting),
+            heartbeat_seconds=self._slot_heartbeat_seconds,
+        )
+        settlement: ItemSettlement | _Stopped
         try:
-            async with asyncio.timeout(claimed.timeout_seconds):
-                settlement = await execute_item(claimed)
-        except TimeoutError:
-            log.warning("item_timeout", item_id=str(item_id))
-            settlement = FailItem(ItemFailureCode.TIMEOUT, item_failure.TIMEOUT)
+            settlement = await item_time.run(lambda: execute_item(claimed, item_time))
         except Exception as exc:
             log.exception("item_failed", item_id=str(item_id), error=type(exc).__name__)
             settlement = FailItem(
                 ItemFailureCode.INTERNAL_ERROR, item_failure.internal_error(type(exc).__name__)
             )
-        await self._settle_item(claimed, settlement, started_at=started)
+        if settlement is not _WaitOver.SETTLED_ELSEWHERE:
+            await self._settle_item(claimed, settlement, started_at=started)
+
+    async def _beat_waiting_item(self, claimed: ClaimedItem) -> _WaitOver | None:
+        """Keep a waiting Item from looking stalled, in a session of its own (DATA-2)."""
+        now = self._clock()
+        async with self._sf() as session:
+            alive = await generation_repo.transition_item_cas(
+                session,
+                claimed.item_id,
+                allowed_statuses=(ItemStatus.PROCESSING,),
+                values={},
+                now=now,
+            )
+            batch = await generation_repo.get_batch(session, claimed.batch_id)
+            await commit_with_retry(session)
+        if not alive or batch is None:
+            return _WaitOver.SETTLED_ELSEWHERE
+        return _WaitOver.CANCELED if batch.cancel_requested else None
+
+    async def _announce_waiting(self, claimed: ClaimedItem, waiting: bool) -> None:
+        await batch_events.safe_publish(
+            self._events,
+            str(claimed.batch_id),
+            batch_events.item_event(
+                claimed.batch_id,
+                claimed.item_id,
+                ItemStatus.PROCESSING,
+                claimed.filename,
+                "",
+                waiting=waiting,
+            ),
+        )
 
     async def _finalize_batch(self, batch_id: uuid.UUID) -> None:
         now = self._clock()

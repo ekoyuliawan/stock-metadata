@@ -90,7 +90,7 @@ services:
   worker:
     image: stock-metadata:prod
     restart: unless-stopped
-    command: ["taskiq", "worker", "app.worker.main:broker", "--workers", "1", "--max-async-tasks", "20"]
+    command: ["taskiq", "worker", "app.worker.main:broker", "--workers", "1", "--max-async-tasks", "50"]
     # The image health check asks the web server, which this service does not run.
     healthcheck:
       disable: true

@@ -5,6 +5,7 @@
     python scripts/check.py test [pytest args]   selected pytest tests
     python scripts/check.py repeat N [args]      run the same pytest selection N times to expose flakiness
     python scripts/check.py postgres [args]      temporary PostgreSQL 18: migration round trip, then pytest args
+    python scripts/check.py redis [args]         temporary Redis 8, then pytest args
     python scripts/check.py server               start the Production Mode stack and process one Batch in it
 
 Add --full before the command to see untrimmed output.
@@ -17,7 +18,8 @@ import subprocess
 import sys
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 
 from server_check.steps import check_server
@@ -28,6 +30,7 @@ TYPED_PATHS = ["app", "tests", "scripts"]
 TAIL_LINES = 80
 POSTGRES_IMAGE = "postgres:18-alpine"
 POSTGRES_PASSWORD = "throwaway"
+REDIS_IMAGE = "redis:8-alpine"  # the version in docker-compose.prod.yml
 
 
 def python_module(*args: str) -> list[str]:
@@ -99,35 +102,58 @@ def docker(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["docker", *args], capture_output=True, encoding="utf-8", errors="replace", check=False)
 
 
-def wait_for_postgres(container: str) -> bool:
+def wait_until_ready(container: str, probe: Sequence[str]) -> bool:
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
-        # -h: the image's first-boot server listens on the socket only, so ask over TCP.
-        if docker("exec", container, "pg_isready", "-h", "127.0.0.1", "-U", "postgres").returncode == 0:
+        if docker("exec", container, *probe).returncode == 0:
             return True
         time.sleep(1)
     return False
 
 
-def postgres(args: Sequence[str], *, full: bool) -> bool:
+@contextmanager
+def temporary_server(
+    name: str, image: str, port: int, probe: Sequence[str], *, options: Sequence[str] = ()
+) -> Iterator[str | None]:
+    """A throwaway container on a free local port. Yields its address, or None after saying what failed."""
     if shutil.which("docker") is None:
-        print("FAIL postgres: docker is not installed")
-        return False
+        print(f"FAIL {name}: docker is not installed")
+        yield None
+        return
     container = f"stockmeta-check-{uuid.uuid4().hex[:8]}"
-    started = docker(
-        "run", "-d", "--rm", "--name", container,
-        "-e", f"POSTGRES_PASSWORD={POSTGRES_PASSWORD}",
-        "-p", "127.0.0.1::5432",
-        POSTGRES_IMAGE,
-    )  # fmt: skip
+    started = docker("run", "-d", "--rm", "--name", container, *options, "-p", f"127.0.0.1::{port}", image)
     try:
         if started.returncode != 0:
-            print(f"FAIL postgres: {started.stderr.strip()}")
+            print(f"FAIL {name}: {started.stderr.strip()}")
+            yield None
+        elif not wait_until_ready(container, probe):
+            print(f"FAIL {name}: server did not become ready in 60s")
+            yield None
+        else:
+            yield docker("port", container, f"{port}/tcp").stdout.strip().splitlines()[0]
+    finally:
+        docker("rm", "-f", container)
+
+
+def redis(args: Sequence[str], *, full: bool) -> bool:
+    with temporary_server("redis", REDIS_IMAGE, 6379, ["redis-cli", "ping"]) as address:
+        if address is None:
             return False
-        if not wait_for_postgres(container):
-            print("FAIL postgres: server did not become ready in 60s")
+        env = {**os.environ, "TEST_REDIS_URL": f"redis://{address}/0"}
+        return run("pytest with Redis", pytest_command(args), full=full, env=env)
+
+
+def postgres(args: Sequence[str], *, full: bool) -> bool:
+    # -h: the image's first-boot server listens on the socket only, so ask over TCP.
+    with temporary_server(
+        "postgres",
+        POSTGRES_IMAGE,
+        5432,
+        ["pg_isready", "-h", "127.0.0.1", "-U", "postgres"],
+        options=["-e", f"POSTGRES_PASSWORD={POSTGRES_PASSWORD}"],
+    ) as address:
+        if address is None:
             return False
-        address = docker("port", container, "5432/tcp").stdout.strip().splitlines()[0]
         url = f"postgresql+asyncpg://postgres:{POSTGRES_PASSWORD}@{address}/postgres"
         env = {**os.environ, "DATABASE_URL": url, "TEST_DATABASE_URL": url}
         for direction, revision in (("upgrade", "head"), ("downgrade", "base"), ("upgrade", "head")):
@@ -135,14 +161,12 @@ def postgres(args: Sequence[str], *, full: bool) -> bool:
             if not run(f"alembic {direction} {revision}", command, full=full, env=env):
                 return False
         return not args or run("pytest on PostgreSQL", pytest_command(args), full=full, env=env)
-    finally:
-        docker("rm", "-f", container)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--full", action="store_true", help="print untrimmed output")
-    commands = ["all", "fast", "test", "repeat", "postgres", "server"]
+    commands = ["all", "fast", "test", "repeat", "postgres", "redis", "server"]
     parser.add_argument("command", nargs="?", default="all", choices=commands)
     parser.add_argument("args", nargs=argparse.REMAINDER, help="passed to pytest (repeat: N first)")
     options = parser.parse_args()
@@ -165,6 +189,8 @@ def main() -> int:
             if args:
                 parser.error("server takes no arguments")
             passed = check_server(full=options.full)
+        case "redis":
+            passed = redis(args, full=options.full)
         case _:
             passed = postgres(args, full=options.full)
     return 0 if passed else 1

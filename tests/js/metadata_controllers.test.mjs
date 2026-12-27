@@ -476,6 +476,8 @@ test('a failed Item shows the server message unchanged, with a fallback when the
 
   assert.equal(app.itemNote({ ...failed, error_message: 'Server said why.' }), 'Server said why.');
   assert.equal(app.itemNote({ ...failed, error_message: '' }), 'Processing failed.');
+  assert.equal(app.itemNote({ status: 'processing', waiting: true }), 'Waiting for a slot');
+  assert.equal(app.itemNote({ status: 'processing' }), 'Processing...');
 });
 
 const textOnly = {

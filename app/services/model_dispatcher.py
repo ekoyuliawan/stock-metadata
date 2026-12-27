@@ -32,7 +32,7 @@ from app.schemas.provider import ConnectionTestResponse
 from app.services import model_access, prompt_service
 from app.services.ai_adapters.base import ProviderAdapter
 from app.services.provider_calls import CallStatus, GenerationCall, ProviderCalls
-from app.services.rpm_pacer import RpmPacer
+from app.services.rpm_pacer import RpmPacer, SlotWaits
 
 
 class ModelDispatcher:
@@ -96,7 +96,12 @@ class ModelDispatcher:
         return pair, candidates, cfg, request_base
 
     async def generate(
-        self, *, user_id: uuid.UUID, primary_model_id: uuid.UUID, asset: AssetInput
+        self,
+        *,
+        user_id: uuid.UUID,
+        primary_model_id: uuid.UUID,
+        asset: AssetInput,
+        waits: SlotWaits | None = None,
     ) -> GenerationSuccess | GenerationFailure:
         needs_vision = bool(asset.images)
         pair, candidates, cfg, req_base = await self._load_generation_plan(primary_model_id, asset, needs_vision)
@@ -115,7 +120,7 @@ class ModelDispatcher:
                 google_search=cfg.google_search_enabled and provider.protocol == ProviderProtocol.GEMINI_NATIVE,
                 **req_base,
             )
-            call = await self._calls.generate((model, provider), cfg, spec)
+            call = await self._calls.generate((model, provider), cfg, spec, waits)
             chain.extend(call.fallback_chain)
             if call.status is CallStatus.SUCCEEDED:
                 assert call.metadata is not None

@@ -155,6 +155,7 @@ window.Metadata.createBatchSession = function createBatchSession({
 
     _show(batch) {
       const wasRunning = this.batch?.id === batch.id && isRunning(this.batch);
+      if (this.batch && this.batch.id === batch.id) this._keepWaiting(batch);
       this.batch = batch;
       this.batchId = batch.id;
       this._remember(batch.id);
@@ -167,6 +168,14 @@ window.Metadata.createBatchSession = function createBatchSession({
       }
       this._stop();
       if (wasRunning && this.onFinished) this.onFinished(this.batch);
+    },
+
+    /** The server does not store that an Item waits for a slot: only the stream says so. */
+    _keepWaiting(batch) {
+      const waiting = new Set((this.batch.items || []).filter((it) => it.waiting).map((it) => it.id));
+      for (const item of batch.items || []) {
+        if (item.status === 'processing' && waiting.has(item.id)) item.waiting = true;
+      }
     },
 
     _follow() {
@@ -319,6 +328,8 @@ window.Metadata.createBatchSession = function createBatchSession({
         source.close();
         if (stream !== this.streamNo) return;
         this.eventSource = null;
+        // Without the stream nothing would take the flag back; the next heartbeat restores it.
+        for (const item of this.batch?.items || []) item.waiting = false;
         if (!isRunning(this.batch)) return;
         this._scheduleReload(POLL_MS);
         if (this.reconnects >= MAX_RECONNECTS) return;
@@ -354,6 +365,7 @@ window.Metadata.createBatchSession = function createBatchSession({
         if (item) {
           item.status = message.status || item.status;
           item.error_message = message.error || '';
+          item.waiting = Boolean(message.waiting);
         }
         if (['completed', 'failed', 'canceled'].includes(message.status)) this._scheduleReload(DEBOUNCE_MS);
       } else if (message.type === 'batch') {

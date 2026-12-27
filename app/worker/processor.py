@@ -9,6 +9,7 @@ from app.domain.item_failure import ItemFailureCode
 from app.domain.model_dispatcher import AssetInput, GenerationFailure, GenerationSuccess
 from app.services.batch_lifecycle import BatchLifecycle
 from app.services.model_dispatcher import ModelDispatcher
+from app.services.rpm_pacer import SlotWaits
 from app.services.temporary_previews import LoadedPreview, PreviewLoadFailure, TemporaryPreviews
 
 
@@ -46,7 +47,7 @@ class BatchProcessor:
             case _ as unreachable:
                 assert_never(unreachable)
 
-    async def _execute_item(self, item: ClaimedItem) -> ItemSettlement:
+    async def _execute_item(self, item: ClaimedItem, waits: SlotWaits) -> ItemSettlement:
         images, load_fail = await self._load_images(item)
         if load_fail is not None:
             return load_fail
@@ -61,6 +62,7 @@ class BatchProcessor:
                 user_context=item.user_context,
                 original_filename=item.filename,
             ),
+            waits=waits,
         )
         match res:
             case GenerationFailure():

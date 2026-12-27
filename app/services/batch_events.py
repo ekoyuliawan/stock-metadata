@@ -27,7 +27,10 @@ async def safe_publish(events: EventBus, channel: str, payload: dict[str, Any]) 
         log.warning("event_publish_failed", channel=channel, error=type(exc).__name__)
 
 
-def item_event(batch_id: uuid.UUID, item_id: uuid.UUID, status: str, filename: str, error: str) -> dict[str, Any]:
+def item_event(
+    batch_id: uuid.UUID, item_id: uuid.UUID, status: str, filename: str, error: str, *, waiting: bool = False
+) -> dict[str, Any]:
+    """`waiting` says that the Item is waiting for a Peak RPM slot; it is not a stored status."""
     return {
         "type": "item",
         "batch_id": str(batch_id),
@@ -35,6 +38,7 @@ def item_event(batch_id: uuid.UUID, item_id: uuid.UUID, status: str, filename: s
         "status": status,
         "filename": filename,
         "error": error,
+        "waiting": waiting,
     }
 
 
