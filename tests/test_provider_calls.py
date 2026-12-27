@@ -97,8 +97,9 @@ class _RecordingPacer:
     def __init__(self) -> None:
         self.acquired: list[str] = []
 
-    async def acquire(self, key: str, rpm: int) -> None:
+    async def try_acquire(self, key: str, rpm: int) -> float:
         self.acquired.append(key)
+        return 0.0
 
 
 def _rate_limited(retry_after: float | None = None) -> AdapterError:

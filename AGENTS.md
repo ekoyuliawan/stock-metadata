@@ -22,6 +22,7 @@
   - Related tests: `.venv\Scripts\python.exe scripts/check.py test tests/test_x.py -k name`
   - Flaky test: `.venv\Scripts\python.exe scripts/check.py repeat 20 tests/test_x.py -k name`
   - Migrations or race conditions on PostgreSQL 18 (needs Docker running): `.venv\Scripts\python.exe scripts/check.py postgres tests`
+  - The Redis twins (needs Docker running): `.venv\Scripts\python.exe scripts/check.py redis tests/test_rpm_pacer.py`
   - Production Mode stack, one Batch and the scheduler (needs Docker running, about 5 minutes): `.venv\Scripts\python.exe scripts/check.py server`. In a cloud thread the image build fails because containers do not trust the network proxy, so leave this one to CI.
   - In a worktree without its own `.venv`, use the main checkout's Python by full path.
 - Do not write throwaway test scripts, debug test files or temporary database containers. Exception: when these commands cannot cover the situation, write one outside the repository, delete it afterwards and say why it was needed. If the need will recur, add it to `scripts/check.py` instead.

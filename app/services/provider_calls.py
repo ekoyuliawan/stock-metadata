@@ -4,6 +4,7 @@ Owns key choice, Key Rotation, Peak RPM, endpoint minting and egress, key health
 """
 
 import asyncio
+import random
 import time
 import uuid
 from collections.abc import AsyncIterator, Mapping, Sequence
@@ -43,7 +44,7 @@ from app.schemas.provider import ConnectionTestResponse
 from app.services import prompt_service
 from app.services.ai_adapters.base import AdapterError, ProviderAdapter, humanize_adapter_error
 from app.services.ai_adapters.registry import get_adapter
-from app.services.rpm_pacer import RpmPacer
+from app.services.rpm_pacer import RpmPacer, SlotWaits, UntimedSlotWaits
 from app.services.url_guard import enforce_public_egress, verify_and_mint_endpoint
 
 log = get_logger("metadata")
@@ -51,6 +52,7 @@ log = get_logger("metadata")
 _CAP_CACHE_TTL_SECONDS = 300.0
 _MAX_CAP_CACHE_ENTRIES = 256
 _UNREADABLE_KEY_MESSAGE = "This stored API key cannot be read. Remove it and add it again."
+_MAX_SLOT_JITTER_SECONDS = 0.1
 
 
 class CallStatus(StrEnum):
@@ -108,7 +110,9 @@ class ProviderCalls:
 
     # ---- generation --------------------------------------------------------
 
-    async def generate(self, pair: ModelPair, cfg: AppSettings, spec: InferenceSpec) -> GenerationCall:
+    async def generate(
+        self, pair: ModelPair, cfg: AppSettings, spec: InferenceSpec, waits: SlotWaits | None = None
+    ) -> GenerationCall:
         model, provider = pair
         label = f"{provider.name}/{model.model_id}"
         chain: list[str] = []
@@ -126,7 +130,9 @@ class ProviderCalls:
                 vision_map = await self._vision_map(scope, provider, keys[0], cfg)
                 if vision_map.get(model.model_id) is False:
                     return await self._unsupported_media(provider, model, label, "remote_capabilities")
-            result = await self._rotate_keys(scope, pair, keys, cfg, spec, label, chain)
+            result = await self._rotate_keys(
+                scope, pair, keys, cfg, spec, label, chain, waits or UntimedSlotWaits()
+            )
         except DomainValidationError as exc:
             chain.append(f"{label}: invalid_url")
             await self._log_provider_event(
@@ -196,6 +202,7 @@ class ProviderCalls:
         spec: InferenceSpec,
         label: str,
         chain: list[str],
+        waits: SlotWaits,
     ) -> GeneratedMetadata | AdapterError:
         _, provider = pair
         topology = topology_for_slug(provider.slug)
@@ -204,7 +211,7 @@ class ProviderCalls:
         for position, key in enumerate(keys, start=1):
             async with self._egress(scope, provider, key, cfg) as (adapter, endpoint):
                 for attempt in range(max_attempts):
-                    await self._pacer.acquire(f"key:{key.id}", provider.peak_rpm)
+                    await self._take_slot(f"key:{key.id}", provider.peak_rpm, waits)
                     started = time.monotonic()
                     try:
                         metadata = await self._attempt(adapter, endpoint, spec, attempt, topology)
@@ -244,6 +251,17 @@ class ProviderCalls:
                     chain.append(f"{label}: ok")
                     return metadata
         return last
+
+    async def _take_slot(self, pacer_key: str, rpm: int, waits: SlotWaits) -> None:
+        """Wait for a Peak RPM slot; the caller is told only when there is something to wait for."""
+        delay = await self._pacer.try_acquire(pacer_key, rpm)
+        if delay <= 0:
+            return
+        async with waits.waiting():
+            while delay > 0:
+                # A little apart, so that waiting Items do not all ask again at the same moment.
+                await asyncio.sleep(delay + random.uniform(0, min(delay, 1.0) * _MAX_SLOT_JITTER_SECONDS))
+                delay = await self._pacer.try_acquire(pacer_key, rpm)
 
     async def _attempt(
         self,

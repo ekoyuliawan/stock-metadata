@@ -37,7 +37,16 @@ from app.domain.batch_lifecycle import (
 )
 from app.domain.catalog_scope import PLATFORM_SCOPE, ByokUserScope
 from app.domain.item_failure import ItemFailureCode
-from app.models import CreditTransaction, GenerationBatch, GenerationItem, TemporaryPreview, User
+from app.domain.model_dispatcher import InferenceSpec, VerifiedEndpoint
+from app.models import (
+    AIProvider,
+    CreditTransaction,
+    GenerationBatch,
+    GenerationItem,
+    ProviderApiKey,
+    TemporaryPreview,
+    User,
+)
 from app.models.enums import (
     BatchStatus,
     CreditReason,
@@ -58,9 +67,9 @@ from app.schemas.provider import ApiKeyIn, ModelIn, ProviderIn
 from app.services import batch_lifecycle as batch_lifecycle_service
 from app.services.batch_lifecycle import BatchCsvExport, BatchLifecycle
 from app.services.catalog_service import ScopedCatalog
-from app.services.events import InMemoryEventBus
+from app.services.events import EventSubscription, InMemoryEventBus
 from app.services.model_dispatcher import ModelDispatcher
-from app.services.rpm_pacer import InMemoryRpmPacer
+from app.services.rpm_pacer import InMemoryRpmPacer, SlotWaits
 from app.services.temporary_previews import TemporaryPreviews
 from app.services.transit_storage import MemoryTransitStorage
 from app.services.turnstile_service import TurnstileService
@@ -115,7 +124,7 @@ class _FakeClock:
 
 @asynccontextmanager
 async def _lifecycle_harness(
-    *, clock: _FakeClock | None = None, db_path: Path | None = None
+    *, clock: _FakeClock | None = None, db_path: Path | None = None, heartbeat_seconds: float = 15.0
 ) -> AsyncIterator[
     tuple[
         async_sessionmaker[AsyncSession],
@@ -155,6 +164,7 @@ async def _lifecycle_harness(
         queue,
         TurnstileService(sf, http, settings),
         clock=fake_clock,
+        slot_heartbeat_seconds=heartbeat_seconds,
     )
     try:
         yield sf, storage, events, queue, fake_clock, lifecycle
@@ -434,7 +444,7 @@ async def test_immediate_cancel_uses_derive_batch_status(
         # Calling run_batch on an already-canceled Batch is a clean no-op (does not overwrite CANCELED).
         ran = False
 
-        async def _should_not_run(_item: ClaimedItem) -> CompleteItem:
+        async def _should_not_run(_item: ClaimedItem, _waits: SlotWaits) -> CompleteItem:
             nonlocal ran
             ran = True
             return CompleteItem(_sample_metadata(), model_id, "G", "P", (), 1)
@@ -573,7 +583,7 @@ async def test_run_batch_completes_purges_preview_and_emits_post_commit_sse() ->
 
         observed_claims: list[ClaimedItem] = []
 
-        async def _exec(item: ClaimedItem) -> CompleteItem:
+        async def _exec(item: ClaimedItem, _waits: SlotWaits) -> CompleteItem:
             observed_claims.append(item)
             return CompleteItem(
                 metadata=_sample_metadata(),
@@ -634,7 +644,7 @@ async def test_run_batch_unifies_failures_refunds_and_storage_logs() -> None:
             ),
         )
 
-        async def _exec(item: ClaimedItem) -> FailItem:
+        async def _exec(item: ClaimedItem, _waits: SlotWaits) -> FailItem:
             if item.filename == "f0.jpg":
                 return FailItem(
                     ItemFailureCode.STORAGE_ERROR, "Storage is unavailable.", log_detail="Transit disk offline"
@@ -719,7 +729,7 @@ async def test_failed_item_mentions_a_refund_only_when_credits_were_reserved(
             BatchCreate(input_mode=InputMode.TEXT, model_row_id=model_id, text_input=SAMPLE_TEXT_CONCEPT),
         )
 
-        async def _exec(_item: ClaimedItem) -> FailItem:
+        async def _exec(_item: ClaimedItem, _waits: SlotWaits) -> FailItem:
             return FailItem(ItemFailureCode.TIMEOUT, failure_message, log_detail="raw upstream text")
 
         published: list[dict[str, object]] = []
@@ -757,7 +767,7 @@ async def test_run_batch_midflight_cancel_race_and_stale_reset_and_recovery(tmp_
         entered = asyncio.Event()
         release = asyncio.Event()
 
-        async def _exec(item: ClaimedItem) -> CompleteItem:
+        async def _exec(item: ClaimedItem, _waits: SlotWaits) -> CompleteItem:
             entered.set()
             await release.wait()
             return CompleteItem(
@@ -793,7 +803,7 @@ async def test_run_batch_midflight_cancel_race_and_stale_reset_and_recovery(tmp_
 
         entered2 = asyncio.Event()
 
-        async def _hang(_item: ClaimedItem) -> FailItem:
+        async def _hang(_item: ClaimedItem, _waits: SlotWaits) -> FailItem:
             entered2.set()
             await asyncio.sleep(10)
             return FailItem(ItemFailureCode.INTERNAL_ERROR, "never")
@@ -879,7 +889,7 @@ async def test_recovery_keeps_waiting_items_of_a_long_running_batch(tmp_path: Pa
             sf, lifecycle, user_id, model_id, storage, [ItemStatus.PENDING] * 10, now=clock()
         )
 
-        async def _exec(_item: ClaimedItem) -> CompleteItem:
+        async def _exec(_item: ClaimedItem, _waits: SlotWaits) -> CompleteItem:
             clock.advance(timedelta(minutes=2))
             await lifecycle.recover_stale()
             return _completed(model_id)
@@ -904,12 +914,12 @@ async def test_second_delivery_of_a_running_batch_does_nothing(tmp_path: Path) -
         entered, release = asyncio.Event(), asyncio.Event()
         second_calls: list[uuid.UUID] = []
 
-        async def _first(_item: ClaimedItem) -> CompleteItem:
+        async def _first(_item: ClaimedItem, _waits: SlotWaits) -> CompleteItem:
             entered.set()
             await release.wait()
             return _completed(model_id)
 
-        async def _second(item: ClaimedItem) -> CompleteItem:
+        async def _second(item: ClaimedItem, _waits: SlotWaits) -> CompleteItem:
             second_calls.append(item.item_id)
             return _completed(model_id)
 
@@ -1014,7 +1024,7 @@ async def test_stopped_batch_is_taken_over_by_one_delivery_only(tmp_path: Path) 
         clock.advance(timedelta(minutes=11))
         calls: list[uuid.UUID] = []
 
-        async def _exec(item: ClaimedItem) -> CompleteItem:
+        async def _exec(item: ClaimedItem, _waits: SlotWaits) -> CompleteItem:
             calls.append(item.item_id)
             return _completed(model_id)
 
@@ -1047,7 +1057,7 @@ async def test_item_time_limit_stays_below_the_stalled_threshold(api_timeout: in
         )
         limits: list[float] = []
 
-        async def _exec(item: ClaimedItem) -> CompleteItem:
+        async def _exec(item: ClaimedItem, _waits: SlotWaits) -> CompleteItem:
             limits.append(item.timeout_seconds)
             return _completed(model_id)
 
@@ -1253,7 +1263,7 @@ async def test_failed_commit_on_completion_keeps_the_preview_file(monkeypatch: p
             user_id, BatchCreate(input_mode=InputMode.MEDIA, model_row_id=model_id, asset_ids=[aid])
         )
 
-        async def _complete(_item: ClaimedItem) -> CompleteItem:
+        async def _complete(_item: ClaimedItem, _waits: SlotWaits) -> CompleteItem:
             async def _broken_commit(_self: AsyncSession) -> None:
                 raise RuntimeError("database went away")
 
@@ -1372,7 +1382,7 @@ async def test_submit_that_cannot_be_queued_returns_a_settled_batch_and_retry_wo
         retried = await lifecycle.retry_failed(user_id, batch.id)
         assert retried.status == BatchStatus.PENDING
 
-        async def _exec(_item: ClaimedItem) -> CompleteItem:
+        async def _exec(_item: ClaimedItem, _waits: SlotWaits) -> CompleteItem:
             return _completed(model_id)
 
         await lifecycle.run_batch(batch.id, _exec, concurrency=1)
@@ -1388,7 +1398,7 @@ async def test_retry_that_cannot_be_queued_settles_only_the_retried_items() -> N
             BatchCreate(input_mode=InputMode.MEDIA, model_row_id=model_id, asset_ids=[aid for aid, _ in previews]),
         )
 
-        async def _first_run(item: ClaimedItem) -> CompleteItem | FailItem:
+        async def _first_run(item: ClaimedItem, _waits: SlotWaits) -> CompleteItem | FailItem:
             if item.filename == "a.jpg":
                 return _completed(model_id)
             return FailItem(ItemFailureCode.TIMEOUT, "slow")
@@ -1420,7 +1430,7 @@ async def test_regenerate_that_cannot_be_queued_is_not_counted() -> None:
             user_id, BatchCreate(input_mode=InputMode.TEXT, model_row_id=model_id, text_input=SAMPLE_TEXT_CONCEPT)
         )
 
-        async def _exec(_item: ClaimedItem) -> CompleteItem:
+        async def _exec(_item: ClaimedItem, _waits: SlotWaits) -> CompleteItem:
             return _completed(model_id)
 
         await lifecycle.run_batch(batch.id, _exec)
@@ -1440,7 +1450,7 @@ async def test_batch_run_before_the_queue_call_raised_keeps_its_result() -> None
     async with _lifecycle_harness() as (sf, _storage, _events, queue, _clock, lifecycle):
         user_id, model_id = await _create_contributor(sf, email="ran@example.com", username="ran_u", credits=10)
 
-        async def _exec(_item: ClaimedItem) -> CompleteItem:
+        async def _exec(_item: ClaimedItem, _waits: SlotWaits) -> CompleteItem:
             return _completed(model_id)
 
         async def _accepted_then_raised(batch_id: uuid.UUID) -> None:
@@ -1469,7 +1479,7 @@ async def test_late_delivery_of_a_settled_batch_calls_no_provider() -> None:
         )
         called: list[uuid.UUID] = []
 
-        async def _exec(item: ClaimedItem) -> CompleteItem:
+        async def _exec(item: ClaimedItem, _waits: SlotWaits) -> CompleteItem:
             called.append(item.item_id)
             return _completed(model_id)
 
@@ -1540,7 +1550,7 @@ async def test_only_one_of_settlement_and_a_worker_claim_wins(
         called: list[uuid.UUID] = []
         run_claims: list[bool] = []
 
-        async def _exec(item: ClaimedItem) -> CompleteItem:
+        async def _exec(item: ClaimedItem, _waits: SlotWaits) -> CompleteItem:
             called.append(item.item_id)
             return _completed(model_id)
 
@@ -1625,7 +1635,7 @@ async def test_a_late_queue_failure_leaves_a_newer_queueing_alone() -> None:
     async with _lifecycle_harness() as (sf, _storage, _events, queue, clock, lifecycle):
         user_id, model_id = await _create_contributor(sf, email="stale@example.com", username="stale_u", credits=30)
 
-        async def _exec(_item: ClaimedItem) -> CompleteItem:
+        async def _exec(_item: ClaimedItem, _waits: SlotWaits) -> CompleteItem:
             return _completed(model_id)
 
         async def _runs_then_times_out_after_a_regenerate(batch_id: uuid.UUID) -> None:
@@ -1667,3 +1677,279 @@ async def test_events_that_hang_do_not_hold_back_the_settled_batch(monkeypatch: 
         )
 
         assert out.status == BatchStatus.FAILED
+
+
+# --- Waiting for a Peak RPM slot -----------------------------------------------
+
+
+class _ScriptedCalls(FakeProviderAdapter):
+    """Counts the generation calls; a call whose number is in `slow` answers only after `release`."""
+
+    def __init__(self, *, slow: tuple[int, ...] = ()) -> None:
+        super().__init__()
+        self.calls = 0
+        self._slow = slow
+        self.called = asyncio.Event()
+        self.answer = asyncio.Event()
+
+    async def complete(self, client: httpx.AsyncClient, endpoint: VerifiedEndpoint, spec: InferenceSpec) -> str:
+        self.calls += 1
+        self.called.set()
+        if self.calls in self._slow:
+            await self.answer.wait()
+        return await super().complete(client, endpoint, spec)
+
+
+@asynccontextmanager
+async def _processor(
+    sf: async_sessionmaker[AsyncSession],
+    storage: MemoryTransitStorage,
+    lifecycle: BatchLifecycle,
+    clock: _FakeClock,
+    adapter: _ScriptedCalls,
+    *,
+    rpm: int,
+    item_timeout_seconds: float = 30.0,
+    slots_taken: bool = False,
+) -> AsyncIterator[BatchProcessor]:
+    """The real processor, dispatcher and in-memory pacer, with every Provider at `rpm`."""
+    pacer = InMemoryRpmPacer()
+    async with sf() as session:
+        await session.execute(update(AIProvider).values(peak_rpm=rpm))
+        key_ids = list(await session.scalars(select(ProviderApiKey.id)))
+        await session.commit()
+    if slots_taken:
+        for key_id in key_ids:
+            await pacer.try_acquire(f"key:{key_id}", rpm)
+    async with httpx.AsyncClient() as http:
+        dispatcher = ModelDispatcher(sf, http, pacer, None, adapters={ProviderProtocol.GEMINI_NATIVE: adapter})
+        yield BatchProcessor(
+            lifecycle,
+            TemporaryPreviews(storage, clock=clock),
+            dispatcher,
+            item_timeout_seconds=item_timeout_seconds,
+        )
+
+
+async def _until_waiting(sub: EventSubscription) -> dict[str, Any]:
+    while (event := await sub.get(wait_seconds=2.0)) is not None:
+        if event.get("waiting"):
+            return event
+    raise AssertionError("no Item reported that it waits")
+
+
+async def _refunds(sf: async_sessionmaker[AsyncSession], user_id: uuid.UUID) -> int:
+    async with sf() as session:
+        rows = await session.scalars(
+            select(CreditTransaction).where(
+                CreditTransaction.user_id == user_id, CreditTransaction.reason == CreditReason.GENERATION_REFUND
+            )
+        )
+        return len(list(rows))
+
+
+async def test_items_waiting_for_a_slot_do_not_use_up_their_time(tmp_path: Path) -> None:
+    async with _lifecycle_harness(db_path=tmp_path / "queue.db") as (sf, storage, _events, _queue, clock, lifecycle):
+        user_id, model_id = await _create_contributor(sf, email="q@example.com", username="q_u", credits=60)
+        batch_id = await _seed_media_batch_with_item_statuses(
+            sf, lifecycle, user_id, model_id, storage, [ItemStatus.PENDING] * 12, now=clock()
+        )
+        adapter = _ScriptedCalls()
+
+        # A slot every 0.1 s: the last Item gets one long after its 0.5 s time limit.
+        async with _processor(
+            sf, storage, lifecycle, clock, adapter, rpm=600, item_timeout_seconds=0.5
+        ) as processor:
+            await processor.process_batch(batch_id)
+
+        detail = await lifecycle.detail(user_id, batch_id)
+        assert (detail.status, detail.completed_items, adapter.calls) == (BatchStatus.COMPLETED, 12, 12)
+        assert await _refunds(sf, user_id) == 0
+
+
+async def test_a_slow_provider_call_still_times_out_after_a_wait(tmp_path: Path) -> None:
+    async with _lifecycle_harness(db_path=tmp_path / "slow.db") as (sf, storage, _events, _queue, clock, lifecycle):
+        user_id, model_id = await _create_contributor(sf, email="s@example.com", username="slow_u", credits=10)
+        batch_id = await _seed_media_batch_with_item_statuses(
+            sf, lifecycle, user_id, model_id, storage, [ItemStatus.PENDING] * 2, now=clock()
+        )
+        adapter = _ScriptedCalls(slow=(2,))  # the second call is made after a wait, and never answers
+
+        async with _processor(
+            sf, storage, lifecycle, clock, adapter, rpm=600, item_timeout_seconds=0.5
+        ) as processor:
+            await asyncio.wait_for(processor.process_batch(batch_id), timeout=5.0)
+
+        detail = await lifecycle.detail(user_id, batch_id)
+        assert detail.status == BatchStatus.PARTIAL
+        [failed] = [i for i in detail.items if i.status == ItemStatus.FAILED]
+        assert failed.error_code == "timeout"
+        assert failed.error_message == (
+            "Generation timed out waiting for the AI Provider. Try again or choose another Model."
+            " Your reserved Credits were refunded."
+        )
+        assert await _refunds(sf, user_id) == 1
+
+
+async def test_an_item_that_waits_until_its_preview_expires_fails_and_is_refunded(tmp_path: Path) -> None:
+    async with _lifecycle_harness(db_path=tmp_path / "expire.db") as (sf, storage, _events, _queue, clock, lifecycle):
+        user_id, model_id = await _create_contributor(sf, email="e@example.com", username="exp_u", credits=10)
+        batch_id = await _seed_media_batch_with_item_statuses(
+            sf, lifecycle, user_id, model_id, storage, [ItemStatus.PENDING], now=clock()
+        )
+        async with sf() as session:
+            await session.execute(update(TemporaryPreview).values(expires_at=clock() + timedelta(seconds=0.3)))
+            await session.commit()
+        adapter = _ScriptedCalls()
+
+        async with _processor(
+            sf, storage, lifecycle, clock, adapter, rpm=1, item_timeout_seconds=0.1, slots_taken=True
+        ) as processor:
+            await asyncio.wait_for(processor.process_batch(batch_id), timeout=5.0)
+
+        detail = await lifecycle.detail(user_id, batch_id)
+        assert detail.status == BatchStatus.FAILED
+        assert detail.items[0].error_code == "timeout"
+        assert detail.items[0].error_message == (
+            "The AI Provider's queue was too long. Try again later or choose another Model."
+            " Your reserved Credits were refunded."
+        )
+        assert (adapter.calls, await _refunds(sf, user_id)) == (0, 1)
+
+
+async def test_cancel_stops_a_waiting_item_and_lets_a_provider_call_finish(tmp_path: Path) -> None:
+    async with _lifecycle_harness(db_path=tmp_path / "cancel.db", heartbeat_seconds=0.05) as (
+        sf,
+        storage,
+        events,
+        _queue,
+        clock,
+        lifecycle,
+    ):
+        user_id, model_id = await _create_contributor(sf, email="c@example.com", username="can_u", credits=10)
+        batch_id = await _seed_media_batch_with_item_statuses(
+            sf, lifecycle, user_id, model_id, storage, [ItemStatus.PENDING] * 2, now=clock()
+        )
+        adapter = _ScriptedCalls(slow=(1,))
+
+        async with (
+            _processor(sf, storage, lifecycle, clock, adapter, rpm=1) as processor,
+            events.subscribe(str(batch_id)) as sub,
+        ):
+            run = asyncio.create_task(processor.process_batch(batch_id))
+            waiting = await _until_waiting(sub)
+            assert waiting["status"] == ItemStatus.PROCESSING
+            await asyncio.wait_for(adapter.called.wait(), timeout=2.0)
+
+            await lifecycle.cancel(user_id, batch_id)
+            while (event := await sub.get(wait_seconds=2.0)) is not None:
+                if event.get("status") == ItemStatus.CANCELED:
+                    break
+            assert event is not None
+            assert event["item_id"] == waiting["item_id"]
+
+            adapter.answer.set()
+            await asyncio.wait_for(run, timeout=5.0)
+
+        detail = await lifecycle.detail(user_id, batch_id)
+        assert (detail.status, detail.completed_items, detail.canceled_items) == (BatchStatus.CANCELED, 1, 1)
+        assert (adapter.calls, await _refunds(sf, user_id)) == (1, 1)
+        async with sf() as session:
+            user = await user_repo.get_user(session, user_id)
+            assert user is not None
+            assert user.credit_balance == 5
+
+
+async def test_a_long_wait_is_not_taken_for_a_stalled_item(tmp_path: Path) -> None:
+    async with _lifecycle_harness(db_path=tmp_path / "alive.db", heartbeat_seconds=0.05) as (
+        sf,
+        storage,
+        events,
+        _queue,
+        clock,
+        lifecycle,
+    ):
+        user_id, model_id = await _create_contributor(sf, email="a@example.com", username="alive_u", credits=10)
+        batch_id = await _seed_media_batch_with_item_statuses(
+            sf, lifecycle, user_id, model_id, storage, [ItemStatus.PENDING], now=clock()
+        )
+        adapter = _ScriptedCalls()
+
+        async with (
+            _processor(sf, storage, lifecycle, clock, adapter, rpm=1, slots_taken=True) as processor,
+            events.subscribe(str(batch_id)) as sub,
+        ):
+            run = asyncio.create_task(processor.process_batch(batch_id))
+            await _until_waiting(sub)
+            clock.advance(STALE_PROCESSING + timedelta(minutes=1))
+            await asyncio.sleep(0.2)  # a heartbeat after the clock moved
+
+            assert await lifecycle.recover_stale() == 0
+            await asyncio.wait_for(processor.process_batch(batch_id), timeout=2.0)  # a second delivery
+            detail = await lifecycle.detail(user_id, batch_id)
+            assert detail.items[0].status == ItemStatus.PROCESSING
+
+            await lifecycle.cancel(user_id, batch_id)
+            await asyncio.wait_for(run, timeout=5.0)
+
+        detail = await lifecycle.detail(user_id, batch_id)
+        assert (detail.status, adapter.calls, await _refunds(sf, user_id)) == (BatchStatus.CANCELED, 0, 1)
+
+
+async def test_without_heartbeats_recovery_still_finds_a_waiting_item(tmp_path: Path) -> None:
+    async with _lifecycle_harness(db_path=tmp_path / "quiet.db", heartbeat_seconds=3600) as (
+        sf,
+        storage,
+        events,
+        _queue,
+        clock,
+        lifecycle,
+    ):
+        user_id, model_id = await _create_contributor(sf, email="n@example.com", username="quiet_u", credits=10)
+        batch_id = await _seed_media_batch_with_item_statuses(
+            sf, lifecycle, user_id, model_id, storage, [ItemStatus.PENDING], now=clock()
+        )
+
+        async with (
+            _processor(sf, storage, lifecycle, clock, _ScriptedCalls(), rpm=1, slots_taken=True) as processor,
+            events.subscribe(str(batch_id)) as sub,
+        ):
+            run = asyncio.create_task(processor.process_batch(batch_id))
+            await _until_waiting(sub)  # the only heartbeat: the one on entering the wait
+            clock.advance(STALE_PROCESSING + timedelta(minutes=1))
+
+            assert await lifecycle.recover_stale() == 1
+            run.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await run
+
+        assert await _refunds(sf, user_id) == 1
+
+
+async def test_a_waiting_item_stops_once_someone_else_has_settled_it(tmp_path: Path) -> None:
+    async with _lifecycle_harness(db_path=tmp_path / "settled.db", heartbeat_seconds=0.05) as (
+        sf,
+        storage,
+        events,
+        _queue,
+        clock,
+        lifecycle,
+    ):
+        user_id, model_id = await _create_contributor(sf, email="o@example.com", username="other_u", credits=10)
+        batch_id = await _seed_media_batch_with_item_statuses(
+            sf, lifecycle, user_id, model_id, storage, [ItemStatus.PENDING], now=clock()
+        )
+        adapter = _ScriptedCalls()
+
+        async with (
+            _processor(sf, storage, lifecycle, clock, adapter, rpm=1, slots_taken=True) as processor,
+            events.subscribe(str(batch_id)) as sub,
+        ):
+            run = asyncio.create_task(processor.process_batch(batch_id))
+            await _until_waiting(sub)
+            assert await lifecycle.recover_stale(fail_all_inflight=True) == 1
+            await asyncio.wait_for(run, timeout=5.0)
+
+        detail = await lifecycle.detail(user_id, batch_id)
+        assert detail.items[0].error_code == "interrupted"
+        assert (adapter.calls, await _refunds(sf, user_id)) == (0, 1)

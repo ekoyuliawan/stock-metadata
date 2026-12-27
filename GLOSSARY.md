@@ -143,7 +143,7 @@ A check that a **Provider** and an API key are reachable, discoverable, and able
 _Avoid_: probe, ping, health check
 
 **Peak RPM**:
-The maximum generation requests per minute the app sends through one **Provider**'s keys. It paces generation only, not **Connection Tests** or image capability checks.
+The maximum generation requests per minute the app sends through one **Provider**'s keys. It paces generation only, not **Connection Tests** or image capability checks. An **Item** waits for a free slot, and that wait is not part of its time limit.
 _Avoid_: rate limit
 
 **Key Rotation**:

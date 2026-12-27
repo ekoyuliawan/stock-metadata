@@ -63,7 +63,8 @@ class ClaimedItem:
     text_input: str
     user_context: str
     filename: str
-    timeout_seconds: float
+    timeout_seconds: float  # for the work on the Item; the wait for a Peak RPM slot is not counted
+    max_wait_seconds: float  # for that wait, until the Temporary Preview expires
 
 
 @dataclass(frozen=True, slots=True)

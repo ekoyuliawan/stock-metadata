@@ -431,3 +431,39 @@ test('a Batch that comes back finished is shown without being followed', async (
   assert.equal(h.screen.on, false);
   assert.equal(h.storedId(), 'b-1');
 });
+
+const waitingEvent = (waiting) => ({ type: 'item', item_id: 'i-1', status: 'processing', error: '', waiting });
+
+test('an Item shows that it waits for a slot until the stream says it no longer does', async () => {
+  const h = createHarness();
+  h.session.adopt(batchOf());
+
+  await h.send(waitingEvent(true));
+  assert.deepEqual(h.session.batch.items.map((i) => Boolean(i.waiting)), [true, false]);
+
+  await h.send(waitingEvent(false));
+  assert.equal(h.session.batch.items[0].waiting, false);
+});
+
+test('a reload of the Batch keeps the waiting flag of an Item still being processed', async () => {
+  const h = createHarness();
+  h.session.adopt(batchOf());
+  await h.connect();
+  await h.send(waitingEvent(true));
+
+  h.server.answer = () => batchOf();
+  await h.send({ type: 'item', item_id: 'i-2', status: 'completed' });
+  await h.clock.advance(600);
+
+  assert.equal(h.session.batch.items[0].waiting, true);
+});
+
+test('a lost stream drops the waiting flag, since the end of the wait could be missed', async () => {
+  const h = createHarness();
+  h.session.adopt(batchOf());
+  await h.send(waitingEvent(true));
+
+  await h.disconnect();
+
+  assert.equal(h.session.batch.items[0].waiting, false);
+});

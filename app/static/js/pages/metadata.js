@@ -75,7 +75,7 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
       if (it.status === 'failed') return it.error_message || 'Processing failed.';
       if (it.error_message) return it.error_message;
       if (it.status === 'completed') return `${it.category} · ${it.keyword_count} keywords`;
-      if (it.status === 'processing') return 'Processing...';
+      if (it.status === 'processing') return it.waiting ? 'Waiting for a slot' : 'Processing...';
       if (it.status === 'canceled') return 'Canceled';
       return 'In queue';
     },
