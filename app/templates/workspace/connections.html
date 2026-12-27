@@ -1,200 +1,241 @@
 {% extends "base.html" %}
-{% from "components/_macros.html" import add_model_form, connection_test_alert, edit_model_dialog, edit_provider_dialog, key_pool_section, model_form_error_alert, preset_picker, toggle_switch %}
+{% from "components/_icons.html" import icon %}
+{% from "components/_connection_dialog.html" import connection_dialog, live_logo, tier_icon %}
 {% block title %}API Connections{% endblock %}
+{% block page_css %}<link rel="stylesheet" href="/static/css/pages/connections.css?v={{ ASSET_VERSION }}" />{% endblock %}
 {% block heading %}API Connections{% endblock %}
 {% block heading_note %}Use your own AI account and generate for 0 credits.{% endblock %}
+{% block heading_action %}
+<button type="button" class="ui-btn ui-btn-primary" @click="$dispatch('connections-add')">{{ icon('plus', 16) }}Add connection</button>
+{% endblock %}
+
+{% macro status_icon(kind) -%}
+<span class="ui-status-ok" x-show="{{ kind }} === 'ok'">{{ icon('check-circle', 16) }}</span>
+<span class="ui-status-warn" x-show="{{ kind }} === 'warn'">{{ icon('warning-circle', 16) }}</span>
+<span class="ui-status-wait" x-show="{{ kind }} === 'wait'">{{ icon('circle-dashed', 16) }}</span>
+<span class="ui-status-rest" x-show="{{ kind }} === 'rest'">{{ icon('moon', 16) }}</span>
+{%- endmacro %}
+
 {% block content %}
-<div x-data="byokApp()" x-init="init()" class="space-y-6">
-  <!-- Reactive 3-step onboarding checklist -->
-  <div class="ds-card px-5 py-3.5 flex flex-wrap items-center gap-3 text-[13px]">
-    <span class="font-semibold ds-muted mr-1">Setup Flow:</span>
-    <span class="ds-badge" :class="providers.length > 0 ? 'ds-badge-success' : 'ds-badge-accent'">
-      <span class="ds-badge-dot"></span>1. Add Connection
-    </span>
-    <span class="ds-muted" aria-hidden="true">&rarr;</span>
-    <span class="ds-badge" :class="providers.some(p => p.keys.length > 0) ? 'ds-badge-success' : (providers.length > 0 ? 'ds-badge-accent' : 'ds-badge-neutral')">
-      <span class="ds-badge-dot"></span>2. Add API Key
-    </span>
-    <span class="ds-muted" aria-hidden="true">&rarr;</span>
-    <span class="ds-badge" :class="models.length > 0 ? 'ds-badge-success' : (providers.some(p => p.keys.length > 0) ? 'ds-badge-accent' : 'ds-badge-neutral')">
-      <span class="ds-badge-dot"></span>3. Register Model
-    </span>
+<div x-data="connectionsApp()" @connections-add.window="openAddConnection()">
+  <div class="ui-card ui-empty" x-show="!providers.length" x-cloak>
+    <span class="ui-tile ui-tile-green">{{ icon('plugs-connected', 16) }}</span>
+    <p>Connect the AI service you already pay for. Use your own AI account and generate for 0 credits.</p>
+    <button type="button" class="ui-btn" @click="openAddConnection()">{{ icon('plus', 16) }}Add connection</button>
   </div>
-  <!-- Create connection from preset -->
-  <div class="ds-card p-6 space-y-5">
-    <div>
-      <h2 class="ds-section-title">1. Add AI Provider Connection</h2>
-      <p class="text-[13px] ds-muted mt-0.5">BYOK generations cost <span class="ds-mono font-semibold">0</span> platform credits. Set a Peak RPM to match your provider rate limits.</p>
+
+  <div class="conn" x-show="providers.length" x-cloak>
+    <ul class="ui-card conn-list" aria-label="Your connections">
+      <template x-for="p in providers" :key="p.id">
+        <li>
+          <button type="button" class="conn-item" :aria-current="p.id === selectedId ? 'true' : null" @click="choose(p.id)">
+            {{ live_logo('p.slug', 'p.name', 38) }}
+            <span class="conn-item-text">
+              <strong class="ui-ellipsis" :title="p.name" x-text="p.name"></strong>
+              <span class="ui-status">
+                {{ status_icon('statusOf(p).kind') }}
+                <span class="ui-muted" x-text="statusOf(p).text"></span>
+              </span>
+            </span>
+          </button>
+        </li>
+      </template>
+    </ul>
+
+    <div x-ref="details" class="conn-main">
+      <template x-for="p in current() ? [current()] : []" :key="p.id">
+        <section class="ui-card conn-details" :aria-label="p.name">
+          <header class="conn-head">
+            {{ live_logo('p.slug', 'p.name', 44) }}
+            <div class="conn-head-text">
+              <h2 :title="p.name" x-text="p.name"></h2>
+              <p class="ui-muted" x-text="subtitle(p)"></p>
+            </div>
+            <button type="button" class="ui-btn" x-show="activeKeys(p).length" @click="testConnection(p)" :disabled="testing(p)" :aria-busy="testing(p)">
+              <span class="ui-spinner" x-show="testing(p)"></span>
+              <span x-show="!testing(p)">{{ icon('pulse', 17) }}</span>
+              <span x-text="testing(p) ? 'Testing…' : 'Test connection'"></span>
+            </button>
+          </header>
+
+          <div role="status">
+            <template x-if="testSummary(p)">
+              <div class="ui-notice conn-gap">
+                <span class="ui-status-ok" x-show="testSummary(p).kind === 'ok'">{{ icon('check-circle') }}</span>
+                <span class="ui-status-warn" x-show="testSummary(p).kind === 'warn'">{{ icon('warning-circle') }}</span>
+                <span class="ui-status-fail" x-show="testSummary(p).kind === 'fail'">{{ icon('x-circle') }}</span>
+                <span class="conn-wrap" x-text="testSummary(p).text"></span>
+                <button type="button" class="ui-btn ui-btn-sm conn-end" x-show="testSummary(p).found" @click="openFound(p)"
+                        x-text="`Found ${testSummary(p).found} ${testSummary(p).found === 1 ? 'model' : 'models'}`"></button>
+              </div>
+            </template>
+          </div>
+
+          <div class="ui-notice ui-notice-info conn-gap" x-show="restNotice(p)">
+            {{ icon('moon', 20) }}
+            <span class="conn-wrap" x-text="restNotice(p)"></span>
+          </div>
+
+          <div class="conn-section">
+            <div class="conn-section-head">
+              <span class="ui-tile ui-tile-green">{{ icon('key', 15) }}</span>
+              <h3>API keys</h3>
+              <span class="ui-muted ui-num" x-text="p.keys.length || ''"></span>
+              <button type="button" class="ui-btn ui-btn-sm conn-end" x-show="p.keys.length" @click="openAddKey(p)">{{ icon('plus', 14) }}Add key</button>
+            </div>
+            <template x-for="(k, i) in p.keys" :key="k.id">
+              <div class="conn-key">
+                <div class="conn-key-name">
+                  <strong class="ui-ellipsis" :title="keyName(k, i)" x-text="keyName(k, i)"></strong>
+                  <small class="ui-muted ui-ellipsis" x-text="k.key_hint"></small>
+                </div>
+                <span class="ui-muted ui-num conn-key-used" x-text="requestsText(k)"></span>
+                <span class="ui-status conn-key-state">
+                  {{ status_icon('keyStatus(k).kind') }}
+                  <span x-text="keyStatus(k).text"></span>
+                </span>
+                <div class="conn-actions">
+                  <button type="button" class="ui-btn ui-btn-sm" x-show="restMinutes(k)" @click="useKeyNow(p, k)" :disabled="isBusy('resetKey:' + k.id)">Use it now</button>
+                  <div class="conn-more" @keydown="onMenuKeydown($event)" @click.outside="openMenu === 'k' + k.id && closeMenu()">
+                    <button type="button" class="ui-btn ui-btn-ghost ui-btn-sm ui-btn-icon" aria-haspopup="menu"
+                            :aria-expanded="openMenu === 'k' + k.id" :aria-label="'More for ' + keyName(k, i)" @click="toggleMenu('k' + k.id, $el)">{{ icon('dots-three-vertical', 17) }}</button>
+                    <div class="ui-menu" role="menu" x-show="openMenu === 'k' + k.id" x-cloak>
+                      <button type="button" role="menuitem" tabindex="-1" class="ui-menu-item conn-red" @click="removeKey(p, k, i)">{{ icon('trash', 16) }}Remove</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </template>
+            <template x-if="!p.keys.length">
+              <form class="conn-inline" @submit.prevent="connectInline(p)">
+                <label class="ui-field">
+                  <span>API key</span>
+                  <input type="password" x-model="inlineKey" autocomplete="off" maxlength="500" spellcheck="false" :placeholder="keyPlaceholder(p.slug)">
+                </label>
+                <p class="ui-muted">Copy it from your account page at the service. It is stored encrypted and never shown again.</p>
+                <button type="submit" class="ui-btn" :disabled="!inlineKey.trim()" x-text="modelsOf(p.id).length ? 'Add key' : 'Find models'">Find models</button>
+              </form>
+            </template>
+          </div>
+
+          <div class="conn-section">
+            <div class="conn-section-head">
+              <span class="ui-tile ui-tile-violet">{{ icon('cube', 15) }}</span>
+              <h3>Models</h3>
+              <span class="ui-muted ui-num" x-text="modelsText(p)"></span>
+              <button type="button" class="ui-btn ui-btn-sm conn-end" @click="openAddModel(p)">{{ icon('plus', 14) }}Add model</button>
+            </div>
+            <p class="ui-muted conn-none" x-show="!modelsOf(p.id).length">No models yet. Add one to choose it in Metadata Studio.</p>
+            <template x-for="m in modelsOf(p.id)" :key="m.id">
+              <div class="conn-model">
+                <strong class="ui-ellipsis" :title="`${m.label} (${m.model_id})`" x-text="m.label"></strong>
+                <span class="conn-tier">{{ tier_icon('m.tier') }}<span x-text="tierName(m.tier)"></span></span>
+                <input type="checkbox" role="switch" class="ui-switch" :aria-label="m.label" :checked="m.is_active"
+                       :disabled="isBusy('model:' + m.id)" @change="toggleModel(m, $event)">
+                <div class="conn-more" @keydown="onMenuKeydown($event)" @click.outside="openMenu === 'm' + m.id && closeMenu()">
+                  <button type="button" class="ui-btn ui-btn-ghost ui-btn-sm ui-btn-icon" aria-haspopup="menu"
+                          :aria-expanded="openMenu === 'm' + m.id" :aria-label="'More for ' + m.label" @click="toggleMenu('m' + m.id, $el)">{{ icon('dots-three-vertical', 17) }}</button>
+                  <div class="ui-menu" role="menu" x-show="openMenu === 'm' + m.id" x-cloak>
+                    <button type="button" role="menuitem" tabindex="-1" class="ui-menu-item" x-show="activeKeys(p).length" @click="testConnection(p, m)">{{ icon('pulse', 16) }}Test this model</button>
+                    <button type="button" role="menuitem" tabindex="-1" class="ui-menu-item" @click="openEditModel(m)">{{ icon('pencil-simple', 16) }}Edit</button>
+                    <button type="button" role="menuitem" tabindex="-1" class="ui-menu-item conn-red" @click="removeModel(m)">{{ icon('trash', 16) }}Delete</button>
+                  </div>
+                </div>
+                <p class="conn-row-error" role="alert" x-show="modelErrors[m.id]" x-text="modelErrors[m.id]"></p>
+              </div>
+            </template>
+          </div>
+
+          <div class="conn-advanced">
+            <button type="button" class="ui-btn ui-btn-ghost ui-btn-sm conn-advanced-toggle" :aria-expanded="advancedOpen" @click="advancedOpen = !advancedOpen">
+              {{ icon('gear-six', 17) }}Advanced settings<span class="conn-caret">{{ icon('caret-down', 13) }}</span>
+            </button>
+            <form x-show="advancedOpen" x-cloak @submit.prevent="saveSettings()">
+              <label class="ui-field">
+                <span>Name</span>
+                <input type="text" x-model="settings.name" required maxlength="80">
+              </label>
+              <label class="ui-field">
+                <span>Requests a minute</span>
+                <input type="number" x-model.number="settings.peak_rpm" required min="1" max="600">
+              </label>
+              <label class="ui-field conn-wide">
+                <span>Address</span>
+                <input type="text" x-model="settings.base_url" maxlength="500" :required="p.protocol !== 'gemini_native'" spellcheck="false"
+                       :placeholder="p.protocol === 'gemini_native' ? 'Leave blank for the usual Google address' : 'https://'">
+              </label>
+              <template x-if="p.protocol === 'gemini_native'">
+                <div class="conn-proxy">
+                  <label class="conn-switch-row">
+                    <input type="checkbox" role="switch" class="ui-switch" :checked="p.use_proxy" :disabled="isBusy('proxy:' + p.id)" @change="toggleProxy(p, $event)">
+                    Send Gemini requests through a custom proxy
+                  </label>
+                  <label class="ui-field">
+                    <span>Proxy address</span>
+                    <input type="url" x-model="settings.custom_proxy_url" maxlength="500" placeholder="Leave blank for the default proxy, if there is one">
+                  </label>
+                </div>
+              </template>
+              <p class="ui-muted conn-wide">Speaks <span x-text="window.Metadata.formatLabel('protocol', p.protocol)"></span>.</p>
+              <div class="ui-notice ui-notice-error conn-wide" role="alert" x-show="settingsError">
+                {{ icon('x-circle') }}
+                <span class="conn-wrap" x-text="settingsError"></span>
+              </div>
+              <div class="conn-wide conn-settings-actions">
+                <button type="submit" class="ui-btn" :disabled="!settingsDirty() || isBusy('saveSettings')" :aria-busy="isBusy('saveSettings')">
+                  <span class="ui-spinner" x-show="isBusy('saveSettings')"></span>Save settings
+                </button>
+                <button type="button" class="ui-btn ui-btn-danger conn-end" @click="deleteConnection(p)" :disabled="isBusy('delProv:' + p.id)">{{ icon('trash', 16) }}Delete connection</button>
+              </div>
+            </form>
+          </div>
+        </section>
+      </template>
     </div>
+  </div>
 
-    {{ preset_picker('provForm') }}
+  {{ connection_dialog() }}
 
-    <form @submit.prevent="createProvider" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-4 pt-1">
-      <div class="ds-field lg:col-span-3">
-        <label for="byok-conn-name" class="ds-label">Connection Name</label>
-        <input id="byok-conn-name" type="text" x-model="provForm.name" required placeholder="e.g. My 9Router" class="ds-input" />
+  <dialog x-ref="editModelDialog" class="ui-dialog" closedby="any" aria-labelledby="edit-model-title">
+    <form class="ui-dialog-body" @submit.prevent="saveModelEdit()">
+      <div class="ui-dialog-head">
+        <h2 id="edit-model-title">Edit model</h2>
+        <button type="button" class="ui-btn ui-btn-ghost ui-btn-icon" @click="closeEditModel()" aria-label="Close">{{ icon('x') }}</button>
       </div>
-      <div class="ds-field sm:col-span-2 lg:col-span-6">
-        <label for="byok-base-url" class="ds-label">Base URL</label>
-        <input id="byok-base-url" type="text" x-model="provForm.base_url" :required="provForm.protocol !== 'gemini_native'" placeholder="e.g. http://localhost:20128/v1" class="ds-input ds-mono" />
-        <p x-show="selectedPresetNote()" x-cloak class="ds-help" x-text="selectedPresetNote()"></p>
-      </div>
-      <div class="ds-field lg:col-span-3">
-        <label for="byok-peak-rpm" class="ds-label">Peak RPM</label>
-        <input id="byok-peak-rpm" type="number" x-model.number="provForm.peak_rpm" min="1" max="600" placeholder="30" class="ds-input ds-mono" />
-      </div>
-
-      <!-- Gemini-only Custom Proxy Endpoint (no infrastructure branding) -->
-      <div x-show="provForm.protocol === 'gemini_native'" class="sm:col-span-2 lg:col-span-12 ds-inset p-4 space-y-3">
-        <label class="ds-check-label text-sm font-semibold">
-          <input type="checkbox" x-model="provForm.use_proxy" class="w-4 h-4 rounded" />
-          <span>Enable Custom Proxy Endpoint (for Gemini requests)</span>
+      <label class="ui-field conn-gap"><span>Model ID</span><input type="text" x-model="editForm.model_id" required maxlength="120" spellcheck="false"></label>
+      <label class="ui-field conn-gap"><span>Name</span><input type="text" x-model="editForm.label" required maxlength="80"></label>
+      <div class="conn-pair conn-gap">
+        <label class="ui-field">
+          <span>Tier</span>
+          <select class="ui-select" x-model="editForm.tier"><option value="lite">Lite</option><option value="flash">Flash</option><option value="pro">Pro</option></select>
         </label>
-        <div x-show="provForm.use_proxy" class="ds-field">
-          <label for="byok-custom-proxy" class="ds-label">Custom Proxy URL (Optional)</label>
-          <input id="byok-custom-proxy" type="url" x-model="provForm.custom_proxy_url"
-                 placeholder="Leave blank to use platform default if available"
-                 class="ds-input ds-mono" />
-        </div>
+        <label class="ui-field">
+          <span>Thinking</span>
+          <select class="ui-select" x-model="editForm.thinking_level"><option value="high">High</option><option value="low">Low</option><option value="none">Off</option></select>
+        </label>
+        <label class="ui-field">
+          <span>Priority (1 goes first)</span>
+          <input type="number" x-model.number="editForm.fallback_priority" required min="1" max="1000">
+        </label>
       </div>
-
-      <div class="sm:col-span-2 lg:col-span-12 flex justify-end">
-        <button type="submit" :disabled="creatingProvider" :aria-busy="creatingProvider" class="ds-btn ds-btn-primary ds-btn-md whitespace-nowrap">
-          <span x-show="creatingProvider" class="ds-spinner"></span>
-          <span x-text="creatingProvider ? 'Adding...' : 'Add Connection'"></span>
+      <label class="ui-check conn-gap"><input type="checkbox" x-model="editForm.supports_vision">Can read photos</label>
+      <label class="ui-check"><input type="checkbox" x-model="editForm.allow_auto_fallback">Takes over when another model of its tier fails</label>
+      <div class="ui-notice ui-notice-error conn-gap" role="alert" x-show="editError">
+        {{ icon('x-circle') }}
+        <span class="conn-wrap" x-text="editError"></span>
+      </div>
+      <div class="ui-dialog-actions">
+        <button type="button" class="ui-btn" @click="closeEditModel()">Cancel</button>
+        <button type="submit" class="ui-btn ui-btn-primary" :disabled="isBusy('saveModel')" :aria-busy="isBusy('saveModel')">
+          <span class="ui-spinner" x-show="isBusy('saveModel')"></span>Save changes
         </button>
       </div>
     </form>
-  </div>
-
-  <!-- Existing connections (with explicit empty state) -->
-  <div class="space-y-4">
-    <div x-show="providers.length === 0" x-cloak class="ds-card ds-empty-state space-y-2">
-      <p class="font-semibold text-[var(--text-primary)]">No personal connections configured yet.</p>
-      <p class="text-[13px] ds-muted">Choose a Quick Preset above to add your own Gemini, 9Router, or OpenAI-compatible API key.</p>
-    </div>
-
-    <template x-for="prov in providers" :key="prov.id">
-      <div class="ds-card p-6 space-y-4">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="min-w-0">
-            <h3 class="ds-card-title text-base" x-text="prov.name"></h3>
-            <div class="flex flex-wrap items-center gap-2 text-[13px] ds-muted ds-mono mt-1">
-              <span class="ds-badge ds-badge-neutral font-sans" x-text="window.Metadata.formatLabel('protocol', prov.protocol)"></span>
-              <span class="truncate max-w-[220px] sm:max-w-[320px]" :title="prov.base_url || 'Default endpoint'" x-text="prov.base_url || 'Default endpoint'"></span>
-              <span class="ds-badge ds-badge-neutral" x-text="`Peak ${prov.peak_rpm} RPM`"></span>
-            </div>
-          </div>
-          <div class="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
-            <button type="button" @click="openKeyForms[prov.id] = !openKeyForms[prov.id]" class="ds-btn ds-btn-secondary ds-btn-sm">
-              <span x-text="openKeyForms[prov.id] ? 'Close Key Form' : '+ Add Key'"></span>
-            </button>
-            <button type="button" @click="openEditProvider(prov)" class="ds-btn ds-btn-secondary ds-btn-sm">Edit</button>
-            <button type="button" @click="testConnection(prov)" :disabled="isBusy('test:' + prov.id)" :aria-busy="isBusy('test:' + prov.id)" class="ds-btn ds-btn-secondary ds-btn-sm">
-              <span x-show="isBusy('test:' + prov.id)" class="ds-spinner"></span>
-              <span x-text="isBusy('test:' + prov.id) ? 'Testing...' : 'Test Connection'"></span>
-            </button>
-            <button type="button" @click="deleteProvider(prov)" :disabled="isBusy('delProv:' + prov.id)" :aria-busy="isBusy('delProv:' + prov.id)" class="ds-btn ds-btn-danger ds-btn-sm">
-              <span x-show="isBusy('delProv:' + prov.id)" class="ds-spinner"></span>
-              <span x-text="isBusy('delProv:' + prov.id) ? 'Deleting...' : 'Delete'"></span>
-            </button>
-          </div>
-        </div>
-
-        <template x-if="prov.protocol === 'gemini_native'">
-          <div class="ds-inset p-4 space-y-3">
-            {{ toggle_switch('Custom Proxy Endpoint', 'prov.use_proxy', 'toggleProxy(prov, $event)', "isBusy('proxy:' + prov.id)", 'text-sm font-semibold') }}
-            <div class="flex flex-wrap items-end gap-2.5">
-              <div class="ds-field flex-1 min-w-[240px]">
-                <label :for="'proxy-url-' + prov.id" class="ds-label">Proxy URL</label>
-                <input :id="'proxy-url-' + prov.id" type="url" x-model="prov.custom_proxy_url" placeholder="Blank = default proxy (if configured)" class="ds-input ds-input-sm ds-mono" />
-              </div>
-              <button type="button" @click="saveProxy(prov)" :disabled="isBusy('saveProxy:' + prov.id)" :aria-busy="isBusy('saveProxy:' + prov.id)" class="ds-btn ds-btn-secondary ds-btn-sm">
-                <span x-show="isBusy('saveProxy:' + prov.id)" class="ds-spinner"></span>
-                <span x-text="isBusy('saveProxy:' + prov.id) ? 'Saving...' : 'Save Proxy'"></span>
-              </button>
-            </div>
-          </div>
-        </template>
-
-        <!-- API Keys -->
-        <div class="space-y-3">
-          <div class="flex items-center justify-between gap-2">
-            <span class="ds-label">API Keys</span>
-            <span x-show="prov.keys.length === 0" class="ds-badge ds-badge-warning">No active API keys — models hidden in Metadata Studio</span>
-          </div>
-          {{ key_pool_section('byok-key', 'ds-inset p-4 grid grid-cols-1 md:grid-cols-12 gap-3 items-end') }}
-        </div>
-
-        <!-- Test output (3-state: healthy / degraded / failed) -->
-        {{ connection_test_alert() }}
-      </div>
-    </template>
-  </div>
-
-  <!-- BYOK Models -->
-  <div class="ds-card p-6 space-y-5">
-    <div>
-      <h2 class="ds-section-title">2. Your BYOK Models</h2>
-      <p class="text-[13px] ds-muted mt-0.5">Configure model IDs, tiers, thinking levels, and fallback priorities for your personal connections</p>
-    </div>
-    {{ model_form_error_alert() }}
-    {{ add_model_form('byok-model', is_admin=False, collapsible=False) }}
-
-    <div class="ds-table-wrap" tabindex="0" role="region" aria-label="BYOK models">
-      <table class="ds-table ds-table-responsive">
-        <thead>
-          <tr>
-            <th>Model</th>
-            <th>Connection</th>
-            <th>Tier &amp; Thinking</th>
-            <th>Capabilities</th>
-            <th>Priority</th>
-            <th class="text-right">Action</th>
-          </tr>
-        </thead>
-        <tbody>
-          <template x-for="m in models" :key="m.id">
-            <tr>
-              <td data-label="Model">
-                <div class="font-semibold" x-text="m.label"></div>
-                <div class="ds-mono text-xs ds-muted" x-text="m.model_id"></div>
-              </td>
-              <td data-label="Connection" x-text="m.provider_name"></td>
-              <td data-label="Tier & Thinking">
-                <div class="inline-flex items-center gap-1.5">
-                  <span class="ds-badge ds-badge-neutral ds-mono" x-text="window.Metadata.formatLabel('tier', m.tier)"></span>
-                  <span class="ds-mono text-xs ds-muted" x-text="window.Metadata.formatLabel('thinking', m.thinking_level)"></span>
-                </div>
-              </td>
-              <td data-label="Capabilities">
-                <span class="ds-badge text-xs"
-                      :class="m.supports_vision ? 'ds-badge-accent' : 'ds-badge-neutral'"
-                      x-text="m.supports_vision ? 'Vision' : 'Text-only'"></span>
-              </td>
-              <td data-label="Priority" class="ds-mono" x-text="m.fallback_priority"></td>
-              <td data-label="Action" class="text-right whitespace-nowrap space-x-1.5">
-                <button type="button" @click="openEditModel(m)" class="ds-btn ds-btn-secondary ds-btn-sm">Edit</button>
-                <button type="button" @click="deleteModel(m)" :disabled="isBusy('delModel:' + m.id)" :aria-busy="isBusy('delModel:' + m.id)" class="ds-btn ds-btn-danger ds-btn-sm">
-                  <span x-show="isBusy('delModel:' + m.id)" class="ds-spinner"></span>
-                  <span x-text="isBusy('delModel:' + m.id) ? 'Deleting...' : 'Delete'"></span>
-                </button>
-              </td>
-            </tr>
-          </template>
-          <tr x-show="models.length === 0">
-            <td colspan="6" class="ds-empty-state">No BYOK models configured yet.</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-  </div>
-
-  {{ edit_provider_dialog() }}
-  {{ edit_model_dialog() }}
+  </dialog>
 </div>
 {% endblock %}
 {% block scripts %}
 <script id="providers-boot-data" type="application/json">{{ boot_data|tojson }}</script>
-<script src="/static/js/pages/providers.js?v={{ ASSET_VERSION }}"></script>
+<script src="/static/js/providers-core.js?v={{ ASSET_VERSION }}"></script>
+<script src="/static/js/pages/connections.js?v={{ ASSET_VERSION }}"></script>
 {% endblock %}

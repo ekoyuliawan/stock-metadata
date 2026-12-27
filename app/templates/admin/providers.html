@@ -181,5 +181,6 @@
 {% endblock %}
 {% block scripts %}
 <script id="providers-boot-data" type="application/json">{{ boot_data|tojson }}</script>
+<script src="/static/js/providers-core.js?v={{ ASSET_VERSION }}"></script>
 <script src="/static/js/pages/providers.js?v={{ ASSET_VERSION }}"></script>
 {% endblock %}
