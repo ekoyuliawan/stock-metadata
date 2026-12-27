@@ -99,6 +99,11 @@ SMTP_FROM=no-reply@aidoforyou.com
    - Sesudah stack berjalan, login sebagai Admin, buka Settings › Bot Protection, isi Site Key dan Secret Key, aktifkan, lalu simpan.
    - Biarkan `ALLOW_REGISTRATION_WITHOUT_TURNSTILE` tidak diisi atau `false`. Nilai `true` hanya untuk pemeriksaan otomatis tanpa kunci.
 
+5. **Penuhi janji halaman `/privacy` dan `/terms` sebelum situs dibuka untuk umum.**
+   - API key Gemini platform harus memakai **kuota berbayar**. Halaman privasi menyatakan Google tidak memakai kiriman lewat model platform untuk memperbaiki produknya, dan itu hanya berlaku di kuota berbayar.
+   - `admin@aidoforyou.com` harus kotak surat yang benar-benar dibaca. Permintaan akses, koreksi, dan hapus akun masuk ke sana dan dikerjakan dalam 3 hari.
+   - Pasang cadangan tiap malam (bagian 5), karena halaman privasi menyebut cadangan disimpan 14 hari.
+
 > **Catatan Shared `tmpfs` Ephemeral Transit:**
 > - Tidak ada bucket S3/R2 pihak ketiga: `stock-metadata-web`, `worker`, dan `scheduler` berbagi volume RAM `transit_media` (`tmpfs` `256m,mode=1777`) di `/var/tmp/stock-metadata-transit`.
 > - Hanya temporary preview terkompresi (<= 5 MB default, batas keras 10 MB) yang dikirim ke server; preview milik Item yang gagal otomatis kadaluarsa dalam 30 menit (`1800s`) dan dibersihkan cron GC.
@@ -283,3 +288,47 @@ Database `metadata_before_…` dan `metadata_restore_…` tidak dihapus otomatis
 docker compose -f docker-compose.prod.yml exec -T postgres psql -U metadata -d postgres -c '\l'
 docker compose -f docker-compose.prod.yml exec -T postgres dropdb -U metadata <nama_database>
 ```
+
+---
+
+## 6. Menghapus Akun Atas Permintaan
+
+Permintaan dikirim ke `admin@aidoforyou.com` dan dikerjakan dalam 3 hari. Pastikan pengirimnya memakai email akun tersebut. Jangan hapus akun Admin.
+
+Jalankan dari `/opt/stock-metadata`:
+
+```bash
+EMAIL='orang@example.com'
+db() { docker compose -f docker-compose.prod.yml exec -T postgres psql -U metadata -d metadata -v ON_ERROR_STOP=1 -v email="$EMAIL" "$@"; }
+
+# 1. Akunnya benar, dan tidak ada Batch yang berjalan. Catat id-nya.
+db <<'SQL'
+SELECT id, username, email, role FROM users WHERE lower(email) = lower(:'email');
+SELECT b.id, b.status FROM generation_batches b JOIN users u ON u.id = b.user_id
+ WHERE lower(u.email) = lower(:'email') AND b.status IN ('pending', 'processing');
+SQL
+
+# 2. Kalau query kedua kosong, hapus. Semua data milik akun ikut terhapus (cascade).
+db <<'SQL'
+DELETE FROM users WHERE lower(email) = lower(:'email');
+SQL
+
+# 3. Periksa: semua hitungan harus 0.
+ID='<id dari langkah 1>'
+db -v id="$ID" <<'SQL'
+SELECT 'users' AS tabel, count(*) FROM users WHERE id = :'id'
+UNION ALL SELECT 'generation_batches', count(*) FROM generation_batches WHERE user_id = :'id'
+UNION ALL SELECT 'generation_items', count(*) FROM generation_items WHERE user_id = :'id'
+UNION ALL SELECT 'ephemeral_assets', count(*) FROM ephemeral_assets WHERE user_id = :'id'
+UNION ALL SELECT 'credit_transactions', count(*) FROM credit_transactions WHERE user_id = :'id'
+UNION ALL SELECT 'context_presets', count(*) FROM context_presets WHERE user_id = :'id'
+UNION ALL SELECT 'ai_providers', count(*) FROM ai_providers WHERE owner_user_id = :'id'
+UNION ALL SELECT 'subscriptions', count(*) FROM subscriptions WHERE user_id = :'id'
+UNION ALL SELECT 'user_sessions', count(*) FROM user_sessions WHERE user_id = :'id'
+UNION ALL SELECT 'password_reset_tokens', count(*) FROM password_reset_tokens WHERE user_id = :'id';
+SQL
+```
+
+4. Balas pengirimnya bahwa datanya sudah dihapus, dan bahwa salinan di cadangan hilang paling lambat setelah 14 hari.
+
+Database `metadata_before_…` dan `metadata_restore_…` sisa restore masih memuat data itu, jadi hapus (lihat *Restore*). Kalau situs dipulihkan dari cadangan yang dibuat sebelum penghapusan, ulangi penghapusan ini.

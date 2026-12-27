@@ -79,6 +79,26 @@ async def reset_password_page(
     return templates.TemplateResponse(request, "auth/reset_password.html", ctx)
 
 
+@router.get("/privacy", response_class=HTMLResponse)
+async def privacy_page(
+    request: Request,
+    session: DbSession,
+    user: OptionalUser,
+) -> HTMLResponse:
+    ctx = await web_context_service.legal_ctx(request, session, user, "privacy")
+    return templates.TemplateResponse(request, "legal/privacy.html", ctx)
+
+
+@router.get("/terms", response_class=HTMLResponse)
+async def terms_page(
+    request: Request,
+    session: DbSession,
+    user: OptionalUser,
+) -> HTMLResponse:
+    ctx = await web_context_service.legal_ctx(request, session, user, "terms")
+    return templates.TemplateResponse(request, "legal/terms.html", ctx)
+
+
 @router.get("/", response_class=HTMLResponse)
 async def metadata_workspace(
     request: Request,
