@@ -41,7 +41,8 @@ rename_database() {
 settings="$(docker compose exec -T postgres sh -c 'printf "%s|%s" "$POSTGRES_USER" "$POSTGRES_DB"' </dev/null)"
 db_user=${settings%%|*}
 db=${settings#*|}
-stamp="$(date +%Y%m%d_%H%M%S)"
+# Nomor proses ikut dipakai: dua restore dalam detik yang sama tidak boleh berebut nama.
+stamp="$(date +%Y%m%d_%H%M%S)_$$"
 new="${db}_restore_${stamp}"
 old="${db}_before_${stamp}"
 # Perintah untuk disalin Admin.
