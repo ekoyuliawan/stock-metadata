@@ -1,3 +1,4 @@
+# For trying the app on your own computer only, never on a server. Production: see DEPLOY.md.
 services:
   postgres:
     image: postgres:18-alpine
