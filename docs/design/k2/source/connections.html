@@ -1,0 +1,32 @@
+<style>
+%%INC base.css%%
+.sp{display:grid;grid-template-columns:300px minmax(0,1fr);gap:16px;margin-top:22px;align-items:start}
+.cl{padding:8px}.ci{display:flex;align-items:center;gap:12px;width:100%;padding:11px 12px;border-radius:9px;transition:background-color .14s}.ci+.ci{margin-top:2px}.ci:hover{background:var(--el)}.ci.on{background:var(--el);box-shadow:inset 0 0 0 1.5px var(--fo)}.ci b{display:block;font-weight:600;font-size:15px}.st{display:flex;align-items:center;gap:5px;font-size:13px;font-weight:600}
+.dt{padding:20px 22px 10px}.dh{display:flex;align-items:center;gap:14px}.dh h2{font-size:21px;line-height:1.25}.dh .b{margin-left:auto}
+.nt{display:flex;align-items:center;gap:10px;margin-top:16px;padding:10px 14px;border-radius:10px;background:var(--el);font-weight:500}
+.gp{margin-top:20px}.gh2{display:flex;align-items:center;gap:9px;padding-bottom:8px;border-bottom:1px solid var(--ln)}.gh2 h3{font-size:15px;letter-spacing:-.005em}.gh2 small{font-size:13px;color:var(--mu)}.gh2 .b{margin-left:auto}
+.kr{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1.1fr) 110px;gap:14px;align-items:center;min-height:52px}.kr+.kr{border-top:1px solid var(--ln)}.kr .b{justify-self:end}
+.ad{display:flex;align-items:center;gap:6px 22px;flex-wrap:wrap;margin:12px 0 4px -10px;min-height:40px}
+@media (max-width:900px){.sp{grid-template-columns:minmax(0,1fr)}.dt{padding:16px}.dh{flex-wrap:wrap}.dh>span:nth-child(2){flex:1}.dh .b{width:100%}.kr{grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;padding:10px 0}.kr .us{order:3}.kr .b{order:4}.nt{align-items:flex-start}}
+</style>
+=====
+<div class="r{{lt}}" style="--room: #7a34e6">
+%%INC header.html%%
+<div class="band" aria-hidden="true"><i style="background-image: url(@@wall-on)"></i></div>
+<main class="pg">
+ <div class="pt"><div><h1>API Connections</h1><p>Use your own AI account and generate for 0 credits.</p></div><button class="b pr" type="button" onClick="{{add}}">[[p:plus 16 bold]]Add connection</button></div>
+ <div class="sp">
+  <div class="card cl"><sc-for list="{{conns}}" as="c"><button type="button" class="ci {{c.cls}}" onClick="{{c.pick}}" aria-current="{{c.cur}}"><span class="lg" style="--z: 38px"><img src="{{c.lg}}" alt=""></span><span style="min-width: 0"><b class="el">{{c.name}}</b><span class="st"><sc-if value="{{c.good}}"><i class="gr">[[p:check-circle 16]]</i></sc-if><sc-if value="{{c.need}}"><i class="am">[[p:warning-circle 16]]</i></sc-if><span class="mu">{{c.status}}</span></span></span></button></sc-for></div>
+  <section class="card dt" aria-label="{{cur.name}}">
+   <div class="dh"><span class="lg" style="--z: 44px"><img src="{{cur.lg}}" alt=""></span><span><h2>{{cur.name}}</h2><span class="mu">{{cur.sub}}</span></span><sc-if value="{{cur.live}}"><button class="b" type="button" onClick="{{testRun}}"><sc-if value="{{idle}}">[[p:pulse 17 bold]]Test connection</sc-if><sc-if value="{{testing}}">[[p:pulse 17 bold]]Testing…</sc-if><sc-if value="{{tested}}"><i class="gr">[[p:check-circle 17]]</i>It works</sc-if></button></sc-if></div>
+   <sc-if value="{{cur.live}}">
+    <sc-if value="{{cur.resting}}"><div class="nt"><i class="vi">[[p:moon-stars 20]]</i><span>{{cur.say}}</span></div></sc-if>
+    <div class="gp"><div class="gh2"><i class="tl tg">[[p:key 15]]</i><h3>API keys</h3><small class="n">{{cur.kn}}</small><button class="b sm" type="button">[[p:plus 14 bold]]Add key</button></div><sc-for list="{{cur.keys}}" as="k"><div class="kr"><b class="el">{{k.name}}</b><span class="mu n us">{{k.used}}</span><span class="st"><sc-if value="{{k.ready}}"><i class="gr">[[p:check-circle 17]]</i></sc-if><sc-if value="{{k.rest}}"><i class="vi">[[p:moon 17]]</i></sc-if>{{k.status}}</span><sc-if value="{{k.rest}}"><button class="b sm" type="button" onClick="{{k.wake}}">Use it now</button></sc-if></div></sc-for></div>
+    <div class="gp"><div class="gh2"><i class="tl tv">[[p:cube 15]]</i><h3>Models</h3><small class="n">{{cur.mn}}</small><button class="b sm" type="button" onClick="{{connectCur}}">[[p:plus 14 bold]]Add model</button></div><sc-for list="{{cur.models}}" as="m"><label class="mrow"><b class="fx">{{m.name}}</b><span style="width: 90px">%%INC tier.html%%</span><input class="sw" type="checkbox" checked="{{m.on}}" onChange="{{m.flip}}" aria-label="{{m.name}}"></label></sc-for></div>
+    <div class="ad"><button class="b gh sm" type="button" onClick="{{flipAdv}}" aria-expanded="{{adv}}">[[p:gear-six 17]]Advanced settings<sc-if value="{{advNo}}">[[p:caret-down 13 bold]]</sc-if></button><sc-if value="{{adv}}"><span class="mu" style="overflow-wrap: anywhere">{{cur.url}}</span><span class="n mu">{{cur.rpm}} requests a minute</span><button class="b gh sm" type="button" style="color: var(--red); margin-left: auto">[[p:trash 16]]Delete connection</button></sc-if></div></sc-if>
+   <sc-if value="{{cur.needs}}"><div style="max-width: 440px; padding-bottom: 14px"><label class="fld"><span>API key</span><input type="password" autocomplete="off" placeholder="Paste your {{cur.name}} key" value="{{key}}" onChange="{{setKey}}"></label><p class="mu" style="margin: 10px 0 16px">Copy it from your {{cur.name}} account page. It is stored encrypted and never shown again.</p><button class="b pr" type="button" onClick="{{connectCur}}">Find models</button></div></sc-if>
+  </section>
+ </div>
+</main>
+%%INC connection-dialog.html%%
+</div>
