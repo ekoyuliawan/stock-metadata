@@ -4,6 +4,7 @@ import asyncio
 import io
 import json
 import logging
+import logging.config
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from typing import Any
@@ -12,6 +13,7 @@ import httpx
 import pytest
 import structlog
 from fastapi import FastAPI
+from uvicorn.config import LOGGING_CONFIG
 
 from app.core.logging import configure_logging, get_logger
 from app.domain.batch_lifecycle import ClaimedItem, CompleteItem
@@ -55,16 +57,17 @@ class _Log:
 @pytest.fixture
 def server_log() -> Iterator[_Log]:
     saved = structlog.get_config()
-    named = [logging.getLogger(n) for n in ("", "httpx", "httpcore", "uvicorn.error")]
-    state = [(logger, logger.level, list(logger.filters)) for logger in named]
-    handlers = list(logging.getLogger().handlers)
-    handler_filters = [(h, list(h.filters)) for h in handlers]
+    names = ("", "httpx", "httpcore", "uvicorn", "uvicorn.error", "uvicorn.access")
+    named = [logging.getLogger(n) for n in names]
+    state = [(lg, lg.level, list(lg.filters), list(lg.handlers), lg.propagate) for lg in named]
+    handler_filters = [(h, list(h.filters)) for h in logging.getLogger().handlers]
     yield _Log()
     structlog.configure(**saved)
-    logging.getLogger().handlers[:] = handlers
-    for logger, level, filters in state:
+    for logger, level, filters, handlers, propagate in state:
         logger.setLevel(level)
         logger.filters[:] = filters
+        logger.handlers[:] = handlers
+        logger.propagate = propagate
     for handler, filters in handler_filters:
         handler.filters[:] = filters
 
@@ -304,3 +307,19 @@ async def test_provider_error_and_time_limit_write_no_traceback(
     assert [b["status"] for b in batches] == ["failed", "failed"]
     assert '"exception"' not in server_log.text
     assert "Traceback" not in server_log.text
+
+
+def test_uvicorn_access_log_masks_a_token_in_the_address(server_log: _Log) -> None:
+    logging.config.dictConfig(LOGGING_CONFIG)
+    server_log.capture()
+    logger = logging.getLogger("uvicorn.access")
+    [handler] = logger.handlers
+    assert isinstance(handler, logging.StreamHandler)
+    out = io.StringIO()
+    handler.setStream(out)
+    # The record Uvicorn's protocol classes write; its formatter unpacks these five arguments.
+    logger.info('%s - "%s %s HTTP/%s" %d', "127.0.0.1:5000", "GET", "/x?token=SECRETTOKEN123", "1.1", 200)
+
+    assert "GET /x?token=***REDACTED*** HTTP/1.1" in out.getvalue()
+    assert "200" in out.getvalue()
+    assert "SECRETTOKEN123" not in out.getvalue()

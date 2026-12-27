@@ -14,7 +14,7 @@ from app.models import User
 from app.models.enums import UserRole
 from app.services import web_context_service
 
-ASSET_VERSION = "20261227r1"
+ASSET_VERSION = "20261227r2"
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 templates.env.filters["ui_label"] = format_ui_label
@@ -74,10 +74,8 @@ async def forgot_password_page(
 async def reset_password_page(
     request: Request,
     session: DbSession,
-    token: str = "",
 ) -> HTMLResponse:
     ctx = await web_context_service.base_ctx(request, session, None, "login")
-    ctx["boot_data"] = {"token": token}
     return templates.TemplateResponse(request, "auth/reset_password.html", ctx)
 
 
