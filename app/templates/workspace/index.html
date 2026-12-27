@@ -206,7 +206,7 @@
                 <a href="/connections" class="ui-btn ui-btn-ghost" x-show="!models.length">{{ icon('plugs-connected') }}Add a model</a>
                 <div class="ui-studio-pop" x-show="models.length" @click.outside="openMenu === 'quality' && closeMenu()" @keydown="onMenuKeydown($event)">
                   <button type="button" class="ui-btn ui-btn-ghost ui-studio-quality" @click="toggleMenu('quality', $event)" :disabled="submitting"
-                          aria-haspopup="menu" :aria-expanded="openMenu === 'quality'" :aria-label="`Quality: ${qualityButton().label}`">
+                          aria-haspopup="menu" :aria-expanded="openMenu === 'quality'" :aria-label="`Quality: ${qualityButton().label} ${qualityButton().credits}`">
                     {% for tier, name, tone in tier_icons %}
                     <span class="{{ tone }}" x-show="qualityButton().icon === '{{ tier }}'">{{ icon(name) }}</span>
                     {% endfor %}

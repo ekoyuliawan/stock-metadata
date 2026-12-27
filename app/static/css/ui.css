@@ -25,7 +25,78 @@
 }
 
 @layer base {
+  /* Reset: elements start without their browser spacing, borders and fonts. */
+  *,
+  *::before,
+  *::after,
+  ::backdrop,
+  ::file-selector-button {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    border: 0 solid;
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    tab-size: 4;
+    line-height: 1.5;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  h1, h2, h3, h4, h5, h6 { font-size: inherit; font-weight: inherit; }
+  a { color: inherit; text-decoration: inherit; }
+  abbr:where([title]) { text-decoration: underline dotted; }
+  b, strong { font-weight: bolder; }
+  code, kbd, samp, pre { font-family: var(--mono); font-size: 1em; }
+  small { font-size: 80%; }
+  sub, sup { position: relative; vertical-align: baseline; font-size: 75%; line-height: 0; }
+  sub { bottom: -0.25em; }
+  sup { top: -0.5em; }
+  hr { height: 0; color: inherit; border-top-width: 1px; }
+  table { border-collapse: collapse; border-color: inherit; text-indent: 0; }
+  ol, ul, menu { list-style: none; }
+  summary { display: list-item; }
+  img, svg, video, canvas, audio, iframe, embed, object { display: block; vertical-align: middle; }
+  img, video { max-width: 100%; height: auto; }
+
+  button,
+  input,
+  select,
+  optgroup,
+  textarea,
+  ::file-selector-button {
+    font: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+    background-color: transparent;
+    border-radius: 0;
+    opacity: 1;
+  }
+
+  button,
+  input:where([type='button'], [type='reset'], [type='submit']),
+  ::file-selector-button {
+    appearance: button;
+  }
+
+  ::file-selector-button { margin-inline-end: 4px; }
+  ::placeholder { color: color-mix(in srgb, currentcolor 50%, transparent); opacity: 1; }
+  textarea { resize: vertical; }
+  progress { vertical-align: baseline; }
+  ::-webkit-search-decoration { appearance: none; }
+  ::-webkit-date-and-time-value { min-height: 1lh; text-align: inherit; }
+  ::-webkit-datetime-edit { display: inline-flex; }
+  ::-webkit-datetime-edit-fields-wrapper,
+  ::-webkit-datetime-edit { padding: 0; }
+  ::-webkit-calendar-picker-indicator { line-height: 1; }
+  ::-webkit-inner-spin-button,
+  ::-webkit-outer-spin-button { height: auto; }
+  [hidden]:where(:not([hidden='until-found'])) { display: none !important; }
+
   :root {
+    /* The theme toggle and the script in the page head set html.dark. */
+    color-scheme: light;
     --bg: #efecf3;
     --pan: #ffffff;
     --el: #f1edf6;
@@ -71,6 +142,7 @@
   }
 
   html.dark {
+    color-scheme: dark;
     --bg: #141119;
     --pan: #1c1824;
     --el: #282233;
@@ -91,12 +163,6 @@
     --sh: 0 24px 60px rgba(0, 0, 0, 0.5);
   }
 
-  *,
-  *::before,
-  *::after {
-    box-sizing: border-box;
-  }
-
   html {
     scrollbar-width: thin;
     scrollbar-color: var(--bd) var(--bg);
@@ -104,11 +170,21 @@
   }
 
   html body {
-    margin: 0;
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     background: var(--bg);
     color: var(--tx);
     font: 500 14.5px/1.45 var(--sans);
     accent-color: var(--fo);
+  }
+
+  /* Browsers without scrollbar-color. */
+  @supports not (scrollbar-color: auto) {
+    html { scrollbar-width: auto; }
+    html::-webkit-scrollbar { width: 8px; height: 8px; }
+    html::-webkit-scrollbar-thumb { border-radius: 4px; background: var(--bd); }
+    html::-webkit-scrollbar-track { background: var(--bg); }
   }
 
   :focus-visible {
@@ -374,7 +450,21 @@
     }
   }
 
-  .ui-dialog::backdrop { background: rgba(8, 4, 14, 0.6); }
+  .ui-dialog::backdrop {
+    background: rgba(0, 0, 0, 0);
+    backdrop-filter: blur(4px);
+    transition: background-color 200ms var(--ease), display 200ms allow-discrete, overlay 200ms allow-discrete;
+  }
+
+  .ui-dialog[open]::backdrop {
+    background: rgba(0, 0, 0, 0.65);
+
+    @starting-style {
+      background: rgba(0, 0, 0, 0);
+    }
+  }
+
+  dialog:modal { overscroll-behavior: contain; }
 
   .ui-dialog-body { padding: 20px 24px 24px; }
 
@@ -406,6 +496,12 @@
 
   .ui-dialog-actions > .ui-btn { height: 40px; padding: 0 16px; }
   .ui-dialog-actions > :only-child { margin-left: auto; }
+
+  /* A dialog or heading that only receives focus so that it is read out needs no ring. */
+  .ui-dialog:focus-visible,
+  :is(h1, h2)[tabindex='-1']:focus-visible {
+    outline: none;
+  }
 
   /* Menus */
   .ui-menu {
@@ -559,31 +655,6 @@
   .ui-notice-info > .ui-icon { color: var(--vi); }
   .ui-notice-warn > .ui-icon { color: var(--am); }
   .ui-notice-error > .ui-icon { color: var(--red); }
-
-  /* Tables: a list with hairlines and a sticky header; on a phone each row is a short item. */
-  .ui-table {
-    width: 100%;
-    border-collapse: collapse;
-    text-align: left;
-  }
-
-  .ui-table th {
-    position: sticky;
-    top: var(--head-h);
-    padding: 8px 14px;
-    background: var(--pan);
-    color: var(--mu);
-    font-size: 13px;
-    font-weight: 600;
-    white-space: nowrap;
-  }
-
-  .ui-table td {
-    height: 52px;
-    padding: 8px 14px;
-    border-top: 1px solid var(--ln);
-    vertical-align: middle;
-  }
 
   .ui-empty {
     display: flex;
@@ -783,8 +854,16 @@
 
   html:not(.dark) .ui-band::before { background-size: 100% 260%; }
 
-  [data-nav='history'] { --room: #2380e8; }
-  [data-nav^='admin_'] { --room: #d63a7c; }
+  [data-nav='history'] { --room: #2380e8; --room-dim: 0.22; }
+  [data-nav^='admin_'] { --room: #d63a7c; --room-dim: 0.22; }
+
+  /* Blue and pink are too light on their own for the white sentence under the title (4.5:1). */
+  .ui-band::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: rgba(10, 4, 20, var(--room-dim, 0));
+  }
 
   .ui-page-title {
     display: flex;
@@ -985,14 +1064,6 @@
     .ui-side a { flex: none; height: 44px; }
 
     .ui-toasts { right: 12px; bottom: calc(var(--bar-h) + 12px); width: calc(100vw - 24px); }
-
-    .ui-table thead { display: none; }
-    .ui-table,
-    .ui-table tbody,
-    .ui-table tr,
-    .ui-table td { display: block; }
-    .ui-table tr { padding: 10px 14px; border-top: 1px solid var(--ln); }
-    .ui-table td { height: auto; padding: 2px 0; border: 0; }
   }
 
   @media (max-width: 380px) {
@@ -1011,6 +1082,8 @@
   @media (prefers-reduced-motion: reduce) {
     .ui-btn,
     .ui-dialog,
+    .ui-dialog::backdrop,
+    .ui-dialog[open]::backdrop,
     .ui-nav a,
     .ui-switch::before,
     .ui-switch::after { transition: none; }

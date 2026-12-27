@@ -173,6 +173,7 @@
   }
 
   .conn-service:hover { background: var(--hov); }
+  .conn-service > span:last-child { min-width: 0; overflow-wrap: anywhere; }
 
   .conn-help { margin: 8px 0 0; font-size: 13px; }
   .conn-safe { display: flex; align-items: center; gap: 8px; margin: 14px 0 0; }

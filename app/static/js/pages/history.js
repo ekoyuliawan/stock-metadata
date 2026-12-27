@@ -92,7 +92,7 @@ window.historyApp = function historyApp() {
 
     batchName(batch) {
       if (batch.first_item_name) return batch.first_item_name;
-      return batch.input_mode === 'text' ? 'Text Concept' : 'Untitled Batch';
+      return batch.input_mode === 'text' ? 'Text Concept' : 'Untitled batch';
     },
     moreLabel(batch) {
       return batch.total_items > 1 ? `and ${batch.total_items - 1} more` : '';
@@ -176,7 +176,7 @@ window.historyApp = function historyApp() {
         this.detail = detail;
         this.selectedId = detail.items[0]?.id || '';
       } catch (e) {
-        if (request === this._request) this.detailError = e.message || 'The Batch did not load.';
+        if (request === this._request) this.detailError = e.message || 'The batch did not load.';
       } finally {
         if (request === this._request) this.detailLoading = false;
       }
