@@ -1,6 +1,14 @@
 # Third-party notices
 
-Every skill folder beside this file is an unmodified copy from [mattpocock/skills](https://github.com/mattpocock/skills), commit `4cf254eb8ad1036500595515332f8b3030c25cce`, distributed under the license below. `pr/CREDITS.md` carries that skill's own credits.
+`alur-kerja` belongs to this project. The design skills below are unmodified copies from their own sources; each folder carries its upstream `LICENSE`.
+
+| Folder | Source | Version | License |
+| --- | --- | --- | --- |
+| `impeccable` (and `.claude/agents/impeccable-*.md`) | [pbakaus/impeccable](https://github.com/pbakaus/impeccable) | tag `skill-v4.13.20` | Apache-2.0, see also `impeccable/NOTICE.md` |
+| `ui-ux-pro-max` | [nextlevelbuilder/ui-ux-pro-max-skill](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) | commit `33026f90ac8b5f9953d8e4c8c33c7c695b072d1e` | MIT |
+| `break-ui` | [emilkowalski/skills](https://github.com/emilkowalski/skills) | commit `82d613b20ae1ef6e8c1951232d8f8edabf784f95` | MIT |
+
+Every other skill folder beside this file is an unmodified copy from [mattpocock/skills](https://github.com/mattpocock/skills), commit `4cf254eb8ad1036500595515332f8b3030c25cce`, distributed under the license below. `pr/CREDITS.md` carries that skill's own credits.
 
 ## MIT License
 
