@@ -1,0 +1,34 @@
+{# The parts the sign-in forms share. #}
+{% from "components/_icons.html" import icon %}
+
+{# A refusal, above the button. The controller moves the focus here. #}
+{% macro form_error() %}
+<div x-ref="error" x-show="error" x-cloak class="ui-notice ui-notice-error" role="alert" tabindex="-1">
+  {{ icon('warning-circle') }}<span x-text="error"></span>
+</div>
+{% endmacro %}
+
+{# A password with a button that shows it. `x-model="password"` on the form's component. #}
+{% macro password(id, label, autocomplete, placeholder, minlength=None) %}
+<div class="ui-field" x-data="{ revealed: false }">
+  <label for="{{ id }}">{{ label }}</label>
+  <div class="auth-secret">
+    <input id="{{ id }}" type="password" :type="revealed ? 'text' : 'password'" x-model="password" required
+           {% if minlength %}minlength="{{ minlength }}" aria-describedby="{{ id }}-hint"{% endif %}
+           autocomplete="{{ autocomplete }}" placeholder="{{ placeholder }}" />
+    <button type="button" class="ui-btn ui-btn-ghost ui-btn-sm ui-btn-icon" @click="revealed = !revealed"
+            :aria-label="revealed ? 'Hide password' : 'Show password'" aria-label="Show password">
+      <span x-show="!revealed">{{ icon('eye', 17) }}</span>
+      <span x-show="revealed" x-cloak>{{ icon('eye-slash', 17) }}</span>
+    </button>
+  </div>
+  {% if minlength %}<small id="{{ id }}-hint" class="auth-hint">At least {{ minlength }} characters.</small>{% endif %}
+</div>
+{% endmacro %}
+
+{% macro submit(label, busy_label) %}
+<button type="submit" :disabled="loading" :aria-busy="loading" class="ui-btn ui-btn-primary auth-submit">
+  <span x-show="loading" x-cloak class="ui-spinner"></span>
+  <span x-text="loading ? '{{ busy_label }}' : '{{ label }}'">{{ label }}</span>
+</button>
+{% endmacro %}

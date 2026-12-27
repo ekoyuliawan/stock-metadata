@@ -1,0 +1,165 @@
+/* Sign in, Create an account, Forgot password and Reset password. Shared parts are in ui.css. */
+@layer components {
+  .auth {
+    display: grid;
+    grid-template-columns: minmax(420px, 34%) minmax(0, 1fr);
+    min-height: 100vh;
+    min-height: 100dvh;
+    background: var(--pan);
+  }
+
+  .auth :is(h1, h2, p, ul) { margin: 0; }
+  .auth ul { padding: 0; list-style: none; }
+
+  .auth-side {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    padding: 24px 40px 28px;
+  }
+
+  .auth-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .auth-brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+
+  .auth-form {
+    width: 100%;
+    max-width: 384px;
+    margin: auto 0;
+    padding: 28px 0;
+  }
+
+  .auth h1 {
+    font-size: 28px;
+    font-weight: 600;
+    line-height: 1.2;
+    letter-spacing: -0.025em;
+  }
+
+  .auth h1:focus { outline: none; }
+  .auth-lead { margin-top: 4px !important; color: var(--mu); font-size: 15px; }
+  .auth .ui-field { margin-top: 16px; }
+  .auth :is(.auth-lead, .auth-gets) + .ui-field { margin-top: 24px; }
+
+  .auth-gets {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 12px !important;
+  }
+
+  .auth-gets li { display: flex; align-items: center; gap: 9px; }
+
+  .auth-secret { position: relative; }
+  .auth-secret input { padding-right: 46px !important; }
+
+  .auth-secret .ui-btn {
+    position: absolute;
+    top: 50%;
+    right: 5px;
+    translate: 0 -50%;
+    color: var(--mu);
+  }
+
+  .auth-hint { color: var(--mu); font-size: 13px; }
+
+  .auth a {
+    color: inherit;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    text-decoration-color: var(--bd);
+  }
+
+  .auth a:hover { text-decoration-color: currentColor; }
+
+  .auth-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 32px;
+    font-weight: 600;
+  }
+
+  .auth-aside { display: flex; justify-content: flex-end; margin-top: 6px !important; }
+  .auth-check { display: flex; justify-content: center; margin-top: 14px; }
+  .auth-agree { margin-top: 14px !important; color: var(--mu); font-size: 13px; }
+  .auth .ui-notice { margin-top: 16px; overflow-wrap: anywhere; }
+  .auth .auth-submit { width: 100%; height: 44px; margin-top: 18px; font-size: 15px; }
+  .auth-switch { margin-top: 16px !important; }
+  .auth-badge { width: 40px; height: 40px; margin-bottom: 14px; border-radius: 9px; }
+  .auth-foot { color: var(--mu); font-size: 13px; }
+
+  .auth-wall {
+    position: relative;
+    overflow: hidden;
+    background: var(--wall);
+    color: var(--wall-tx);
+  }
+
+  .auth-wall > img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: 22% 50%;
+  }
+
+  .auth-wall::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(transparent 52%, var(--wall-shade));
+  }
+
+  .auth-caption {
+    position: absolute;
+    z-index: 1;
+    right: 40px;
+    bottom: 34px;
+    left: 40px;
+  }
+
+  .auth-caption h2 {
+    font-size: 26px;
+    font-weight: 600;
+    line-height: 1.22;
+    letter-spacing: -0.02em;
+  }
+
+  .auth-caption ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 22px;
+    margin-top: 14px;
+    font-weight: 600;
+  }
+
+  .auth-caption li { display: flex; align-items: center; gap: 8px; }
+
+  @media (max-width: 900px) {
+    .auth { display: flex; flex-direction: column; }
+    .auth-wall { order: -1; flex: none; height: 240px; }
+    .auth-caption { right: 20px; bottom: 16px; left: 20px; }
+    .auth-caption h2 { font-size: 21px; }
+    .auth-caption ul { display: none; }
+    .auth-side { padding: 18px 20px calc(28px + env(safe-area-inset-bottom, 0px)); }
+    .auth-form { max-width: none; margin: 0; padding: 22px 0 8px; }
+    .auth-link { min-height: 44px; }
+    /* A link inside a sentence: padding widens its target without moving the lines. */
+    :is(.auth-foot, .auth-agree) a { padding: 13px 0; }
+    .auth-secret .ui-btn { right: 2px; }
+    .auth .auth-submit { height: 50px; font-size: 16px; }
+  }
+}

@@ -1,3 +1,12 @@
 {% extends "legal/base.html" %}
 {% set page_title = "Terms of Service" %}
+{% set sections = [
+  ("what-the-service-does", "What the service does"),
+  ("your-content", "Your content"),
+  ("your-account-and-your-api-keys", "Your account and your API keys"),
+  ("credits-and-the-trial", "Credits and the trial"),
+  ("acceptable-use", "Acceptable use"),
+  ("availability-and-changes", "Availability and changes"),
+  ("law-and-contact", "Law and contact"),
+] %}
 {% block legal_text %}{% include "legal/_terms.html" %}{% endblock %}
