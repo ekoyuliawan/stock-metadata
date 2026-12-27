@@ -1,0 +1,143 @@
+{#- "Add connection" in three steps: service, key, models. The page mixes `createConnectionDialog()` from
+    static/js/pages/connections.js into its Alpine component. Styles: static/css/pages/connections.css. -#}
+{% from "components/_icons.html" import icon %}
+
+{#- A service's logo chosen in the browser, or the first letter of its name. -#}
+{% macro live_logo(slug, name, size=28) -%}
+<span class="ui-logo ui-logo-{{ size }}" aria-hidden="true">
+  <template x-if="window.Metadata.serviceLogo({{ slug }})"><img :src="window.Metadata.serviceLogo({{ slug }})" alt=""></template>
+  <span x-show="!window.Metadata.serviceLogo({{ slug }})" x-text="{{ slug }} === 'custom' ? '+' : String({{ name }} || '').slice(0, 1).toUpperCase()"></span>
+</span>
+{%- endmacro %}
+
+{% macro tier_icon(tier) -%}
+<span class="ui-blue" x-show="{{ tier }} === 'lite'">{{ icon('paper-plane-tilt', 16) }}</span>
+<span class="ui-amber" x-show="{{ tier }} === 'flash'">{{ icon('lightning', 16) }}</span>
+<span class="ui-pink" x-show="{{ tier }} === 'pro'">{{ icon('sketch-logo', 16) }}</span>
+{%- endmacro %}
+
+{% macro connection_dialog() %}
+<dialog x-ref="connectionDialog" class="ui-dialog conn-dialog" closedby="any" aria-labelledby="conn-dialog-title" @close="onWizardClosed()">
+  <div class="ui-dialog-body">
+    <div class="conn-step">
+      <span class="ui-muted ui-num" x-text="`Step ${wizard.step} of 3`"></span>
+      <button type="button" class="ui-btn ui-btn-ghost ui-btn-sm ui-btn-icon" @click="closeWizard()" aria-label="Close">{{ icon('x', 17) }}</button>
+    </div>
+    <h2 id="conn-dialog-title" class="conn-dialog-title" tabindex="-1" x-text="wizardTitle()"></h2>
+
+    <template x-if="wizard.step === 1">
+      <div>
+        <template x-for="group in serviceGroups()" :key="group.title">
+          <div class="conn-services">
+            <p class="ui-muted" x-text="group.title"></p>
+            <div>
+              <template x-for="s in group.items" :key="s.slug">
+                <button type="button" class="conn-service" @click="pickService(s.slug)">
+                  {{ live_logo('s.slug', 's.name') }}
+                  <span class="ui-ellipsis" x-text="s.name"></span>
+                </button>
+              </template>
+            </div>
+          </div>
+        </template>
+      </div>
+    </template>
+
+    <template x-if="wizard.step === 2">
+      <form @submit.prevent="findModels()">
+        <label class="ui-field conn-gap" x-show="needsName()">
+          <span>Name</span>
+          <input type="text" x-model="wizard.name" maxlength="80" :required="needsName()" :readonly="finding()" placeholder="What to call it">
+        </label>
+        <label class="ui-field conn-gap" x-show="needsAddress()">
+          <span>Address</span>
+          <input type="url" x-model="wizard.address" maxlength="500" :required="needsAddress()" :readonly="finding()" placeholder="https://">
+        </label>
+        <p class="ui-muted conn-help" x-show="addressHint() || keyNote()" x-text="addressHint() || keyNote()"></p>
+        <label class="ui-field conn-gap" x-show="!keySaved()">
+          <span>API key</span>
+          <input type="password" x-model="wizard.key" autocomplete="off" maxlength="500" spellcheck="false"
+                 :readonly="finding()" :placeholder="keyPlaceholder(wizard.slug)">
+        </label>
+        <p class="conn-safe" x-show="keySaved()"><span class="ui-green">{{ icon('check-circle', 20) }}</span>Your key is saved.</p>
+        <label class="ui-field conn-gap" x-show="wizard.mode === 'key'">
+          <span>Label (optional)</span>
+          <input type="text" x-model="wizard.keyLabel" maxlength="80" autocomplete="off" :readonly="finding()" placeholder="For example Second account">
+        </label>
+        <p class="ui-muted conn-safe"><span class="ui-green">{{ icon('shield-check', 20) }}</span>Stored encrypted and never shown again.</p>
+        <div class="ui-notice ui-notice-error conn-gap" role="alert" x-show="wizard.error">
+          {{ icon('x-circle') }}
+          <span class="conn-wrap" x-text="wizard.error"></span>
+        </div>
+        <button type="button" class="ui-btn ui-btn-ghost ui-btn-sm conn-gap" x-show="wizard.byHandOffer" @click="continueByHand()">
+          Keep the key and type a model ID
+        </button>
+        <div class="ui-dialog-actions">
+          <button type="button" class="ui-btn" x-show="canGoBack()" :disabled="finding() || saving()" @click="back()">Back</button>
+          <button type="button" class="ui-btn" x-show="!canGoBack()" @click="closeWizard()">Cancel</button>
+          <button type="submit" class="ui-btn ui-btn-primary" :disabled="!canFind()" :aria-busy="finding()">
+            <span class="ui-spinner" x-show="finding()"></span>
+            <span x-text="finding() ? 'Checking the key…' : keyAction()"></span>
+          </button>
+        </div>
+      </form>
+    </template>
+
+    <template x-if="wizard.step === 3">
+      <div>
+        <p class="ui-muted conn-lead">Switch on the ones you want to see in Metadata Studio.</p>
+        <p class="conn-loading ui-muted" role="status" x-show="wizard.loading"><span class="ui-spinner"></span>Looking for models…</p>
+        <div class="ui-notice ui-notice-warn conn-gap" role="status" x-show="wizard.notice">
+          {{ icon('warning-circle') }}
+          <span class="conn-wrap" x-text="wizard.notice"></span>
+        </div>
+        <label class="ui-field conn-gap" x-show="wizard.found.length > 8">
+          <span class="ui-sr-only">Search models</span>
+          <input type="search" x-model="wizard.search" placeholder="Search models" autocomplete="off">
+        </label>
+        <ul class="conn-found" x-show="wizard.found.length">
+          <template x-for="row in shownModels()" :key="row.id">
+            <li>
+              <div class="conn-found-row">
+                {{ live_logo('wizard.slug', 'serviceName(wizard.slug)') }}
+                <strong class="ui-ellipsis" :title="row.id" x-text="row.label"></strong>
+                <span class="ui-muted conn-added" x-show="row.added">Added</span>
+                <span class="conn-pick">
+                  {{ tier_icon('row.tier') }}
+                  <select x-model="row.tier" :disabled="row.added" :aria-label="'Tier of ' + row.label">
+                    <option value="lite">Lite</option><option value="flash">Flash</option><option value="pro">Pro</option>
+                  </select>
+                </span>
+                <input type="checkbox" role="switch" class="ui-switch" :aria-label="row.label" :disabled="row.added || saving()"
+                       :checked="row.added || row.on" @change="row.on = $event.target.checked">
+              </div>
+              <p class="conn-row-error" role="alert" x-show="row.error" x-text="row.error"></p>
+            </li>
+          </template>
+        </ul>
+        <p class="ui-muted conn-lead" x-show="!wizard.loading && wizard.found.length && !shownModels().length">No model matches that.</p>
+        <p class="ui-muted conn-lead" x-show="!wizard.loading && !wizard.found.length">No models found. Type the model ID from your service.</p>
+        <button type="button" class="ui-btn ui-btn-ghost ui-btn-sm conn-gap" x-show="!wizard.loading && !wizard.handOpen" @click="wizard.handOpen = true">
+          {{ icon('plus', 14) }}Add a model by ID
+        </button>
+        <form class="conn-hand conn-gap" x-show="!wizard.loading && wizard.handOpen" @submit.prevent="addByHand()">
+          <label class="ui-field">
+            <span>Model ID</span>
+            <input type="text" x-model="wizard.handId" maxlength="120" autocomplete="off" spellcheck="false" placeholder="For example gemini-4-hydrogen">
+          </label>
+          <button type="submit" class="ui-btn" :disabled="!wizard.handId.trim()">Add to list</button>
+        </form>
+        <p class="conn-row-error" role="alert" x-show="wizard.handError" x-text="wizard.handError"></p>
+        <div class="ui-dialog-actions">
+          <button type="button" class="ui-btn" x-show="canGoBack()" :disabled="finding() || saving()" @click="back()">Back</button>
+          <button type="button" class="ui-btn" x-show="!canGoBack()" @click="closeWizard()">Cancel</button>
+          <button type="button" class="ui-btn ui-btn-primary" :disabled="!addCount() || saving()" :aria-busy="saving()" @click="addSelected()">
+            <span class="ui-spinner" x-show="saving()"></span>
+            <span x-text="addLabel()"></span>
+          </button>
+        </div>
+      </div>
+    </template>
+  </div>
+</dialog>
+{% endmacro %}
