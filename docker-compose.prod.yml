@@ -55,7 +55,7 @@ services:
       postgres:
         condition: service_healthy
 
-    # Not `app`: on a shared Docker network, another project's `app` would answer to the same name.
+  # Not `app`: on a shared Docker network, another project's `app` would answer to the same name.
   stock-metadata-web:
     # Includes the Transit tmpfs (up to 256 MB), counted against the container that writes the files.
     mem_limit: 768m
