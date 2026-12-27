@@ -146,10 +146,11 @@ async def connections_page(
     request: Request,
     session: DbSession,
     user: OptionalUser,
+    container: ContainerDep,
 ) -> Any:
     if user is None:
         return _login_redirect()
-    ctx = await web_context_service.connections_ctx(request, session, user)
+    ctx = await web_context_service.connections_ctx(request, session, user, container.settings)
     return templates.TemplateResponse(request, "workspace/connections.html", ctx)
 
 

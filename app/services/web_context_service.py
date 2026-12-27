@@ -158,9 +158,12 @@ async def history_ctx(
     return ctx
 
 
-async def connections_ctx(request: Request, session: AsyncSession, user: User) -> dict[str, Any]:
+async def connections_ctx(
+    request: Request, session: AsyncSession, user: User, settings: Settings
+) -> dict[str, Any]:
     ctx = await base_ctx(request, session, user, "connections")
     ctx.update(await ScopedCatalog(session, ByokUserScope(user.id)).boot_context(include_default_proxy=True))
+    ctx["boot_data"]["allow_private_urls"] = settings.allow_private_byok_urls
     return ctx
 
 
