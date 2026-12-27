@@ -36,12 +36,6 @@ jobs:
         env:
           UV_PYTHON_DOWNLOADS: never
 
-      - name: TEMPORARY design skill smoke test on Linux
-        run: |
-          .claude/skills/impeccable/scripts/impeccable context | head -20
-          .claude/skills/impeccable/scripts/impeccable engine-probe
-          cd .claude/skills/ui-ux-pro-max && python3 scripts/search.py "saas dashboard" --design-system | head -12
-
       - name: Lint, typecheck, JS tests and pytest
         run: .venv/bin/python scripts/check.py --full
 
