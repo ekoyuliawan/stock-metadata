@@ -7,16 +7,27 @@
     python scripts/check.py postgres [args]      temporary PostgreSQL 18: migration round trip, then pytest args
     python scripts/check.py redis [args]         temporary Redis 8, then pytest args
     python scripts/check.py server               start the Production Mode stack and process one Batch in it
+    python scripts/check.py shots PATH... [--worst] [--out DIR]
+                                                 screenshots of those pages in Local Mode with demo data
 
 Add --full before the command to see untrimmed output.
 """
 
 import argparse
+import io
+import json
 import os
+import re
+import secrets
 import shutil
+import socket
 import subprocess
 import sys
+import tarfile
+import tempfile
 import time
+import urllib.error
+import urllib.request
 import uuid
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -163,12 +174,159 @@ def postgres(args: Sequence[str], *, full: bool) -> bool:
         return not args or run("pytest on PostgreSQL", pytest_command(args), full=full, env=env)
 
 
+def alpine_copy(work: Path) -> dict[str, str] | None:
+    """The Alpine file the pages load from a CDN that cloud threads refuse, taken from npm instead."""
+    base = (ROOT / "app" / "templates" / "base.html").read_text(encoding="utf-8")
+    match = re.search(r"https://cdn\.jsdelivr\.net/npm/alpinejs@([\d.]+)/dist/cdn\.min\.js", base)
+    if match is None:
+        return None
+    tarball = f"https://registry.npmjs.org/alpinejs/-/alpinejs-{match[1]}.tgz"
+    with urllib.request.urlopen(tarball, timeout=30) as response:
+        archive = io.BytesIO(response.read())
+    with tarfile.open(fileobj=archive) as tar:
+        member = tar.extractfile("package/dist/cdn.min.js")
+        assert member is not None
+        target = work / "alpine.min.js"
+        target.write_bytes(member.read())
+    return {"url": match[0], "file": str(target)}
+
+
+def app_environment(work: Path, password: str) -> dict[str, str]:
+    """Settings for a throwaway Local Mode server. It runs in `work`, so no `.env` is read."""
+    return {
+        **os.environ,
+        "PYTHONPATH": str(ROOT),
+        "APP_ENV": "development",
+        "DATABASE_URL": f"sqlite+aiosqlite:///{(work / 'shots.db').as_posix()}",
+        "TASK_QUEUE_BACKEND": "inprocess",
+        "STORAGE_BACKEND": "local",
+        "TRANSIT_STORAGE_DIR": str(work / "transit"),
+        "SECRET_KEY": secrets.token_hex(32),
+        "ENCRYPTION_KEY": secrets.token_hex(32),
+        "BOOTSTRAP_ADMIN_EMAIL": "admin@example.com",
+        "BOOTSTRAP_ADMIN_USERNAME": "admin",
+        "BOOTSTRAP_ADMIN_PASSWORD": password,
+        "COOKIE_SECURE": "false",
+        "SMTP_HOST": "",
+        "CORS_ORIGINS": "",
+        "LOG_LEVEL": "WARNING",
+        # The demo data is the seed; seeding again would put back the Providers it removed.
+        "SEED_ON_STARTUP": "false",
+    }
+
+
+def free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def answers(url: str, server: subprocess.Popen[bytes]) -> bool:
+    direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and server.poll() is None:
+        try:
+            with direct.open(url, timeout=2):
+                return True
+        except (urllib.error.URLError, OSError):
+            time.sleep(0.2)
+    return False
+
+
+def capture(node: str, work: Path, out: Path, paths: Sequence[str], *, worst: bool) -> bool:
+    password = secrets.token_urlsafe(18)
+    env = app_environment(work, password)
+    seed = subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "demo_data.py"), *(["--worst"] if worst else [])],
+        cwd=work,
+        env=env,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if seed.returncode != 0:
+        print(seed.stdout + seed.stderr)
+        print("FAIL shots: the demo data could not be written")
+        return False
+    accounts = json.loads(seed.stdout.strip().splitlines()[-1])
+    try:
+        alpine = alpine_copy(work)
+    except (OSError, KeyError, tarfile.TarError) as exc:
+        print(f"FAIL shots: Alpine could not be downloaded from registry.npmjs.org ({exc})")
+        return False
+
+    port = free_port()
+    base_url = f"http://127.0.0.1:{port}"
+    config = work / "shots.json"
+    config.write_text(
+        json.dumps(
+            {
+                **accounts,
+                "password": password,
+                "baseUrl": base_url,
+                "outDir": str(out),
+                "paths": list(paths),
+                "alpine": alpine,
+            }
+        ),
+        encoding="utf-8",
+    )
+    log_path = work / "server.log"
+    command = python_module("uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port))
+    command += ["--log-level", "warning"]
+    with log_path.open("wb") as log:
+        server = subprocess.Popen(command, cwd=work, env=env, stdout=log, stderr=subprocess.STDOUT)
+        try:
+            passed = answers(f"{base_url}/healthz", server)
+            if passed:
+                script = str(ROOT / "scripts" / "shots.cjs")
+                passed = subprocess.run([node, script, str(config)], cwd=ROOT, check=False).returncode == 0
+            else:
+                print("FAIL shots: the app did not start")
+        finally:
+            server.terminate()
+            try:
+                server.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait()
+    server_output = log_path.read_text(encoding="utf-8", errors="replace").strip()
+    if not passed and server_output:
+        print("\n".join(server_output.splitlines()[-TAIL_LINES:]))
+    return passed
+
+
+def shots(args: Sequence[str]) -> bool:
+    parser = argparse.ArgumentParser(prog="check.py shots")
+    parser.add_argument("paths", nargs="+", help="pages to capture, e.g. / /history /admin/users")
+    parser.add_argument("--worst", action="store_true", help="fill the app with worst-case data")
+    parser.add_argument("--out", type=Path, help="folder for the images (default: a new temporary one)")
+    options = parser.parse_args(args)
+    for path in options.paths:
+        if not path.startswith("/"):
+            parser.error(f"a path starts with /: {path}")
+    node = shutil.which("node")
+    if node is None or subprocess.run(
+        [node, "-e", "require.resolve('playwright')"], cwd=ROOT, capture_output=True, check=False
+    ).returncode != 0:
+        print("FAIL shots: Playwright for Node is not installed (cloud threads have it)")
+        return False
+    started = time.monotonic()
+    out: Path = options.out.resolve() if options.out else Path(tempfile.mkdtemp(prefix="stockmeta-shots-"))
+    out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="stockmeta-app-", ignore_cleanup_errors=True) as work:
+        passed = capture(node, Path(work), out, options.paths, worst=options.worst)
+    print(f"{'PASS' if passed else 'FAIL'} shots ({time.monotonic() - started:.0f}s) | images: {out}")
+    return passed
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--full", action="store_true", help="print untrimmed output")
-    commands = ["all", "fast", "test", "repeat", "postgres", "redis", "server"]
+    commands = ["all", "fast", "test", "repeat", "postgres", "redis", "server", "shots"]
     parser.add_argument("command", nargs="?", default="all", choices=commands)
-    parser.add_argument("args", nargs=argparse.REMAINDER, help="passed to pytest (repeat: N first)")
+    parser.add_argument("args", nargs=argparse.REMAINDER, help="passed to pytest, or to shots; repeat: N first")
     options = parser.parse_args()
     args: list[str] = options.args
 
@@ -189,6 +347,8 @@ def main() -> int:
             if args:
                 parser.error("server takes no arguments")
             passed = check_server(full=options.full)
+        case "shots":
+            passed = shots(args)
         case "redis":
             passed = redis(args, full=options.full)
         case _:
