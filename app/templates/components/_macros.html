@@ -1,12 +1,4 @@
-{# Shared reusable UI macros (Auth header, Revealable password/secret field, Toggle switch) #}
-
-{% macro auth_header(title, subtitle) %}
-<div class="mb-7 text-center">
-  <img src="/static/img/mark.svg" width="44" height="44" alt="" class="mx-auto mb-4" />
-  <h1 class="ds-page-title">{{ title }}</h1>
-  <p class="text-sm ds-muted mt-1.5">{{ subtitle }}</p>
-</div>
-{% endmacro %}
+{# Shared reusable UI macros (Revealable password/secret field, Toggle switch) #}
 
 {% macro password_field(id, label, model_expr, placeholder='', required=False, autocomplete='', minlength=None, extra_link_href='', extra_link_text='', input_class='ds-input', placeholder_expr='', label_attr_for='') %}
 <div class="ds-field" x-data="{ revealed: false }">

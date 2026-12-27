@@ -1,0 +1,36 @@
+{# The layout of the sign-in pages: the form on the left, the gallery on the right (on top on a phone).
+   A page fills `form`, and `foot` for the line under it. #}
+{% extends "base.html" %}
+{% from "components/_icons.html" import icon %}
+{% block page_css %}<link rel="stylesheet" href="/static/css/pages/auth.css?v={{ ASSET_VERSION }}" />{% endblock %}
+{% block auth_content %}
+<div class="auth">
+  <div class="auth-side">
+    <div class="auth-top">
+      <span class="auth-brand"><img src="/static/img/mark.svg" width="28" height="28" alt="" />AIdoforyou Stock Metadata</span>
+      {% include "components/_theme_button.html" %}
+    </div>
+    <div class="auth-form">{% block form %}{% endblock %}</div>
+    <p class="auth-foot">{% block foot %}{% endblock %}</p>
+  </div>
+  <div class="auth-wall">
+    <img src="/static/img/gallery-violet.webp" alt="" />
+    <div class="auth-caption">
+      <h2>From photo to upload-ready metadata.</h2>
+      <ul>
+        {% for tile, name, fact in [
+          ('orange', 'text-t', 'Titles'),
+          ('pink', 'tag', 'Up to 49 keywords'),
+          ('blue', 'squares-four', 'Categories'),
+          ('green', 'download-simple', 'CSV for Adobe Stock, Shutterstock, Freepik'),
+        ] %}
+        <li><span class="ui-tile ui-tile-{{ tile }}">{{ icon(name, 15) }}</span>{{ fact }}</li>
+        {% endfor %}
+      </ul>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="/static/js/pages/auth.js?v={{ ASSET_VERSION }}"></script>
+{% endblock %}

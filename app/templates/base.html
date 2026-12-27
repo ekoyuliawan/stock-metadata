@@ -82,11 +82,7 @@
       <span class="ui-amber">{{ icon('coins', 20) }}</span>
       <span><span id="header-credit-balance">{{ user.credit_balance }}</span> <span id="header-credit-unit">{{ 'credit' if user.credit_balance == 1 else 'credits' }}</span></span>
     </a>
-    <button type="button" @click="toggleTheme()" class="ui-btn ui-btn-ghost ui-btn-icon"
-            :title="isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'" aria-label="Switch light or dark">
-      <span x-show="isDark">{{ icon('sun', 19) }}</span>
-      <span x-show="!isDark" x-cloak>{{ icon('moon', 19) }}</span>
-    </button>
+    {% include "components/_theme_button.html" %}
     <div class="ui-account" @keydown="onAccountKeydown($event)" @click.outside="closeAccountMenu()">
       <button type="button" x-ref="accountButton" class="ui-avatar" @click="toggleAccountMenu()"
               aria-haspopup="menu" aria-controls="ui-account-menu" :aria-expanded="accountMenuOpen"
@@ -163,16 +159,12 @@
     </div>
   </dialog>
   {% else %}
-  <div class="ui-corner">
-    <button type="button" @click="toggleTheme()" class="ui-btn ui-btn-ghost ui-btn-icon"
-            :title="isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'" aria-label="Switch light or dark">
-      <span x-show="isDark">{{ icon('sun', 19) }}</span>
-      <span x-show="!isDark" x-cloak>{{ icon('moon', 19) }}</span>
-    </button>
-  </div>
-  <main id="main-content" class="min-h-screen flex items-center justify-center p-5">
+  {# Signed out there is no header: the sign-in and legal pages bring their own theme button. #}
+  {% block signed_out %}
+  <main id="main-content">
     {% block auth_content %}{% endblock %}
   </main>
+  {% endblock %}
   {% endif %}
 
   <script id="metadata-shell-boot" type="application/json">{{ {'is_admin': (true if (user and user.role == 'admin') else false), 'ui_labels': UI_LABELS}|tojson }}</script>
