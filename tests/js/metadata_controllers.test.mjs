@@ -49,6 +49,8 @@ function createWorkspaceHarness({ boot = {}, apiFetchImpl = null } = {}) {
   const toasts = [];
   const startedTrackIds = [];
   const headerEl = { textContent: '' };
+  const listeners = {};
+  const objectUrls = { created: [], revoked: [] };
 
   class StubEventSource {
     constructor(url) {
@@ -68,13 +70,21 @@ function createWorkspaceHarness({ boot = {}, apiFetchImpl = null } = {}) {
   }
 
   const windowObj = {
-    addEventListener() {},
+    addEventListener(type, fn) {
+      listeners[type] = fn;
+    },
     EventSource: StubEventSource,
     Metadata: {
       readJsonScript() {
         return boot;
       },
       WakeLockGuard: StubWakeLockGuard,
+      async prepareMediaForUpload(file) {
+        return { blob: { preparedFrom: file.name }, mime: 'image/jpeg' };
+      },
+      formatMetadataBundle(item) {
+        return `Title: ${item.title}`;
+      },
       createCopyTracker() {
         return { copiedKey: '', copyField() {} };
       },
@@ -100,6 +110,21 @@ function createWorkspaceHarness({ boot = {}, apiFetchImpl = null } = {}) {
 
   const sandbox = {
     window: windowObj,
+    document: {
+      querySelector() {
+        return null;
+      },
+    },
+    URL: {
+      createObjectURL(blob) {
+        const url = `blob:${blob.preparedFrom ? `prepared-${blob.preparedFrom}` : blob.name}`;
+        objectUrls.created.push(url);
+        return url;
+      },
+      revokeObjectURL(url) {
+        objectUrls.revoked.push(url);
+      },
+    },
     sessionStorage: {
       getItem() {
         return '';
@@ -130,6 +155,8 @@ function createWorkspaceHarness({ boot = {}, apiFetchImpl = null } = {}) {
     toasts,
     startedTrackIds,
     headerEl,
+    listeners,
+    objectUrls,
     getWakeCounts: () => ({ wakeStarts, wakeStops }),
   };
 }
@@ -670,4 +697,345 @@ test('a canceled Batch says so only when it is finished', async () => {
 
   assert.equal(app.cancelingBatch, false);
   assert.deepEqual(toasts.map((t) => t.message), ['Batch canceled']);
+});
+
+/* The gallery screen (issue #94). Values come back from another realm, so compare plain copies. */
+const plain = (value) => JSON.parse(JSON.stringify(value));
+
+function fakeFile(name, type, size = 2_000_000) {
+  return { name, type, size, slice: () => ({ name }) };
+}
+
+const threeFiles = () => [
+  fakeFile('dahlia.jpg', 'image/jpeg', 19_084_083),
+  fakeFile('icons.svg', '', 40_000),
+  fakeFile('waves.mp4', 'video/mp4', 9_000_000),
+];
+
+function item(id, name, status = 'pending', extra = {}) {
+  return { id, original_filename: name, status, error_message: '', title: '', keywords: '', ...extra };
+}
+
+function mediaBatch(id, status, items, extra = {}) {
+  const count = (s) => items.filter((it) => it.status === s).length;
+  return {
+    id, input_mode: 'media', status, model_row_id: 'm-vision', total_items: items.length,
+    completed_items: count('completed'), failed_items: count('failed'), canceled_items: count('canceled'),
+    retryable_items: count('failed'), regenerable_items: count('failed'), can_regenerate: false,
+    regen_count: 0, max_regenerations: 3, items, ...extra,
+  };
+}
+
+/* Submits the three files from the page and returns the harness with the running Batch. */
+async function submitThree() {
+  let batch = null;
+  const harness = createWorkspaceHarness({
+    boot: { models: [vision], userCredits: 20 },
+    apiFetchImpl(url, opts) {
+      if (url === '/api/v1/assets') return { id: `a-${opts.headers['X-Original-Filename']}` };
+      if (url === '/api/v1/batches') {
+        batch = mediaBatch('b-own', 'pending', [
+          item('i-1', 'dahlia.jpg'), item('i-2', 'icons.svg'), item('i-3', 'waves.mp4'),
+        ]);
+        return batch;
+      }
+      return { credit_balance: 14 };
+    },
+  });
+  await harness.app.init();
+  harness.app.addFiles(threeFiles());
+  await harness.app.startGeneration();
+  return harness;
+}
+
+test('photos() lists the staged files with a preview where the browser can show one', async () => {
+  const { app } = createWorkspaceHarness();
+  app.addFiles(threeFiles());
+
+  const photos = plain(app.photos());
+  assert.deepEqual(
+    photos.map(({ name, size, ext, preview, kind, item: it, state }) => ({ name, size, ext, preview, kind, it, state })),
+    [
+      { name: 'dahlia.jpg', size: 19_084_083, ext: 'JPG', preview: 'blob:dahlia.jpg', kind: 'photo', it: null, state: 'staged' },
+      { name: 'icons.svg', size: 40_000, ext: 'SVG', preview: 'blob:icons.svg', kind: 'vector', it: null, state: 'staged' },
+      { name: 'waves.mp4', size: 9_000_000, ext: 'MP4', preview: '', kind: 'video', it: null, state: 'staged' },
+    ],
+  );
+  assert.equal(new Set(photos.map((p) => p.key)).size, 3);
+});
+
+test('photos() of a Batch submitted from this page keeps the files, and a video gets its storyboard', async () => {
+  const { app } = await submitThree();
+
+  app.activeBatch.items[0].status = 'completed';
+  app.activeBatch.items[1].status = 'processing';
+  app.activeBatch.items[2].status = 'processing';
+  app.activeBatch.items[2].waiting = true;
+  const photos = plain(app.photos());
+
+  assert.deepEqual(photos.map((p) => p.state), ['ready', 'running', 'waiting']);
+  assert.deepEqual(photos.map((p) => p.preview), ['blob:dahlia.jpg', 'blob:icons.svg', 'blob:prepared-waves.mp4']);
+  assert.deepEqual(photos.map((p) => p.size), [19_084_083, 40_000, 9_000_000]);
+  assert.deepEqual(photos.map((p) => p.key), ['i-1', 'i-2', 'i-3']);
+});
+
+test('photos() of a resumed Batch has no previews and no sizes', () => {
+  const { app } = createWorkspaceHarness();
+  app.addFiles(threeFiles());
+  app.batchSession.adopt(mediaBatch('b-old', 'partial_failure', [
+    item('i-1', 'tower.png', 'completed'), item('i-2', 'loop.webm', 'failed'), item('i-3', 'x.jpg', 'canceled'),
+  ]));
+
+  const photos = plain(app.photos());
+
+  assert.deepEqual(photos.map((p) => [p.name, p.preview, p.size, p.ext, p.kind, p.state]), [
+    ['tower.png', '', null, 'PNG', 'photo', 'ready'],
+    ['loop.webm', '', null, 'WEBM', 'video', 'failed'],
+    ['x.jpg', '', null, 'JPG', 'photo', 'canceled'],
+  ]);
+});
+
+test('photos() of a Text Concept is one card, and staging one lists no files', () => {
+  const { app } = createWorkspaceHarness();
+  app.addFiles(threeFiles());
+  app.setInputMode('text');
+  assert.deepEqual(plain(app.photos()), []);
+
+  app.batchSession.adopt({ ...mediaBatch('b-text', 'completed', [item('i-t', 'text_concept.txt', 'completed')]), input_mode: 'text' });
+
+  assert.deepEqual(plain(app.photos()).map((p) => [p.name, p.kind, p.preview, p.state]), [
+    ['Text concept', 'text', '', 'ready'],
+  ]);
+});
+
+test('the photo on show follows the Item that finished, until the Contributor picks one', async () => {
+  const { app } = await submitThree();
+  app.syncSelection();
+  assert.equal(app.selectedIndex(), 0);
+
+  app.activeBatch.items[1].status = 'completed';
+  app.syncSelection();
+  assert.equal(app.selectedIndex(), 1);
+
+  app.select(0);
+  app.activeBatch.items[2].status = 'failed';
+  app.syncSelection();
+  assert.equal(app.selectedIndex(), 0);
+
+  // The next run follows again.
+  app.batchSession.adopt(mediaBatch('b-own', 'partial_failure', [
+    item('i-1', 'dahlia.jpg', 'completed'), item('i-2', 'icons.svg', 'completed'), item('i-3', 'waves.mp4', 'failed'),
+  ]));
+  app.syncSelection();
+  app.batchSession.adopt(mediaBatch('b-own', 'pending', [
+    item('i-1', 'dahlia.jpg', 'completed'), item('i-2', 'icons.svg', 'completed'), item('i-3', 'waves.mp4'),
+  ]));
+  app.syncSelection();
+  app.batchSession.adopt(mediaBatch('b-own', 'completed', [
+    item('i-1', 'dahlia.jpg', 'completed'), item('i-2', 'icons.svg', 'completed'), item('i-3', 'waves.mp4', 'completed'),
+  ]));
+  app.syncSelection();
+  assert.equal(app.selectedIndex(), 2);
+});
+
+test('a run is announced once when it starts and once when it ends', async () => {
+  const { app } = await submitThree();
+  app.syncSelection();
+  assert.equal(app.announcement, 'Generating metadata for 3 files.');
+
+  app.activeBatch.items[0].status = 'completed';
+  app.syncSelection();
+  assert.equal(app.announcement, 'Generating metadata for 3 files.');
+
+  app.batchSession.adopt(mediaBatch('b-own', 'partial_failure', [
+    item('i-1', 'dahlia.jpg', 'completed'), item('i-2', 'icons.svg', 'completed'), item('i-3', 'waves.mp4', 'failed'),
+  ]));
+  app.syncSelection();
+  assert.equal(app.announcement, '2 of 3 ready, 1 failed');
+});
+
+test('previews are revoked on New batch and when the page goes away', async () => {
+  const own = await submitThree();
+  assert.deepEqual(own.objectUrls.revoked, []);
+  own.app.resetWorkspace();
+  assert.deepEqual(own.objectUrls.revoked, ['blob:dahlia.jpg', 'blob:icons.svg', 'blob:prepared-waves.mp4']);
+  assert.deepEqual(plain(own.app.photos()), []);
+
+  const gone = createWorkspaceHarness();
+  await gone.app.init();
+  gone.app.addFiles([fakeFile('a.jpg', 'image/jpeg')]);
+  gone.listeners.pagehide();
+  assert.deepEqual(gone.objectUrls.revoked, ['blob:a.jpg']);
+});
+
+test('the list of files cannot change while it is being uploaded', () => {
+  const { app } = createWorkspaceHarness();
+  app.addFiles([fakeFile('a.jpg', 'image/jpeg')]);
+  app.submitting = true;
+
+  app.addFiles([fakeFile('b.jpg', 'image/jpeg')]);
+  app.removeFile(0);
+  app.clearFiles();
+
+  assert.deepEqual(plain(app.photos()).map((p) => p.name), ['a.jpg']);
+});
+
+test('dropping files stages them, is ignored while a Batch runs and starts a new one after it', async () => {
+  const { app, toasts } = createWorkspaceHarness();
+  app.setInputMode('text');
+  app.dropFiles([fakeFile('a.jpg', 'image/jpeg')]);
+  assert.equal(app.inputMode, 'media');
+  assert.equal(app.files.length, 1);
+
+  app.batchSession.adopt(mediaBatch('b-1', 'processing', [item('i-1', 'a.jpg', 'processing')]));
+  app.dropFiles([fakeFile('b.jpg', 'image/jpeg')]);
+  assert.equal(app.files.length, 1);
+  assert.ok(app.activeBatch);
+
+  app.batchSession.adopt(mediaBatch('b-1', 'completed', [item('i-1', 'a.jpg', 'completed')]));
+  app.dropFiles([fakeFile('b.jpg', 'image/jpeg')]);
+  assert.equal(app.activeBatch, null);
+  assert.deepEqual(plain(app.photos()).map((p) => p.name), ['b.jpg']);
+  assert.match(toasts.at(-1).message, /History/);
+});
+
+test('the floating menu follows the state of the page', async () => {
+  const { app } = createWorkspaceHarness({ boot: { models: [vision] } });
+  assert.equal(app.dockState(), 'hidden');
+
+  app.addFiles([fakeFile('a.jpg', 'image/jpeg')]);
+  assert.equal(app.dockState(), 'staged');
+  app.submitting = true;
+  assert.equal(app.dockState(), 'uploading');
+  app.submitting = false;
+
+  app.batchSession.adopt(mediaBatch('b-1', 'processing', [item('i-1', 'a.jpg', 'completed'), item('i-2', 'b.jpg', 'processing')]));
+  assert.equal(app.dockState(), 'running');
+  assert.equal(app.stopProgress(), '1 of 2');
+  assert.equal(app.canExport(), false);
+
+  app.batchSession.adopt(mediaBatch('b-1', 'completed', [item('i-1', 'a.jpg', 'completed')]));
+  assert.equal(app.dockState(), 'finished');
+  assert.equal(app.canExport(), true);
+  assert.equal(app.canRetryFailed(), false);
+  assert.deepEqual(plain(app.exportLinks()).map((l) => [l.label, l.href, l.download]), [
+    ['Adobe Stock', '/api/v1/batches/b-1/export.csv?format=adobe_stock', 'aidoforyou_adobe_stock_b-1.csv'],
+    ['Shutterstock', '/api/v1/batches/b-1/export.csv?format=shutterstock', 'aidoforyou_shutterstock_b-1.csv'],
+    ['Freepik', '/api/v1/batches/b-1/export.csv?format=freepik', 'aidoforyou_freepik_b-1.csv'],
+  ]);
+
+  app.batchSession.adopt(mediaBatch('b-1', 'partial_failure', [item('i-1', 'a.jpg', 'completed'), item('i-2', 'b.jpg', 'failed')]));
+  assert.equal(app.dockState(), 'finished');
+  assert.equal(app.canRetryFailed(), true);
+  assert.equal(app.canExport(), true);
+
+  app.batchSession.adopt(mediaBatch('b-1', 'failed', [item('i-1', 'a.jpg', 'failed')]));
+  assert.equal(app.canExport(), false);
+
+  app.resetWorkspace();
+  app.setInputMode('text');
+  assert.equal(app.dockState(), 'staged');
+});
+
+test('the Generate button counts the files and says photos only when all are images', async () => {
+  const { app } = createWorkspaceHarness({ boot: { models: [vision], userCredits: 7 } });
+  await app.init();
+  app.addFiles([fakeFile('a.jpg', 'image/jpeg'), fakeFile('b.png', 'image/png')]);
+  assert.equal(app.generateLabel(), 'Generate 2 photos');
+  assert.equal(app.generateCost(), '4 credits');
+  assert.equal(app.summaryText(), '2 photos');
+  assert.equal(app.shortageText(), '');
+
+  app.addFiles([fakeFile('c.mp4', 'video/mp4'), fakeFile('d.jpg', 'image/jpeg')]);
+  assert.equal(app.generateLabel(), 'Not enough credits');
+  assert.equal(app.generateCost(), '');
+  assert.equal(app.shortageText(), '8 needed, 7 left');
+  assert.equal(app.summaryText(), '4 files');
+
+  app.batchSession.adopt(mediaBatch('b-1', 'partial_failure', [item('i-1', 'a.jpg', 'completed'), item('i-2', 'b.jpg', 'failed')]));
+  assert.equal(app.summaryText(), '1 of 2 ready, 1 failed');
+  assert.equal(app.summaryPercent(), 50);
+});
+
+test('the quality menu lists Lite, Flash, Pro, then own keys, and says why one is off', () => {
+  const base = { supports_vision: true, locked: false, cooling_down: false, platform: true, provider_name: 'Google Gemini' };
+  const models = [
+    { ...base, id: 'own', label: 'My Flash', tier: 'flash', platform: false, credit_cost: 9, provider_name: 'My Gemini' },
+    { ...base, id: 'pro', label: 'Pro One', tier: 'pro', credit_cost: 10, locked: true },
+    { ...base, id: 'flash-b', label: 'Flash Two', tier: 'flash', credit_cost: 5, cooling_down: true },
+    { ...base, id: 'flash-a', label: 'Flash One', tier: 'flash', credit_cost: 5 },
+    { ...base, id: 'lite', label: 'Lite One', tier: 'lite', credit_cost: 2, supports_vision: false },
+  ];
+  const { app } = createWorkspaceHarness({ boot: { models } });
+  app.selectedModelId = 'flash-a';
+
+  assert.deepEqual(plain(app.qualityRows()).map((r) => [r.id, r.icon, r.note, r.credits, r.reason]), [
+    ['lite', 'lite', 'lite, Google Gemini', 2, 'Cannot read images'],
+    ['flash-b', 'flash', 'flash, Google Gemini', 5, 'Resting'],
+    ['flash-a', 'flash', 'flash, Google Gemini', 5, ''],
+    ['pro', 'pro', 'pro, Google Gemini', 10, 'Not in your plan'],
+    ['own', 'own', 'flash, My Gemini', 0, ''],
+  ]);
+  // Two Models of one Tier: the button names the Model.
+  assert.deepEqual(plain(app.qualityButton()), { icon: 'flash', label: 'Flash One', credits: '5 credits' });
+  app.selectModel('own');
+  assert.deepEqual(plain(app.qualityButton()), { icon: 'own', label: 'My key', credits: '0 credits' });
+  app.selectModel('pro');
+  assert.equal(app.selectedModelId, 'own');
+});
+
+test('one notice at a time: an error before the trial, and a closed trial stays closed', () => {
+  const { app } = createWorkspaceHarness({ boot: { trial: 'active' } });
+  assert.equal(app.notice().kind, 'trial');
+
+  app.errorMsg = 'Something went wrong.';
+  assert.deepEqual(plain(app.notice()), { kind: 'error', text: 'Something went wrong.', signIn: false });
+  app.closeNotice();
+  assert.equal(app.notice().kind, 'trial');
+
+  app.closeNotice();
+  assert.equal(app.notice(), null);
+
+  const ended = createWorkspaceHarness({ boot: { trial: 'ended' } }).app;
+  assert.equal(ended.notice().kind, 'trial_ended');
+  ended.batchSession.signedOut = true;
+  ended.batchSession.error = 'Your sign-in has expired. Sign in again to continue.';
+  assert.equal(ended.notice().signIn, true);
+});
+
+test('the wall takes the colour of the photo within readable limits', () => {
+  const { app } = createWorkspaceHarness();
+  const pixels = (...colours) => colours.flatMap(([r, g, b, a = 255]) => [r, g, b, a]);
+
+  // Too pale and too light: raised saturation, lowered lightness.
+  assert.equal(app.wallColorOf(pixels([230, 190, 190])), 'hsl(0 45% 48%)');
+  // Too dark: raised lightness.
+  assert.equal(app.wallColorOf(pixels([0, 40, 0], [0, 40, 0])), 'hsl(120 100% 30%)');
+  // Transparent pixels do not count.
+  assert.equal(app.wallColorOf(pixels([0, 0, 255], [255, 0, 0, 0])), 'hsl(240 100% 48%)');
+  // A grey or empty picture keeps the default wall.
+  assert.equal(app.wallColorOf(pixels([128, 128, 128])), '');
+  assert.equal(app.wallColorOf(pixels([10, 200, 30, 0])), '');
+});
+
+test('the More menu says why a Batch cannot be generated again, and Copy all takes every ready Item', () => {
+  const { app } = createWorkspaceHarness({ boot: { models: [vision] } });
+  const done = [
+    item('i-1', 'a.jpg', 'completed', { title: 'One' }),
+    item('i-2', 'b.jpg', 'completed', { title: 'Two' }),
+  ];
+
+  app.batchSession.adopt(mediaBatch('b-1', 'completed', done, { can_regenerate: true, regenerable_items: 2 }));
+  assert.equal(app.regenerateReason(), '');
+  app.openRegenerateModal();
+  assert.equal(app.regenerateCostLabel(), 'Total: 4 credits for 2 items');
+
+  app.batchSession.adopt(mediaBatch('b-1', 'completed', done));
+  assert.equal(app.regenerateReason(), 'Temporary previews are gone. Start a new batch.');
+  app.batchSession.adopt(mediaBatch('b-1', 'completed', done, { regen_count: 3 }));
+  assert.equal(app.regenerateReason(), 'No runs left for this batch.');
+
+  assert.equal(app.allMetadataText(), 'File: a.jpg\nTitle: One\n\nFile: b.jpg\nTitle: Two');
+  app.batchSession.adopt(mediaBatch('b-1', 'completed', done.slice(0, 1)));
+  assert.equal(app.allMetadataText(), 'Title: One');
 });

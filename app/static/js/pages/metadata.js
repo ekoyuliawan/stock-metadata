@@ -1,6 +1,26 @@
-/* Metadata Studio workspace controller (staging, browser media prep, dialogs). The active Batch belongs to
- * the Batch session (`batch-session.js`). */
+/* Metadata Studio workspace controller (staging, browser media prep, the gallery screen, dialogs). The active
+ * Batch belongs to the Batch session (`batch-session.js`).
+ *
+ * One strip of photos serves both sides of a run: the staged files before a Batch and its Items afterwards. */
 const _workspaceRoot = typeof window !== 'undefined' ? window : globalThis;
+const VIDEO_NAME = /\.(mp4|mov|webm)$/i;
+const SVG_NAME = /\.svg$/i;
+const IMAGE_NAME = /\.(jpe?g|png|webp|svg)$/i;
+const ITEM_STATES = {
+  pending: 'waiting', processing: 'running', completed: 'ready', failed: 'failed', canceled: 'canceled',
+};
+const STATE_WORDS = {
+  staged: 'Waiting', waiting: 'Waiting', running: 'Generating', ready: 'Ready', failed: 'Failed', canceled: 'Canceled',
+};
+const TIER_ORDER = ['lite', 'flash', 'pro'];
+const SHOPS = [['adobe_stock', 'Adobe Stock'], ['shutterstock', 'Shutterstock'], ['freepik', 'Freepik']];
+const TRIAL_CLOSED_KEY = 'metadata_trial_notice_closed';
+const creditsText = (count) => `${count} ${count === 1 ? 'credit' : 'credits'}`;
+const extensionOf = (name) => (name.includes('.') ? name.split('.').pop().toUpperCase() : 'FILE');
+const kindOf = (name, type = '') => {
+  if (type.startsWith('video/') || VIDEO_NAME.test(name)) return 'video';
+  return type.includes('svg') || SVG_NAME.test(name) ? 'vector' : 'photo';
+};
 _workspaceRoot.workspaceApp = function workspaceApp() {
   const boot = _workspaceRoot.Metadata.readJsonScript('metadata-boot-data', {});
   return {
@@ -23,10 +43,25 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
     deletingPresetId: '',
     retryingFailed: false,
     regeneratingBatch: false,
-    uploadStatus: 'Preparing...',
+    uploadStatus: 'Starting…',
     errorMsg: '',
+    trial: boot.trial || '',
+    trialClosed: false,
+    resuming: false,
+    view: 'photo',
+    selected: 0,
+    pickedByUser: false,
+    submittedBatchId: '',
+    submittedText: '',
+    broken: {},
+    aspects: {},
+    room: '',
+    openMenu: '',
+    announcement: '',
+    _seenRun: null,
+    _walls: {},
+    _menuButton: null,
     batchSession: window.Metadata.createBatchSession({ screenLock: new window.Metadata.WakeLockGuard() }),
-    exportFormat: 'adobe_stock',
     fallbackModelId: '',
     regenerateModelId: '',
     ...window.Metadata.createCopyTracker(),
@@ -47,14 +82,24 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
       if (this.$refs?.fallbackDialog) _workspaceRoot.Metadata.setupDialogBackdropDismiss(this.$refs.fallbackDialog);
       if (this.$refs?.regenerateDialog) _workspaceRoot.Metadata.setupDialogBackdropDismiss(this.$refs.regenerateDialog);
       if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-        window.addEventListener('pagehide', () => this.clearFiles());
+        window.addEventListener('pagehide', () => this._dropStaged());
       }
+      try { this.trialClosed = Boolean(sessionStorage.getItem(TRIAL_CLOSED_KEY)); } catch {}
       this.batchSession.onFinished = (batch) => {
         if (batch.cancel_requested) window.Metadata.toast('Batch canceled', 'info');
         this.refreshCredits();
       };
+      this.$watch?.('batchSignature', () => this.syncSelection());
+      this.$watch?.('currentPreview', () => this.updateWall());
+      this.$watch?.('selected', () => this.revealThumb());
       const resumeId = this.initialBatchId || this.batchSession.rememberedId();
-      if (resumeId) await this.batchSession.resume(resumeId);
+      if (!resumeId) return;
+      this.resuming = true;
+      try {
+        await this.batchSession.resume(resumeId);
+      } finally {
+        this.resuming = false;
+      }
     },
     bannerMessage() {
       const session = this.batchSession;
@@ -63,13 +108,6 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
     dismissBanner() {
       this.errorMsg = '';
       this.batchSession.error = '';
-    },
-    statusBadgeClass(status) {
-      if (status === 'completed') return 'ds-badge-success';
-      if (status === 'failed') return 'ds-badge-danger';
-      if (status === 'partial_failure') return 'ds-badge-warning';
-      if (status === 'canceled') return 'ds-badge-neutral';
-      return 'ds-badge-accent';
     },
     itemNote(it) {
       if (it.status === 'failed') return it.error_message || 'Processing failed.';
@@ -119,16 +157,15 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
       const req = this.requiredCredits();
       return req > 0 && this.userCredits < req;
     },
-    generateButtonLabel() {
-      const m = this.selectedModel();
-      if (!m) return 'Select a Model';
-      if (!m.platform) return 'Generate Metadata (BYOK · 0 Credits)';
-      return `Generate Metadata (${this.requiredCredits()} Credits)`;
-    },
     submitFromShortcut() {
       if (!this.submitting) this.startGeneration();
     },
+    /** The files cannot change while they are read one by one for the upload. */
+    isUploading() {
+      return this.submitting && !this.activeBatch;
+    },
     addFiles(fileList) {
+      if (this.isUploading()) return;
       for (const f of Array.from(fileList || [])) {
         if (this.files.length >= this.maxBulk) {
           this.errorMsg = `Maximum ${this.maxBulk} files per batch.`;
@@ -138,18 +175,62 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
           this.errorMsg = `Unsupported format "${f.name}". ${window.Metadata.SUPPORTED_MEDIA_HINT || 'Use JPG, PNG, WEBP, SVG, MP4, MOV, or WEBM.'}`;
           continue;
         }
-        const preview = f.type && f.type.startsWith('image/') && !f.type.includes('svg') ? URL.createObjectURL(f) : '';
-        const ext = (f.name.split('.').pop() || 'FILE').toUpperCase();
-        this.files.push({ uid: `${Date.now()}-${Math.random()}`, file: f, preview, ext });
+        const type = f.type || '';
+        let preview = '';
+        // A video gets its preview from the storyboard that is made for the upload.
+        if (kindOf(f.name, type) !== 'video' && (type.startsWith('image/') || IMAGE_NAME.test(f.name))) {
+          // Without a type an SVG would not show.
+          preview = URL.createObjectURL(!type && SVG_NAME.test(f.name) ? f.slice(0, f.size, 'image/svg+xml') : f);
+        }
+        this.files.push({ uid: `${Date.now()}-${Math.random()}`, file: f, preview, ext: extensionOf(f.name) });
       }
     },
     removeFile(idx) {
+      if (this.isUploading()) return;
       const [removed] = this.files.splice(idx, 1);
       if (removed?.preview) URL.revokeObjectURL(removed.preview);
+      if (idx < this.selected) this.selected -= 1;
+      this.selected = Math.max(0, Math.min(this.selected, this.files.length - 1));
     },
     clearFiles() {
+      if (!this.isUploading()) this._dropStaged();
+    },
+    _dropStaged() {
       this.files.forEach((f) => { if (f.preview) URL.revokeObjectURL(f.preview); });
       this.files = [];
+      this.submittedBatchId = '';
+      this.submittedText = '';
+      this.selected = 0;
+    },
+    dropFiles(fileList) {
+      const dropped = Array.from(fileList || []);
+      if (!dropped.length || this.isRunning() || this.submitting) return;
+      const supported = window.Metadata.isSupportedMediaFile;
+      // A finished Batch makes room, but not for files the page would turn away.
+      if (this.activeBatch && (!supported || dropped.some((f) => supported(f)))) {
+        this.resetWorkspace();
+        window.Metadata.toast('New batch started. The earlier one is in History.', 'info');
+      }
+      if (this.inputMode !== 'media') this.setInputMode('media');
+      this.addFiles(dropped);
+    },
+    hasDraggedFiles(ev) {
+      return Array.from(ev.dataTransfer?.types || []).includes('Files');
+    },
+    onDragOver(ev) {
+      if (!this.hasDraggedFiles(ev)) return;
+      // Always prevented: the browser would otherwise open the file and leave the page.
+      ev.preventDefault();
+      this.dragging = !this.isRunning() && !this.submitting;
+    },
+    onDragLeave(ev) {
+      if (!ev.relatedTarget) this.dragging = false;
+    },
+    onDrop(ev) {
+      if (!this.hasDraggedFiles(ev)) return;
+      ev.preventDefault();
+      this.dragging = false;
+      this.dropFiles(ev.dataTransfer.files);
     },
     startEditPreset(p) {
       this.editingPresetId = p.id;
@@ -213,6 +294,9 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
     },
     async uploadOne(item) {
       const prepared = await window.Metadata.prepareMediaForUpload(item.file, { maxMb: this.maxMb });
+      if (!item.preview && kindOf(item.file.name, item.file.type || '') === 'video') {
+        item.preview = URL.createObjectURL(prepared.blob);
+      }
       const asset = await window.Metadata.apiFetch('/api/v1/assets', {
         method: 'POST',
         headers: {
@@ -237,18 +321,20 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
       this.errorMsg = this._validateSubmission();
       if (this.errorMsg) return;
       this.submitting = true;
+      this.uploadStatus = 'Starting…';
+      this.openMenu = '';
       try {
         const submitted = await this.batchSession.change(async () => {
           const assetIds = [];
           if (this.inputMode === 'media') {
             for (let i = 0; i < this.files.length; i++) {
-              this.uploadStatus = `Optimizing & uploading ${i + 1}/${this.files.length}...`;
+              this.uploadStatus = `Uploading ${i + 1} of ${this.files.length}`;
               assetIds.push(await this.uploadOne(this.files[i]));
             }
           }
-          this.uploadStatus = 'Queuing background job...';
+          this.uploadStatus = 'Starting…';
           const ts = document.querySelector('[name="cf-turnstile-response"]')?.value || null;
-          return window.Metadata.apiFetch('/api/v1/batches', {
+          const batch = await window.Metadata.apiFetch('/api/v1/batches', {
             method: 'POST',
             json: {
               input_mode: this.inputMode,
@@ -259,6 +345,10 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
               cf_turnstile_response: ts,
             },
           });
+          // The server keeps the upload order, so `files[i]` belongs to `batch.items[i]`.
+          this.submittedBatchId = batch.id;
+          this.submittedText = this.inputMode === 'text' ? this.textInput : '';
+          return batch;
         });
         if (submitted) await this.refreshCredits();
       } catch (e) {
@@ -281,34 +371,20 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
     isRunning() {
       return this.activeBatch && ['pending', 'processing'].includes(this.activeBatch.status);
     },
-    segmentPercent(kind) {
-      if (!this.activeBatch || !this.activeBatch.total_items) return 0;
-      const count = kind === 'completed'
-        ? (this.activeBatch.completed_items || 0)
-        : (kind === 'failed' ? (this.activeBatch.failed_items || 0) : (this.activeBatch.canceled_items || 0));
-      return Math.round((count / this.activeBatch.total_items) * 100);
-    },
-    progressPercent() {
-      if (!this.activeBatch || !this.activeBatch.total_items) return 0;
-      const b = this.activeBatch;
-      return Math.round((((b.completed_items || 0) + (b.failed_items || 0) + (b.canceled_items || 0)) / b.total_items) * 100);
-    },
-    singleItem() {
-      return this.activeBatch?.items?.length === 1 ? this.activeBatch.items[0] : null;
-    },
     async cancelBatch() {
       if (!this.isRunning() || this.cancelingBatch) return;
       const ok = await window.Metadata.confirm({
-        title: 'Cancel running batch?',
-        message: 'Pending items will be canceled and reserved credits will be refunded.',
-        confirmLabel: 'Cancel Batch',
+        title: 'Stop this batch?',
+        message: 'Items that have not started are canceled and their credits are refunded.',
+        confirmLabel: 'Stop batch',
+        cancelLabel: 'Keep running',
         danger: true,
       });
       if (!ok) return;
       try {
         if (await this.batchSession.cancel()) await this.refreshCredits();
       } catch (e) {
-        window.Metadata.toast(e.message || 'Failed to cancel batch', 'error');
+        window.Metadata.toast(e.message || 'Failed to stop the batch', 'error');
       }
     },
     /** The Batch's own Model first, then those of the Fallback Offer, or every usable Model without an offer. */
@@ -330,9 +406,11 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
       return `${m.label} (${m.provider_name}) [${window.Metadata.formatLabel('tier', m.tier)} · ${price}]`;
     },
     retryCostLabel() {
-      const model = this.manualFallbackChoices().find((m) => m.id === this.fallbackModelId);
+      return this._costLabel(this.manualFallbackChoices(), this.fallbackModelId, this.activeBatch?.retryable_items || 0);
+    },
+    _costLabel(choices, modelId, count) {
+      const model = choices.find((m) => m.id === modelId);
       if (!model) return '';
-      const count = this.activeBatch.retryable_items || 0;
       const items = `${count} ${count === 1 ? 'item' : 'items'}`;
       const price = model.platform ? `${model.credit_cost * count} credits` : '0 credits (BYOK)';
       return `Total: ${price} for ${items}`;
@@ -428,7 +506,359 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
       this.batchSession.close();
       this.errorMsg = '';
       this.copiedKey = '';
-      this.clearFiles();
+      this.openMenu = '';
+      this.announcement = '';
+      this.pickedByUser = false;
+      this._seenRun = null;
+      this._dropStaged();
+    },
+
+    /* The photos. A Batch submitted from this page keeps its previews; a resumed one has none. */
+    photos() {
+      const batch = this.activeBatch;
+      if (!batch) {
+        if (this.inputMode === 'text') return [];
+        return this.files.map((f) => this._photo(f.uid, f.file.name, f, null, 'staged'));
+      }
+      const own = batch.input_mode === 'media' && batch.id === this.submittedBatchId;
+      return (batch.items || []).map((item, i) => {
+        const state = item.status === 'processing' && item.waiting ? 'waiting' : ITEM_STATES[item.status] || 'waiting';
+        if (batch.input_mode === 'text') {
+          return { key: item.id, name: 'Text concept', size: null, ext: 'TXT', preview: '', kind: 'text', item, state };
+        }
+        return this._photo(item.id, item.original_filename, own ? this.files[i] : null, item, state);
+      });
+    },
+    _photo(key, name, staged, item, state) {
+      const preview = staged?.preview && !this.broken[staged.preview] ? staged.preview : '';
+      return {
+        key, name, preview, item, state,
+        size: staged?.file.size ?? null,
+        ext: extensionOf(name),
+        kind: kindOf(name, staged?.file.type || ''),
+      };
+    },
+    /** What the panel says instead of metadata; empty when there is metadata or nothing to show. */
+    panelNote() {
+      const photo = this.current();
+      if (!photo) return this.inputMode === 'text' && !this.activeBatch ? 'staged' : '';
+      return photo.state === 'ready' ? '' : photo.state;
+    },
+    photoCount() {
+      if (this.activeBatch) return (this.activeBatch.items || []).length;
+      return this.inputMode === 'text' ? 0 : this.files.length;
+    },
+    /** Every row of the strip and the list asks for this, so it does not build the photos. */
+    selectedIndex() {
+      return Math.max(0, Math.min(this.selected, this.photoCount() - 1));
+    },
+    current() {
+      return this.photos()[this.selectedIndex()] || null;
+    },
+    get currentPreview() {
+      return this.current()?.preview || '';
+    },
+    select(index) {
+      this.selected = index;
+      this.pickedByUser = true;
+    },
+    step(delta) {
+      const count = this.photos().length;
+      if (count > 1) this.select((this.selectedIndex() + delta + count) % count);
+    },
+    onKeydown(ev) {
+      const delta = { ArrowLeft: -1, ArrowRight: 1 }[ev.key];
+      if (!delta || ev.defaultPrevented || ev.altKey || ev.ctrlKey || ev.metaKey || this.openMenu) return;
+      if (ev.target?.closest?.('input, textarea, select, [contenteditable="true"], dialog')) return;
+      if (this.photos().length < 2) return;
+      ev.preventDefault();
+      this.step(delta);
+    },
+    get batchSignature() {
+      const batch = this.activeBatch;
+      return batch ? [batch.id, batch.status, ...(batch.items || []).map((i) => i.status)].join() : '';
+    },
+    /** While running, show the Item that just finished, until the Contributor picks one. */
+    syncSelection() {
+      const batch = this.activeBatch;
+      if (!batch) {
+        this._seenRun = null;
+        return;
+      }
+      const running = Boolean(this.isRunning());
+      const done = (batch.items || []).map((i) => ['completed', 'failed', 'canceled'].includes(i.status));
+      const before = this._seenRun?.id === batch.id ? this._seenRun : null;
+      if (running && !before?.running) {
+        this.pickedByUser = false;
+        this.announcement = `Generating metadata for ${done.length} ${this.noun(done.length)}.`;
+      }
+      if (before?.running) {
+        const last = done.reduce((found, isDone, i) => (isDone && !before.done[i] ? i : found), -1);
+        if (last >= 0 && !this.pickedByUser) this.selected = last;
+        if (!running) this.announcement = this.summaryText();
+      }
+      this._seenRun = { id: batch.id, running, done };
+    },
+
+    noun(count) {
+      const photos = this.photos();
+      const word = photos.length && photos.every((p) => p.kind === 'photo') ? 'photo' : 'file';
+      return count === 1 ? word : `${word}s`;
+    },
+    countState(state) {
+      return this.photos().filter((p) => p.state === state).length;
+    },
+    summaryText() {
+      const total = this.photos().length;
+      if (!this.activeBatch) return total ? `${total} ${this.noun(total)}` : '';
+      const failed = this.countState('failed');
+      return `${this.countState('ready')} of ${total} ready${failed ? `, ${failed} failed` : ''}`;
+    },
+    summaryPercent() {
+      const total = this.photos().length;
+      return total ? Math.round((this.countState('ready') / total) * 100) : 0;
+    },
+    stopProgress() {
+      const photos = this.photos();
+      const done = photos.filter((p) => ['ready', 'failed', 'canceled'].includes(p.state)).length;
+      return `${done} of ${photos.length}`;
+    },
+    stateWord(photo) {
+      return photo.state === 'waiting' && photo.item?.waiting ? 'Waiting for a slot' : STATE_WORDS[photo.state];
+    },
+    sizeText(bytes) {
+      if (bytes === null || bytes === undefined) return '';
+      if (bytes < 1048576) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+      return `${(bytes / 1048576).toFixed(1)} MB`;
+    },
+    keywordList(item) {
+      return String(item?.keywords || '').split(',').map((k) => k.trim()).filter(Boolean);
+    },
+    allMetadataText() {
+      const items = (this.activeBatch?.items || []).filter((i) => i.status === 'completed');
+      if (this.activeBatch?.items?.length === 1) return window.Metadata.formatMetadataBundle(items[0]);
+      return items.map((i) => `File: ${i.original_filename}\n${window.Metadata.formatMetadataBundle(i)}`).join('\n\n');
+    },
+
+    /* The floating menu. */
+    dockState() {
+      if (this.activeBatch) return this.isRunning() ? 'running' : 'finished';
+      if (this.resuming) return 'hidden';
+      if (this.submitting) return 'uploading';
+      return this.inputMode === 'text' || this.files.length ? 'staged' : 'hidden';
+    },
+    isStartScreen() {
+      return !this.activeBatch && !this.resuming && this.inputMode === 'media' && this.files.length === 0;
+    },
+    shownView() {
+      return this.photos().length ? this.view : 'photo';
+    },
+    generateLabel() {
+      if (this.submitting) return this.uploadStatus;
+      if (!this.selectedModel()) return 'Choose a model';
+      if (this.insufficientCredits()) return 'Not enough credits';
+      if (this.inputMode === 'text') return 'Generate';
+      return `Generate ${this.files.length} ${this.noun(this.files.length)}`;
+    },
+    generateCost() {
+      if (this.submitting || !this.selectedModel() || this.insufficientCredits()) return '';
+      return creditsText(this.requiredCredits());
+    },
+    shortageText() {
+      return this.insufficientCredits() ? `${this.requiredCredits()} needed, ${this.userCredits} left` : '';
+    },
+    qualityRows() {
+      const rank = (m) => (m.platform ? TIER_ORDER.indexOf(m.tier) : TIER_ORDER.length);
+      return [...this.models].sort((a, b) => rank(a) - rank(b)).map((m) => {
+        let reason = '';
+        if (m.locked) reason = 'Not in your plan';
+        else if (!this.canUseModel(m)) reason = 'Cannot read images';
+        else if (m.cooling_down) reason = 'Resting';
+        return {
+          id: m.id,
+          label: m.label,
+          icon: m.platform ? m.tier : 'own',
+          note: `${window.Metadata.formatLabel('tier', m.tier)}, ${m.provider_name}`,
+          credits: m.platform ? m.credit_cost : 0,
+          reason,
+        };
+      });
+    },
+    qualityButton() {
+      const model = this.selectedModel();
+      if (!model) return { icon: '', label: 'Quality', credits: '' };
+      const group = (m) => (m.platform ? m.tier : 'own');
+      const alike = this.models.filter((m) => !m.locked && group(m) === group(model)).length;
+      const name = model.platform ? window.Metadata.formatLabel('tier', model.tier) : 'My key';
+      return {
+        icon: group(model),
+        label: alike > 1 ? model.label : name,
+        credits: creditsText(model.platform ? model.credit_cost : 0),
+      };
+    },
+    selectModel(id) {
+      if (this.qualityRows().find((r) => r.id === id)?.reason !== '') return;
+      this.selectedModelId = id;
+      this.closeMenu(true);
+    },
+    canExport() {
+      return Boolean(this.activeBatch && !this.isRunning() && (this.activeBatch.completed_items || 0) > 0);
+    },
+    exportLinks() {
+      const id = this.activeBatch?.id || '';
+      return SHOPS.map(([format, label]) => ({
+        format,
+        label,
+        href: `/api/v1/batches/${id}/export.csv?format=${format}`,
+        download: `aidoforyou_${format}_${id.slice(0, 8)}.csv`,
+      }));
+    },
+    regenerateReason() {
+      if (this.canRegenerate()) return '';
+      if (this.showPurgedMediaNote()) return 'Temporary previews are gone. Start a new batch.';
+      if (this.remainingRegenerations() === 0) return 'No runs left for this batch.';
+      return 'This batch cannot be generated again.';
+    },
+    regenerateCostLabel() {
+      return this._costLabel(this.regenerateChoices(), this.regenerateModelId, this.activeBatch?.regenerable_items || 0);
+    },
+
+    /* One line under the header at most: an error comes before the trial. */
+    notice() {
+      const message = this.bannerMessage();
+      if (message) return { kind: 'error', text: message, signIn: this.batchSession.signedOut };
+      if (!this.trial || this.trialClosed) return null;
+      return { kind: this.trial === 'active' ? 'trial' : 'trial_ended' };
+    },
+    closeNotice() {
+      if (this.bannerMessage()) {
+        this.dismissBanner();
+        return;
+      }
+      this.trialClosed = true;
+      try { sessionStorage.setItem(TRIAL_CLOSED_KEY, '1'); } catch {}
+    },
+
+    /* The colour of the wall behind the photo. An empty answer keeps the default. */
+    wallColorOf(rgba) {
+      let red = 0;
+      let green = 0;
+      let blue = 0;
+      let count = 0;
+      for (let i = 0; i < rgba.length; i += 4) {
+        if (rgba[i + 3] < 128) continue;
+        red += rgba[i];
+        green += rgba[i + 1];
+        blue += rgba[i + 2];
+        count += 1;
+      }
+      if (!count) return '';
+      const [r, g, b] = [red, green, blue].map((sum) => sum / count / 255);
+      const max = Math.max(r, g, b);
+      const min = Math.min(r, g, b);
+      const spread = max - min;
+      const light = (max + min) / 2;
+      const saturation = spread ? spread / (1 - Math.abs(2 * light - 1)) : 0;
+      // A grey picture has no colour to take.
+      if (saturation < 0.08) return '';
+      let hue = (r - g) / spread + 4;
+      if (max === r) hue = ((g - b) / spread + 6) % 6;
+      else if (max === g) hue = (b - r) / spread + 2;
+      const percent = (value, low, high) => Math.round(Math.min(high, Math.max(low, value)) * 100);
+      return `hsl(${Math.round(hue * 60)} ${percent(saturation, 0.45, 1)}% ${percent(light, 0.3, 0.48)}%)`;
+    },
+    sampleColor(url) {
+      return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          try {
+            const canvas = document.createElement('canvas');
+            canvas.width = 16;
+            canvas.height = 16;
+            const context = canvas.getContext('2d', { willReadFrequently: true });
+            context.drawImage(img, 0, 0, 16, 16);
+            resolve(this.wallColorOf(context.getImageData(0, 0, 16, 16).data));
+          } catch {
+            resolve('');
+          }
+        };
+        img.onerror = () => resolve('');
+        img.src = url;
+      });
+    },
+    async updateWall() {
+      const url = this.currentPreview;
+      if (url && this._walls[url] === undefined) this._walls[url] = await this.sampleColor(url);
+      // Another photo may be on show by now.
+      if (url === this.currentPreview) this.room = this._walls[url] || '';
+    },
+    markBroken(url) {
+      this.broken = { ...this.broken, [url]: true };
+    },
+    setAspect(url, img) {
+      if (img.naturalWidth && img.naturalHeight) {
+        this.aspects = { ...this.aspects, [url]: img.naturalWidth / img.naturalHeight };
+      }
+    },
+    aspectOf(photo) {
+      return this.aspects[photo?.preview] || 1.5;
+    },
+    revealThumb() {
+      this.$nextTick?.(() => {
+        const strip = this.$refs.strip;
+        const thumb = strip?.children[this.selectedIndex()];
+        // Only the strip moves: scrollIntoView would also move the page on a phone.
+        if (!thumb) return;
+        const left = thumb.offsetLeft - strip.offsetLeft;
+        if (left < strip.scrollLeft) strip.scrollLeft = left - 16;
+        else if (left + thumb.offsetWidth > strip.scrollLeft + strip.clientWidth) {
+          strip.scrollLeft = left + thumb.offsetWidth - strip.clientWidth + 16;
+        }
+      });
+    },
+
+    /* Menus open from their button, close on Escape, outside click and choice, and give the focus back. */
+    toggleMenu(name, ev) {
+      if (this.openMenu === name) {
+        this.closeMenu(true);
+        return;
+      }
+      this.openMenu = name;
+      this._menuButton = ev?.currentTarget || null;
+      this.$nextTick?.(() => {
+        const panel = this._menuButton?.parentElement;
+        (panel?.querySelector('[role="menuitem"]:not(:disabled), [role="menuitemradio"][aria-checked="true"]')
+          || panel?.querySelector('[role="menuitemradio"]:not(:disabled), textarea, a[href]'))?.focus();
+      });
+    },
+    closeMenu(refocus = false) {
+      if (!this.openMenu) return;
+      this.openMenu = '';
+      if (refocus) this._menuButton?.focus();
+    },
+    onMenuKeydown(ev) {
+      if (!this.openMenu) return;
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        this.closeMenu(true);
+        return;
+      }
+      if (this.openMenu === 'context') return;
+      if (ev.key === 'Tab') {
+        this.closeMenu(true);
+        return;
+      }
+      const items = Array.from(ev.currentTarget.querySelectorAll('[role^="menuitem"]:not(:disabled)'));
+      const at = items.indexOf(document.activeElement);
+      const next = {
+        ArrowDown: (at + 1) % items.length,
+        ArrowUp: (at <= 0 ? items.length : at) - 1,
+        Home: 0,
+        End: items.length - 1,
+      }[ev.key];
+      if (next === undefined || !items.length) return;
+      ev.preventDefault();
+      items[next].focus();
     },
   };
 };
