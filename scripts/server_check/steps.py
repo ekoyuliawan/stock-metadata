@@ -93,12 +93,15 @@ class Stack:
         self.env_file.write_text("".join(f"{k}={v}\n" for k, v in self.settings.items()), encoding="utf-8")
         # Also passed as process variables: a variable set in the caller's shell would win over --env-file.
         self.env = {**os.environ, **self.settings, "SERVER_CHECK_ENV_FILE": str(self.env_file)}
+        self.backup_dir = work_dir / "backups"
+        # The full path: on Windows a bare "bash" starts the WSL launcher in System32, even with Git Bash on PATH.
+        self.bash = shutil.which("bash") or "bash"
 
-    def run(self, command: list[str]) -> subprocess.CompletedProcess[str]:
+    def run(self, command: list[str], *, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             command,
             cwd=ROOT,
-            env=self.env,
+            env=env or self.env,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             encoding="utf-8",
@@ -110,8 +113,18 @@ class Stack:
         files = [part for name in COMPOSE_FILES for part in ("-f", name)]
         return ["docker", "compose", "-p", self.project, "--env-file", str(self.env_file), *files, *args]
 
-    def output(self, command: list[str], *, show: bool = False) -> str:
-        result = self.run(command)
+    def script_env(self) -> dict[str, str]:
+        """Point the plain `docker compose` calls of `scripts/*.sh` at this stack."""
+        return {
+            **self.env,
+            "COMPOSE_PROJECT_NAME": self.project,
+            "COMPOSE_FILE": os.pathsep.join(COMPOSE_FILES),
+            "COMPOSE_ENV_FILES": str(self.env_file),
+            "BACKUP_DIR": self.backup_dir.as_posix(),
+        }
+
+    def output(self, command: list[str], *, show: bool = False, env: dict[str, str] | None = None) -> str:
+        result = self.run(command, env=env)
         if show and self.full:
             print(result.stdout.rstrip())
         if result.returncode != 0:
@@ -149,6 +162,7 @@ class ServerCheck:
         self.token = ""
         self.model_row_id = ""
         self.batch_id = ""
+        self.account: dict[str, str] = {}
         # Never send these requests through a proxy from the caller's environment.
         self.http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -183,6 +197,10 @@ class ServerCheck:
         self.stack.compose("up", "-d", show=True)
         exit_code = self.stack.container_state("migrate", "{{.State.ExitCode}}")
         expect(exit_code == "0", f"migrate exited with {exit_code}")
+        self.wait_until_ready()
+
+    def wait_until_ready(self) -> None:
+        # Docker gives the web container a new port each time it starts.
         self.base_url = f"http://{self.stack.compose('port', 'stock-metadata-web', '8000').splitlines()[-1]}"
 
         def ready() -> bool:
@@ -226,8 +244,8 @@ class ServerCheck:
         return int(self.call("/api/v1/auth/me", token=self.token)["credit_balance"])
 
     def submit_batch(self) -> None:
-        account = {"email": "contributor@example.com", "username": "contributor", "password": secrets.token_hex(16)}
-        self.token = self.call("/api/v1/auth/register", payload=account)["access_token"]
+        self.account = {"email": "first@example.com", "username": "contributor", "password": secrets.token_hex(16)}
+        self.token = self.call("/api/v1/auth/register", payload=self.account)["access_token"]
         balance = self.balance()
         expect(balance == TRIAL_CREDITS, f"a new Contributor has {balance} Credits, not {TRIAL_CREDITS}")
         asset = self.call("/api/v1/assets", token=self.token, body=JPEG)
@@ -315,6 +333,82 @@ class ServerCheck:
             expect(int(limit) > 0, f"{service} has no memory limit")
             expect(oom_killed == "false", f"{service} ran out of memory")
 
+    def can_log_in(self, account: dict[str, str]) -> bool:
+        login = {"identifier": account["username"], "password": account["password"]}
+        try:
+            self.call("/api/v1/auth/login", payload=login)
+        except CheckFailed as exc:
+            if "answered 401" not in str(exc):
+                raise
+            return False
+        return True
+
+    def contributor_data(self) -> tuple[list[dict[str, Any]], int]:
+        return self.call(f"/api/v1/batches/{self.batch_id}", token=self.token)["items"], self.balance()
+
+    def databases(self) -> list[str]:
+        query = 'psql -U "$POSTGRES_USER" -d postgres -tAc "SELECT datname FROM pg_database"'
+        return self.stack.compose("exec", "-T", "postgres", "sh", "-c", query).splitlines()
+
+    def backup_and_restore(self) -> None:
+        backups = self.stack.backup_dir
+        backups.mkdir()
+        expired = backups / "metadata_2000-01-01_000000.dump"
+
+        def age_a_backup() -> None:
+            expired.write_bytes(b"an old backup")
+            os.utime(expired, (0, 0))
+
+        def script(*args: str) -> str:
+            return self.stack.output([self.stack.bash, *args], show=True, env=self.stack.script_env())
+
+        def files() -> list[Path]:
+            return sorted(backups.iterdir())
+
+        age_a_backup()
+        script("scripts/backup.sh")
+        made = files()
+        expect(len(made) == 1 and made[0].suffix == ".dump" and made[0] != expired, f"after a backup: {made}")
+        dump = made[0]
+
+        age_a_backup()
+        no_stack = {**self.stack.script_env(), "COMPOSE_PROJECT_NAME": f"{self.stack.project}-missing"}
+        failed = self.stack.run([self.stack.bash, "scripts/backup.sh"], env=no_stack)
+        expect(failed.returncode != 0 and "GAGAL" in failed.stdout, f"a backup without a database: {failed.stdout}")
+        expect(files() == [expired, dump], f"after a failed backup: {files()}")
+
+        before = self.contributor_data()
+        later = {"email": "later@example.com", "username": "later", "password": secrets.token_hex(16)}
+        self.call("/api/v1/auth/register", payload=later)
+
+        script("scripts/restore.sh", dump.as_posix())
+        expect(self.can_log_in(later), "a restore without --switch changed the live database")
+
+        script("scripts/restore.sh", dump.as_posix(), "--switch")
+        self.wait_until_ready()
+        expect(self.can_log_in(self.account), "the Contributor cannot log in after the swap")
+        expect(self.contributor_data() == before, "the Batch or the Credits changed with the swap")
+        expect(not self.can_log_in(later), "the Contributor registered after the backup survived the swap")
+        kept = [name for name in self.databases() if name.startswith("metadata_before_")]
+        expect(len(kept) == 1, f"expected the old database to be kept, found {kept}")
+
+        damaged = backups / "damaged.dump"
+        damaged.write_bytes(dump.read_bytes()[: dump.stat().st_size // 2])
+        swap = [self.stack.bash, "scripts/restore.sh", damaged.as_posix(), "--switch"]
+        refused = self.stack.run(swap, env=self.stack.script_env())
+        expect(refused.returncode != 0 and "tertinggal" in refused.stdout, f"a damaged dump: {refused.stdout}")
+        self.wait_until_ready()
+        expect(self.contributor_data() == before, "a damaged dump changed the live database")
+        still_kept = [name for name in self.databases() if name.startswith("metadata_before_")]
+        expect(still_kept == kept, f"a damaged dump swapped databases: {still_kept}")
+
+    def has_bash(self) -> bool:
+        if shutil.which("bash") is None:
+            return False
+        # The `bash` that only starts WSL does not receive these variables.
+        probe = [self.stack.bash, "-c", 'test -n "$COMPOSE_PROJECT_NAME" && docker compose version']
+        return self.stack.run(probe, env=self.stack.script_env()).returncode == 0
+
     def run_steps(self) -> bool:
         steps = [
             ("start: build, migrate, /readyz", self.start),
@@ -329,6 +423,11 @@ class ServerCheck:
             ("clean run: no restarts or failed sweeps", self.clean_run),
             ("memory limits, and no container out of memory", self.memory_limits),
         ]
+        # Only Windows may lack Bash. Anywhere else a missing Bash has to fail the step.
+        if os.name != "nt" or self.has_bash():
+            steps.append(("back up, restore and swap the database", self.backup_and_restore))
+        else:
+            print("SKIP back up, restore and swap the database: no Bash")
         for name, step in steps:
             started = time.monotonic()
             try:

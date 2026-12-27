@@ -183,7 +183,11 @@ sudo certbot --nginx -d metadata.aidoforyou.com
 ## 5. Update Rilis, Backup & Restore PostgreSQL
 
 ### Update Aplikasi (Zero Manual Migration)
-1. Backup database dulu (perintahnya di bawah, *Backup & Restore*) dan catat `IMAGE_TAG` yang sedang dipakai. Keduanya dibutuhkan untuk kembali ke versi lama.
+1. Backup database dulu dan catat `IMAGE_TAG` yang sedang dipakai serta nama file cadangannya. Keduanya dibutuhkan untuk kembali ke versi lama.
+```bash
+cd /opt/stock-metadata
+bash scripts/backup.sh
+```
 2. Buat dan transfer rilis baru seperti di bagian 1.
 3. Ganti `IMAGE_TAG` di `.env` dengan tag baru **sebelum** build, supaya image lama tidak tertimpa.
 4. Build dan jalankan:
@@ -200,14 +204,9 @@ Isi `IMAGE_TAG` di `.env` dengan tag lama, lalu jalankan **tanpa build** (`--no-
 ```bash
 docker compose -f docker-compose.prod.yml up -d --no-build
 ```
-**Kalau versi yang lebih baru membawa migrasi, cara di atas gagal:** image lama tidak mengenal revisi database yang baru, sehingga `migrate` berhenti dengan error. Restore dulu backup yang dibuat sebelum update, ke database yang dibuat ulang. Data yang masuk setelah backup itu akan hilang.
+**Kalau versi yang lebih baru membawa migrasi, cara di atas gagal:** image lama tidak mengenal revisi database yang baru, sehingga `migrate` berhenti dengan error. Dengan `IMAGE_TAG` sudah diisi tag lama, pakai cadangan yang dibuat sebelum update (lihat *Restore* di bawah). Data yang masuk setelah cadangan itu tidak ikut, tapi database yang baru tetap disimpan.
 ```bash
-docker compose -f docker-compose.prod.yml stop stock-metadata-web worker scheduler
-docker compose -f docker-compose.prod.yml exec -T postgres dropdb -U metadata --force metadata
-docker compose -f docker-compose.prod.yml exec -T postgres createdb -U metadata metadata
-docker compose -f docker-compose.prod.yml exec -T postgres \
-  pg_restore -U metadata -d metadata --no-owner < backup_metadata_YYYY-MM-DD_HHMM.dump
-docker compose -f docker-compose.prod.yml up -d --no-build
+bash scripts/restore.sh /var/backups/stock-metadata/metadata_YYYY-MM-DD_HHMMSS.dump --switch
 ```
 
 ### Membersihkan Image Lama
@@ -239,12 +238,37 @@ docker compose -f docker-compose.prod.yml up -d
 ```
 
 ### Backup & Restore PostgreSQL 18
-```bash
-# Backup compressed dump
-docker compose -f docker-compose.prod.yml exec -T postgres \
-  pg_dump -U metadata -d metadata -Fc > "backup_metadata_$(date +%F_%H%M).dump"
 
-# Restore ke database kosong
-docker compose -f docker-compose.prod.yml exec -T postgres \
-  pg_restore -U metadata -d metadata --clean --if-exists < backup_metadata_YYYY-MM-DD_HHMM.dump
+Jalankan semua perintah dari `/opt/stock-metadata`.
+
+#### Cadangan tiap malam
+`scripts/backup.sh` membuat satu file `metadata_<tanggal_jam>.dump` di `/var/backups/stock-metadata` (ganti dengan `BACKUP_DIR`), hanya bisa dibaca pemiliknya. Cadangan yang lebih tua dari 14 hari dihapus, hanya setelah cadangan baru berhasil. Kalau gagal, script keluar dengan error dan tidak menghapus apa pun.
+
+Pasang jadwal cron (jam 02.00 waktu server), lalu coba sekali:
+```bash
+echo '0 2 * * * root cd /opt/stock-metadata && bash scripts/backup.sh >> /var/log/stock-metadata-backup.log 2>&1' \
+  | sudo tee /etc/cron.d/stock-metadata-backup
+cd /opt/stock-metadata && sudo bash scripts/backup.sh
+```
+Belum ada peringatan otomatis kalau cadangan gagal, jadi periksa `/var/log/stock-metadata-backup.log` sesekali. Cadangan masih berada di server yang sama: kalau server atau disknya hilang, cadangannya ikut hilang.
+
+#### Simpan `ENCRYPTION_KEY` di tempat lain
+`ENCRYPTION_KEY` **tidak ada di dalam dump**. Tanpa nilai yang sama, API key yang tersimpan di database tidak bisa dibaca. Simpan salinannya di luar server ini, misalnya di password manager. Redis dan file Transit tidak dicadangkan: Item yang terputus dibuat gagal dan Credit-nya dikembalikan.
+
+#### Restore
+`scripts/restore.sh` selalu memulihkan ke **database baru yang kosong** di samping database yang dipakai, memeriksanya, lalu menampilkan revisi Alembic serta jumlah pengguna dan Batch.
+
+```bash
+# Periksa dulu isi cadangan. Situs tidak disentuh.
+bash scripts/restore.sh /var/backups/stock-metadata/metadata_YYYY-MM-DD_HHMMSS.dump
+
+# Pakai cadangan itu untuk situs. Situs mati sebentar.
+bash scripts/restore.sh /var/backups/stock-metadata/metadata_YYYY-MM-DD_HHMMSS.dump --switch
+```
+Dengan `--switch`, web, worker, dan scheduler dihentikan, database yang dipakai diganti namanya menjadi `metadata_before_<waktu>`, database hasil restore mengambil namanya, lalu stack dinyalakan lagi (`migrate` menaikkan skema cadangan lama). Di akhir, script menampilkan perintah untuk **membatalkan penukaran**. Kalau sebelumnya Anda kembali ke versi lama, kembalikan juga `IMAGE_TAG` ke tag baru sebelum membatalkan.
+
+Database `metadata_before_…` dan `metadata_restore_…` tidak dihapus otomatis. Hapus sendiri kalau sudah tidak dibutuhkan, supaya disk tidak penuh:
+```bash
+docker compose -f docker-compose.prod.yml exec -T postgres psql -U metadata -d postgres -c '\l'
+docker compose -f docker-compose.prod.yml exec -T postgres dropdb -U metadata <nama_database>
 ```
