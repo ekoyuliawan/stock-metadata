@@ -1953,3 +1953,52 @@ async def test_a_waiting_item_stops_once_someone_else_has_settled_it(tmp_path: P
         detail = await lifecycle.detail(user_id, batch_id)
         assert detail.items[0].error_code == "interrupted"
         assert (adapter.calls, await _refunds(sf, user_id)) == (0, 1)
+
+
+async def test_an_item_whose_slot_comes_after_cancel_calls_no_provider(tmp_path: Path) -> None:
+    async with _lifecycle_harness(db_path=tmp_path / "late.db", heartbeat_seconds=3600) as (
+        sf,
+        storage,
+        events,
+        _queue,
+        clock,
+        lifecycle,
+    ):
+        user_id, model_id = await _create_contributor(sf, email="l@example.com", username="late_u", credits=10)
+        batch_id = await _seed_media_batch_with_item_statuses(
+            sf, lifecycle, user_id, model_id, storage, [ItemStatus.PENDING], now=clock()
+        )
+        adapter = _ScriptedCalls()
+
+        # The slot is free after 1.5 s, long before the next heartbeat.
+        async with (
+            _processor(sf, storage, lifecycle, clock, adapter, rpm=40, slots_taken=True) as processor,
+            events.subscribe(str(batch_id)) as sub,
+        ):
+            run = asyncio.create_task(processor.process_batch(batch_id))
+            await _until_waiting(sub)
+            await lifecycle.cancel(user_id, batch_id)
+            await asyncio.wait_for(run, timeout=5.0)
+
+        detail = await lifecycle.detail(user_id, batch_id)
+        assert (detail.status, adapter.calls, await _refunds(sf, user_id)) == (BatchStatus.CANCELED, 0, 1)
+
+
+async def test_a_wait_gives_back_only_the_time_that_was_left(tmp_path: Path) -> None:
+    async with _lifecycle_harness(db_path=tmp_path / "left.db") as (sf, storage, _events, _queue, clock, lifecycle):
+        user_id, model_id = await _create_contributor(sf, email="t@example.com", username="left_u", credits=10)
+        batch_id = await _seed_media_batch_with_item_statuses(
+            sf, lifecycle, user_id, model_id, storage, [ItemStatus.PENDING], now=clock()
+        )
+
+        async def _exec(_item: ClaimedItem, waits: SlotWaits) -> CompleteItem:
+            await asyncio.sleep(0.3)
+            async with waits.waiting():
+                await asyncio.sleep(0.2)
+            await asyncio.sleep(0.35)  # 0.65 s of work in all, more than the 0.5 s limit
+            return _completed(model_id)
+
+        await lifecycle.run_batch(batch_id, _exec, item_timeout_seconds=0.5)
+
+        detail = await lifecycle.detail(user_id, batch_id)
+        assert [i.error_code for i in detail.items] == ["timeout"]

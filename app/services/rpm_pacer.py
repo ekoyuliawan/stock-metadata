@@ -4,6 +4,7 @@ A slot is taken only by a caller that uses it: whoever finds none free books not
 """
 
 import time
+from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, nullcontext
 from typing import Any, Protocol
 
@@ -16,17 +17,25 @@ class RpmPacer(Protocol):
         ...
 
 
+type StillWanted = Callable[[], Awaitable[None]]
+"""Awaited before asking for a slot again. It does not return if the caller no longer wants one."""
+
+
 class SlotWaits(Protocol):
     """Told while a caller waits for a slot, so that the wait is not taken for work."""
 
-    def waiting(self) -> AbstractAsyncContextManager[None]: ...
+    def waiting(self) -> AbstractAsyncContextManager[StillWanted]: ...
+
+
+async def _always_wanted() -> None:
+    return None
 
 
 class UntimedSlotWaits:
     """For a caller with no time limit of its own."""
 
-    def waiting(self) -> AbstractAsyncContextManager[None]:
-        return nullcontext()
+    def waiting(self) -> AbstractAsyncContextManager[StillWanted]:
+        return nullcontext(_always_wanted)
 
 
 class InMemoryRpmPacer:

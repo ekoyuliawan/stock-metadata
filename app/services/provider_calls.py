@@ -257,10 +257,11 @@ class ProviderCalls:
         delay = await self._pacer.try_acquire(pacer_key, rpm)
         if delay <= 0:
             return
-        async with waits.waiting():
+        async with waits.waiting() as still_wanted:
             while delay > 0:
                 # A little apart, so that waiting Items do not all ask again at the same moment.
                 await asyncio.sleep(delay + random.uniform(0, min(delay, 1.0) * _MAX_SLOT_JITTER_SECONDS))
+                await still_wanted()  # before the slot is taken, so that a stopped Item costs none
                 delay = await self._pacer.try_acquire(pacer_key, rpm)
 
     async def _attempt(
