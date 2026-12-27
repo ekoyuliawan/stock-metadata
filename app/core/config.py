@@ -77,11 +77,16 @@ class Settings(BaseSettings):
         if not self.is_production:
             return
         # The two URLs carry the database and Redis passwords.
-        for name in ("SECRET_KEY", "ENCRYPTION_KEY", "DATABASE_URL", "REDIS_URL"):
+        for name, source in (
+            ("SECRET_KEY", "SECRET_KEY"),
+            ("ENCRYPTION_KEY", "ENCRYPTION_KEY"),
+            ("DATABASE_URL", "POSTGRES_PASSWORD"),
+            ("REDIS_URL", "REDIS_PASSWORD"),
+        ):
             if EXAMPLE_VALUE_MARKER in getattr(self, name.lower()).lower():
                 raise RuntimeError(
                     f"Production {name} still contains an example value. "
-                    "Make a new secret with `openssl rand -hex 32`."
+                    f"Set {source} to a new secret made with `openssl rand -hex 32`."
                 )
         secret = self.secret_key.strip()
         enc = self.encryption_key.strip()
