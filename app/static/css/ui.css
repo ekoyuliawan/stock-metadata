@@ -95,7 +95,7 @@
   html {
     scrollbar-width: thin;
     scrollbar-color: var(--bd) var(--bg);
-    scroll-padding-bottom: var(--bar-h);
+    scroll-padding: var(--head-h) 0 var(--bar-h);
   }
 
   html body {

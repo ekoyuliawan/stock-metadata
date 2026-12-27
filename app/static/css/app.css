@@ -989,3 +989,13 @@ body:has(.ds-sticky-bar:not([style*="display: none"])) .ui-toasts {
   }
 }
 }
+
+/* Old markup draws a progress bar and a selected chip in --accent; yellow is too faint for that on white.
+   Outside the layers, so it wins over the Tailwind utility. */
+.bg-\[var\(--accent\)\] {
+  background-color: var(--fo);
+}
+
+.border-\[var\(--accent\)\] {
+  border-color: var(--fo);
+}
