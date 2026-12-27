@@ -33,7 +33,7 @@
       <button type="button" class="adm-link" @click="activeTab = 'protection'">Open Bot protection</button></span>
   </p>
 
-  <section class="ui-card adm-panel">
+  <section class="ui-card adm-panel" :inert="saving">
     <div class="ui-tabs adm-tabs" role="tablist" aria-label="Settings sections"
          @keydown.arrow-right.prevent="moveTab(1)" @keydown.arrow-left.prevent="moveTab(-1)">
       {% for key, label in [('general', 'General'), ('prices', 'Prices and trial'), ('protection', 'Bot protection'), ('prompts', 'Prompts')] %}

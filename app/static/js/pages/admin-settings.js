@@ -111,9 +111,21 @@ window.adminSettings = function adminSettings() {
       if (this.saving || !this.hasAnyUnsaved()) return;
       this.saving = true;
       this.saveError = '';
+      const emptied = Object.keys(this.savedCfg).filter(
+        (key) => typeof this.savedCfg[key] === 'number' && !Number.isFinite(this.cfg[key]),
+      );
+      if (emptied.length) {
+        this.saveError = emptied.map((key) => `${_SETTING_LABELS[key] || key}: enter a number.`).join(' ');
+        this.saving = false;
+        return;
+      }
       try {
         if (this.settingsDirty()) await this.saveSettings();
-        for (const m of this.dirtyModules()) await this.saveModule(m);
+        for (const m of this.dirtyModules()) {
+          await this.saveModule(m).catch((e) => {
+            throw new Error(`Rule “${m.title}”: ${_errorText(e)}`);
+          });
+        }
         window.Metadata.toast('Settings saved', 'success');
       } catch (e) {
         this.saveError = _errorText(e);

@@ -12,10 +12,12 @@ function user(over = {}) {
 }
 
 function createPage({ users = [user()], currentUserId = 'admin', answer = true, reply } = {}) {
-  const calls = { api: [], confirm: [], header: [] };
+  const calls = { api: [], confirm: [], header: [], toasts: [] };
   const window = {
     Metadata: {
       readJsonScript: () => ({ users, currentUserId }),
+      toast: (message, kind) => calls.toasts.push([message, kind]),
+      setupDialogBackdropDismiss() {},
       formatLabel: (_group, value) => PLANS[value] || value,
       showCreditBalance: (balance) => calls.header.push(balance),
       confirm: async (options) => {
@@ -30,7 +32,7 @@ function createPage({ users = [user()], currentUserId = 'admin', answer = true, 
   };
   vm.runInNewContext(fs.readFileSync(SOURCE, 'utf8'), { window }, { filename: SOURCE });
   const page = window.adminUsers();
-  page.$refs = { manageDialog: { showModal() {}, close() {} } };
+  page.$refs = { manageDialog: { showModal() { this.open = true; }, close() { this.open = false; } } };
   return { page, calls };
 }
 
@@ -166,4 +168,21 @@ test('a refused amount is named in words', async () => {
   page.amount = '200000';
   await page.saveCredits();
   assert.equal(page.creditError, 'Amount: Input should be less than or equal to 100000');
+});
+
+test('a failure after the dialog moved on is still reported', async () => {
+  let fail;
+  const { page, calls } = createPage({
+    users: [user(), user({ id: 'u2', username: 'budi' })],
+    reply: () => new Promise((_resolve, reject) => (fail = reject)),
+  });
+  page.open(page.users[0]);
+  page.amount = '10';
+  const saving = page.saveCredits();
+  page.close();
+  page.open(page.users[1]);
+  fail(new Error('Refused.'));
+  await saving;
+  assert.deepEqual(calls.toasts, [['sari: Refused.', 'error']]);
+  assert.equal(page.creditError, '');
 });

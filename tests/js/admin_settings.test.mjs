@@ -148,3 +148,11 @@ test('a refused value is named in words', async () => {
   await page.saveAll();
   assert.equal(page.saveError, 'Most files per batch: Input should be less than or equal to 200');
 });
+
+test('an emptied number is not sent', async () => {
+  const page = createPage({ settings: SETTINGS, modules: [] }, { reply: saving });
+  page.cfg.trial_credits = '';
+  await page.saveAll();
+  assert.equal(page.calls.api.length, 0);
+  assert.equal(page.saveError, 'Trial credits: enter a number.');
+});

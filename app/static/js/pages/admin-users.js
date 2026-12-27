@@ -50,6 +50,14 @@ window.adminUsers = function adminUsers() {
       if (Number.isNaN(date.getTime())) return '';
       return new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' }).format(date);
     },
+    init() {
+      window.Metadata.setupDialogBackdropDismiss(this.$refs.manageDialog);
+    },
+    // Says why a save failed: in the dialog while it still shows that account, else as a toast.
+    fail(u, field, message) {
+      if (this.selected === u && this.$refs.manageDialog.open) this[field] = message;
+      else window.Metadata.toast(`${u.username}: ${message}`, 'error');
+    },
     open(u) {
       this.selected = u;
       this.planDraft = u.plan_slug;
@@ -92,10 +100,8 @@ window.adminUsers = function adminUsers() {
         this.apply(u, res);
         if (this.selected === u) this.planDone = `Plan changed to ${planLabel(res.plan_slug)}.`;
       } catch (e) {
-        if (this.selected === u) {
-          this.planDraft = u.plan_slug;
-          this.planError = errorText(e, 'The plan could not be changed.');
-        }
+        if (this.selected === u) this.planDraft = u.plan_slug;
+        this.fail(u, 'planError', errorText(e, 'The plan could not be changed.'));
       } finally {
         this.savingPlan = false;
       }
@@ -120,7 +126,7 @@ window.adminUsers = function adminUsers() {
       const u = this.selected;
       const n = this.creditAmount();
       const removing = this.creditMode === 'remove';
-      const note = this.note;
+      const note = this.note.trim();
       this.savingCredits = true;
       this.creditError = this.creditDone = '';
       try {
@@ -144,7 +150,7 @@ window.adminUsers = function adminUsers() {
           this.creditDone = `Saved. The balance is now ${credits(res.credit_balance)}.`;
         }
       } catch (e) {
-        if (this.selected === u) this.creditError = errorText(e, 'The credits could not be saved.');
+        this.fail(u, 'creditError', errorText(e, 'The credits could not be saved.'));
       } finally {
         this.savingCredits = false;
       }
