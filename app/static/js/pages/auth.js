@@ -81,9 +81,8 @@ window.forgotPasswordForm = function forgotPasswordForm() {
 };
 
 window.resetPasswordForm = function resetPasswordForm() {
-  const boot = window.Metadata.readJsonScript('auth-reset-boot', { token: '' });
   return {
-    token: boot.token || '',
+    token: new URLSearchParams(window.location.hash.slice(1)).get('token') || '',
     password: '',
     msg: '',
     err: '',

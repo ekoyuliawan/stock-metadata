@@ -167,7 +167,8 @@ async def send_password_reset(
             await user_repo.create_reset_token(session, user.id, sha256_hex(raw), utcnow() + timedelta(hours=1))
             # Commit first: an email cannot be recalled if saving its token then fails.
             await commit_with_retry(session)
-        link = f"{settings.app_url.rstrip('/')}/reset-password?token={raw}"
+        # After `#`: a browser does not send that part, so the token stays out of every access log and Referer.
+        link = f"{settings.app_url.rstrip('/')}/reset-password#token={raw}"
         await mail.send(to, "Reset your password", f"Open this link within 1 hour:\n{link}")
     except Exception as exc:
         await _report_reset_failure(session_factory, type(exc).__name__)

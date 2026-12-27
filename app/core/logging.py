@@ -103,7 +103,7 @@ def configure_logging(level: str = "INFO") -> None:
     logging.basicConfig(level=getattr(logging, level.upper(), logging.INFO), format="%(message)s")
     redactor = _SecretRedactingFilter()
     # Logger filters see only records logged on that logger, so name each one with its own handlers.
-    for name in ("", "httpx", "httpcore", "uvicorn.error"):
+    for name in ("", "httpx", "httpcore", "uvicorn.error", "uvicorn.access"):
         target = logging.getLogger(name)
         if not any(isinstance(f, _SecretRedactingFilter) for f in target.filters):
             target.addFilter(redactor)

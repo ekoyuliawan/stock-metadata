@@ -6,6 +6,7 @@ import smtplib
 import ssl
 from collections.abc import AsyncIterator
 from typing import Any, Self
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
@@ -76,7 +77,10 @@ async def test_known_address_gets_one_link_that_resets_the_password_once(
     assert res.status_code == 200
     assert res.json() == {"message": "If that email exists, a reset link has been sent."}
     assert [to for to, _ in mail.sent] == [KNOWN]
-    token = mail.sent[0][1].strip().rsplit("token=", 1)[1]
+    link = urlsplit(mail.sent[0][1].split()[-1])
+    # A browser keeps the fragment to itself, so the token reaches no server's access log.
+    assert (link.path, link.query) == ("/reset-password", "")
+    [token] = parse_qs(link.fragment)["token"]
 
     reset = {"token": token, "password": NEW_PASSWORD}
     assert (await client.post("/api/v1/auth/reset-password", json=reset)).status_code == 200
