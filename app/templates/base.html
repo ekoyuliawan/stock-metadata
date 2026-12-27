@@ -19,14 +19,12 @@
   <title>{% block title %}Stock Metadata{% endblock %}, AIdoforyou Stock Metadata</title>
   <link rel="icon" type="image/svg+xml" href="/static/img/mark.svg" />
   <link rel="preload" href="/static/fonts/instrument-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="/static/css/app.css?v={{ ASSET_VERSION }}" />
-  <link rel="stylesheet" href="/static/css/tailwind.min.css?v={{ ASSET_VERSION }}" />
   <link rel="stylesheet" href="/static/css/ui.css?v={{ ASSET_VERSION }}" />
   {% block page_css %}{% endblock %}
   <script defer fetchpriority="high" src="/static/js/vendor/alpine-3.17.6.min.js"></script>
   {% block head %}{% endblock %}
 </head>
-<body class="min-h-screen antialiased" data-nav="{{ active_nav }}" x-data="metadataShell()" @metadata-toast.window="pushToast($event.detail)">
+<body data-nav="{{ active_nav }}" x-data="metadataShell()" @metadata-toast.window="pushToast($event.detail)">
   <a href="#main-content" class="ui-skip ui-btn ui-btn-primary">Skip to main content</a>
 
   <div class="ui-toasts" aria-live="polite">
@@ -128,7 +126,7 @@
   </main>
 
   <!-- Quick switcher (Ctrl/Cmd + K) -->
-  <dialog id="metadata-cmd-dialog" x-ref="cmdDialog" closedby="any" class="ui-dialog ui-cmd" aria-label="Quick Switcher">
+  <dialog id="metadata-cmd-dialog" x-ref="cmdDialog" closedby="any" class="ui-dialog ui-cmd" aria-label="Quick switcher">
     <div class="ui-cmd-search">
       <span class="ui-muted">{{ icon('magnifying-glass') }}</span>
       <label for="metadata-cmd-input" class="ui-sr-only">Search pages and actions</label>

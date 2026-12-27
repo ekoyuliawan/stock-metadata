@@ -35,7 +35,7 @@
               <template x-for="s in group.items" :key="s.slug">
                 <button type="button" class="conn-service" @click="pickService(s.slug)">
                   {{ live_logo('s.slug', 's.name') }}
-                  <span class="ui-ellipsis" x-text="s.name"></span>
+                  <span x-text="s.name"></span>
                 </button>
               </template>
             </div>

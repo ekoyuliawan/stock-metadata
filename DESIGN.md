@@ -30,7 +30,7 @@ Defined once in `app/static/css/ui.css`. Pages use the variables, never raw colo
 
 Icon tiles have the same colour in both themes: violet `#7a4df0`, blue `#2380e8`, green `#14935a`, pink `#d8408f`, orange `#e2532f`, amber `#f0a800` with icon `#2a1b00`.
 
-Wall and title light (`--room`): API Connections and the default `#7a34e6`, History `#2380e8`, Admin `#d63a7c`. Studio takes the colour from the photo.
+Wall and title light (`--room`): API Connections and the default `#7a34e6`, History `#2380e8`, Admin `#d63a7c`. Studio takes the colour from the photo. The light of History and Admin is dimmed a little so that the sentence under the title keeps 4.5:1.
 
 - **Type:** Instrument Sans only, self-hosted, weights 500 and 600. Body 14.5/1.45 (15 on phones), small text 13, never below 12. Page title 28, card title 20 or 21, photo title in Studio 21. Numbers use `tabular-nums`. System monospace only for JSON, prompts and rules.
 - **Radius:** buttons and inputs 9, cards 14, dialogs and dock 16, chips and tiles 7.

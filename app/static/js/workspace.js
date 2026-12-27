@@ -1,14 +1,6 @@
 /* Shared Metadata helpers: CSRF fetch, toasts, labels, copy/busy trackers. */
 const _metadataRoot = typeof window !== 'undefined' ? window : globalThis;
 _metadataRoot.Metadata = Object.assign(_metadataRoot.Metadata || {}, (() => {
-  if (
-    typeof HTMLInputElement !== 'undefined' &&
-    typeof document !== 'undefined' &&
-    !('switch' in HTMLInputElement.prototype)
-  ) {
-    document.documentElement.classList.add('no-native-switch');
-  }
-
   let uiLabels = {};
 
   function setLabels(map) {
@@ -138,9 +130,6 @@ _metadataRoot.Metadata = Object.assign(_metadataRoot.Metadata || {}, (() => {
         // Keep server-rendered UTC fallback cleanly if Intl formatting fails.
       }
     });
-    scope.querySelectorAll('[data-tz-header]').forEach((th) => {
-      th.textContent = 'Date (Local)';
-    });
   }
 
   function setupDialogBackdropDismiss(dialog) {
@@ -252,7 +241,6 @@ _metadataRoot.Metadata = Object.assign(_metadataRoot.Metadata || {}, (() => {
   }
 
   return {
-    getCookie,
     readJsonScript,
     createCopyTracker,
     createBusyTracker,

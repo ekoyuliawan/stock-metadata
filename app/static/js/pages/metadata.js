@@ -277,7 +277,7 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
       const ok = await window.Metadata.confirm({
         title: 'Delete context preset?',
         message: `Remove saved preset "${p.name}"? This cannot be undone.`,
-        confirmLabel: 'Delete Preset',
+        confirmLabel: 'Delete preset',
         danger: true,
       });
       if (!ok) return;

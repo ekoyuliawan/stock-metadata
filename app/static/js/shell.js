@@ -12,19 +12,19 @@
   function buildCommands(shell) {
     const items = [
       { id: 'nav-metadata', label: 'Metadata Studio', group: 'Workspace', hint: 'Go', href: '/' },
-      { id: 'nav-history', label: 'History & Credits', group: 'Workspace', hint: 'Go', href: '/history' },
+      { id: 'nav-history', label: 'History', group: 'Workspace', hint: 'Go', href: '/history' },
       { id: 'nav-connections', label: 'API Connections', group: 'Workspace', hint: 'Go', href: '/connections' },
     ];
     if (shell.isAdmin) {
       items.push(
-        { id: 'adm-settings', label: 'Settings & Prompts', group: 'Admin Console', hint: 'Go', href: '/admin/settings' },
-        { id: 'adm-providers', label: 'Providers & Models', group: 'Admin Console', hint: 'Go', href: '/admin/providers' },
-        { id: 'adm-users', label: 'Users & Credits', group: 'Admin Console', hint: 'Go', href: '/admin/users' },
-        { id: 'adm-logs', label: 'System Logs', group: 'Admin Console', hint: 'Go', href: '/admin/logs' }
+        { id: 'adm-settings', label: 'Settings & Prompts', group: 'Admin', hint: 'Go', href: '/admin/settings' },
+        { id: 'adm-providers', label: 'Providers & Models', group: 'Admin', hint: 'Go', href: '/admin/providers' },
+        { id: 'adm-users', label: 'Users & Credits', group: 'Admin', hint: 'Go', href: '/admin/users' },
+        { id: 'adm-logs', label: 'System Logs', group: 'Admin', hint: 'Go', href: '/admin/logs' }
       );
     }
     items.push(
-      { id: 'act-theme', label: 'Toggle Light / Dark Theme', group: 'Action', hint: 'Theme', action: () => shell.toggleTheme() }
+      { id: 'act-theme', label: 'Switch light or dark', group: 'Action', hint: 'Theme', action: () => shell.toggleTheme() }
     );
     return items;
   }

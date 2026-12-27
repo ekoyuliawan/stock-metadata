@@ -271,7 +271,7 @@ window.Metadata.createBatchSession = function createBatchSession({
       if (failure.status === 404) {
         const wasShown = Boolean(this.batch);
         this.close();
-        if (wasShown) this.error = 'This Batch is no longer available.';
+        if (wasShown) this.error = 'This batch is no longer available.';
         return;
       }
       this.reloadFailures += 1;
