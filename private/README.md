@@ -12,7 +12,8 @@ the Docker image ignore every file in this folder except this one.
 }
 ```
 
-- A new database starts with these prompts, and **Admin > Settings > Prompts > Reset prompts** restores them.
+- A new database starts with these prompts, and **Admin > Settings > Prompts > Reset prompts** restores them. Without the file, Reset prompts
+  changes nothing.
 - On every start, a built-in prompt nobody changed is replaced by the one in this file, and missing modules are added.
   Prompts changed in Admin are kept.
 - Without the file the generic built-in prompts apply and the log says `private_prompts_file_missing`.

@@ -10,6 +10,7 @@ from sqlalchemy import select
 from app.core.config import Settings
 from app.core.constants import BUILTIN_BASE_PROMPT, BUILTIN_PROMPT_MODULES
 from app.core.default_prompts import load_default_prompts
+from app.core.exceptions import ConflictError
 from app.db.seed import seed_database
 from app.main import create_app
 from app.models import AppSettings, PromptModule
@@ -73,6 +74,20 @@ async def test_seeding_keeps_prompts_an_admin_changed(test_app: FastAPI, tmp_pat
     assert modules["people"] == "An Admin's own rule"
 
 
+async def test_reset_without_the_file_changes_nothing(test_app: FastAPI) -> None:
+    container = test_app.state.container
+    async with container.session_factory() as session:
+        cfg = await session.get(AppSettings, 1)
+        assert cfg is not None
+        cfg.base_prompt = "The only copy of the real prompt."
+        await session.commit()
+    async with container.session_factory() as session:
+        with pytest.raises(ConflictError, match="Nothing was changed"):
+            await admin_service.reset_prompts_to_default(session, container.settings)
+        await session.commit()
+    assert (await _stored(test_app))[0] == "The only copy of the real prompt."
+
+
 async def test_reset_restores_the_private_prompts(test_app: FastAPI, tmp_path: Path) -> None:
     container = test_app.state.container
     async with container.session_factory() as session:
@@ -85,7 +100,12 @@ async def test_reset_restores_the_private_prompts(test_app: FastAPI, tmp_path: P
 
 @pytest.mark.parametrize(
     "text",
-    ["{not json SECRET", '{"base_prompt": "SECRET"}', '{"base_prompt": "SECRET long enough text", "module": []}'],
+    [
+        "{not json SECRET",
+        '{"base_prompt": "SECRET"}',
+        '{"base_prompt": "SECRET long enough text", "SECRET key": []}',
+        json.dumps({"base_prompt": PRIVATE_BASE, "modules": [{"slug": "SECRET", "title": "T", "content": "C"}] * 2}),
+    ],
 )
 def test_a_broken_file_stops_the_start_without_showing_its_text(tmp_path: Path, text: str) -> None:
     path = tmp_path / "prompts.json"

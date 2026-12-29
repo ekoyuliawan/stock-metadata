@@ -62,7 +62,12 @@ async def update_settings(
 
 
 async def reset_prompts_to_default(session: AsyncSession, settings: Settings) -> AppSettingsOut:
-    prompts = load_default_prompts(settings)
+    try:
+        prompts = load_default_prompts(settings)
+    except RuntimeError as exc:
+        raise ConflictError(f"{exc}. Nothing was changed.") from exc
+    if not prompts.private:  # the generic built-in text would silently replace the real prompts
+        raise ConflictError("The private prompts file is missing, so nothing can be restored. Nothing was changed.")
     cfg = await provider_repo.get_settings_row(session)
     cfg.base_prompt = prompts.base_prompt
     existing = {m.slug: m for m in await provider_repo.list_modules(session)}
