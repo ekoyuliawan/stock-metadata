@@ -31,7 +31,10 @@ class Plan(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
 class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "users"
-    __table_args__ = (CheckConstraint("credit_balance >= 0", name="ck_users_credit_non_negative"),)
+    __table_args__ = (
+        CheckConstraint("credit_balance >= 0", name="ck_users_credit_non_negative"),
+        Index("uq_users_oauth", "oauth_provider", "oauth_sub", unique=True),
+    )
 
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
     username: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)

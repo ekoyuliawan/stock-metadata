@@ -20,7 +20,7 @@ from app.core.security import (
 )
 from app.db.base import utcnow
 from app.db.session import commit_with_retry, flush_or_conflict
-from app.models import User, UserSession
+from app.models import AppSettings, User, UserSession
 from app.models.enums import CreditReason, LogCategory, PlanSlug, UserRole
 from app.repositories import credit_repo, log_repo, provider_repo, user_repo
 from app.schemas.auth import CreditTransactionOut, UserProfile
@@ -47,30 +47,54 @@ async def registration_open(settings: Settings, turnstile: TurnstileService) -> 
 
 
 async def register(session: AsyncSession, settings: Settings, email: str, username: str, password: str) -> User:
+    """Sign up with email and password. Whether it brings the Trial Grant is the Admin's choice."""
     if await user_repo.get_user_by_email(session, email):
         raise ConflictError("Email is already registered.")
     if await user_repo.username_taken(session, username):
         raise ConflictError("Username is already taken.")
     cfg = await provider_repo.get_settings_row(session)
+    return await create_contributor(
+        session,
+        cfg,
+        email=email,
+        username=username,
+        password_hash=hash_password(password),
+        trial_grant=not cfg.trial_credits_google_only,
+    )
+
+
+async def create_contributor(
+    session: AsyncSession,
+    cfg: AppSettings,
+    *,
+    email: str,
+    username: str,
+    password_hash: str,
+    trial_grant: bool,
+    oauth: tuple[str, str] | None = None,
+) -> User:
+    """A new account on Trial. `oauth` is its (provider, `sub`). Raises ConflictError when already taken."""
     plan = await user_repo.get_plan_by_slug(session, PlanSlug.TRIAL)
     user = User(
         email=email.lower(),
         username=username,
-        password_hash=hash_password(password),
+        password_hash=password_hash,
         role=UserRole.MEMBER,
         plan_id=plan.id if plan else None,
         credit_balance=0,
         trial_expires_at=billing_service.trial_expiry(cfg),
+        oauth_provider=oauth[0] if oauth else None,
+        oauth_sub=oauth[1] if oauth else None,
     )
     session.add(user)
     await flush_or_conflict(session, "Email or username is already registered.")
-    if cfg.trial_credits > 0:
+    if trial_grant and cfg.trial_credits > 0:
         await credit_repo.grant(session, user.id, cfg.trial_credits, CreditReason.TRIAL_GRANT, note="Trial credits")
     await session.refresh(user)
     return user
 
 
-async def _issue_session(
+async def issue_session(
     session: AsyncSession, settings: Settings, user: User, ip: str | None, user_agent: str | None
 ) -> LoginResult:
     raw = generate_token(32)
@@ -99,7 +123,7 @@ async def login(
     if not user.is_active:
         raise ForbiddenError("This account is disabled.")
     user.last_login_at = utcnow()
-    return await _issue_session(session, settings, user, ip, user_agent)
+    return await issue_session(session, settings, user, ip, user_agent)
 
 
 async def _valid_session(session: AsyncSession, row: UserSession | None) -> UserSession:

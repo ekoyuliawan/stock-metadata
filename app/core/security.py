@@ -73,6 +73,11 @@ def create_refresh_token(user_id: str, session_id: str, settings: Settings | Non
     return _create_jwt(user_id, "refresh", timedelta(days=s.refresh_token_expire_days), s, {"sid": session_id})
 
 
+def create_oauth_state_token(claims: dict[str, str], ttl: timedelta, settings: Settings) -> str:
+    """What one sign-in with Google must come back with, signed for the browser to hold."""
+    return _create_jwt("google", "google_state", ttl, settings, claims)
+
+
 def decode_token(token: str, expected_type: str, settings: Settings | None = None) -> dict[str, Any]:
     s = settings or get_settings()
     try:

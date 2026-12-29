@@ -47,6 +47,8 @@
           this.cmdIndex = 0;
         });
         this._bindGlobalListeners();
+        // Said once by the server, so it waits until it is dismissed. Added after the live region exists.
+        if (boot.notice) this.$nextTick(() => this.pushToast({ message: boot.notice, sticky: true }));
       },
       _bindDialog(dlg, onClose) {
         if (!dlg) return;
@@ -174,7 +176,7 @@
       pushToast(detail) {
         const id = Date.now() + Math.random();
         this.toasts.push({ id, message: detail.message, kind: detail.kind || 'info' });
-        setTimeout(() => this.removeToast(id), 4500);
+        if (!detail.sticky) setTimeout(() => this.removeToast(id), 4500);
       },
       removeToast(id) {
         this.toasts = this.toasts.filter((t) => t.id !== id);

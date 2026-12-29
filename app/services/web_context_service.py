@@ -8,6 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.constants import (
+    GOOGLE_LINKED_NOTICE,
+    GOOGLE_LOGIN_ERRORS,
     LEGAL_CONTACT_EMAIL,
     LEGAL_LAST_UPDATED,
     LEGAL_OPERATOR_NAME,
@@ -23,6 +25,7 @@ from app.services import (
     auth_service,
     billing_service,
     catalog_service,
+    google_login,
     preset_service,
 )
 from app.services.batch_lifecycle import BatchLifecycle
@@ -46,9 +49,14 @@ async def base_ctx(
     }
 
 
-async def auth_page_ctx(request: Request, session: AsyncSession, active_nav: str) -> dict[str, Any]:
+async def auth_page_ctx(
+    request: Request, session: AsyncSession, active_nav: str, *, error: str = ""
+) -> dict[str, Any]:
     cfg = await admin_service.get_settings(session)
     ctx = await base_ctx(request, session, None, active_nav)
+    ctx["google_enabled"] = await google_login.offered(session)
+    if error in GOOGLE_LOGIN_ERRORS:
+        ctx["boot_data"] = {"error": GOOGLE_LOGIN_ERRORS[error]}
     ctx["turnstile_enabled"] = cfg.turnstile_enabled
     ctx["turnstile_site_key"] = cfg.turnstile_site_key if cfg.turnstile_enabled else ""
     return ctx
@@ -61,6 +69,7 @@ async def register_page_ctx(
     ctx = await auth_page_ctx(request, session, "register")
     ctx["trial_credits"] = cfg.trial_credits
     ctx["trial_days"] = cfg.trial_days
+    ctx["trial_credits_google_only"] = cfg.trial_credits_google_only
     ctx["registration_open"] = await auth_service.registration_open(settings, turnstile)
     ctx["registration_closed_message"] = REGISTRATION_CLOSED_MESSAGE
     return ctx
@@ -70,6 +79,11 @@ async def forgot_password_ctx(request: Request, session: AsyncSession, settings:
     ctx = await base_ctx(request, session, None, "login")
     ctx["email_enabled"] = settings.email_enabled
     return ctx
+
+
+def linked_notice(code: str | None) -> str:
+    """The sentence for a one-time notice left by the last request."""
+    return GOOGLE_LINKED_NOTICE if code == "google_linked" else ""
 
 
 async def legal_ctx(
@@ -84,6 +98,8 @@ async def legal_ctx(
             "last_updated": LEGAL_LAST_UPDATED,
             "trial_credits": cfg.trial_credits,
             "trial_days": cfg.trial_days,
+            "trial_credits_google_only": cfg.trial_credits_google_only,
+            "google_enabled": await google_login.offered(session),
         }
     )
     return ctx
@@ -176,6 +192,7 @@ async def admin_settings_ctx(
     ctx = await base_ctx(request, session, user, "admin_settings")
     ctx["boot_data"] = {
         "registrationNeedsTurnstile": settings.registration_needs_turnstile,
+        "googleRedirectUri": google_login.redirect_uri(settings),
         "settings": settings_out.model_dump(mode="json"),
         "modules": [
             {

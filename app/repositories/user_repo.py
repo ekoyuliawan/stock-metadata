@@ -39,6 +39,24 @@ async def get_user_by_identifier(session: AsyncSession, identifier: str) -> User
     )
 
 
+async def get_user_by_oauth(session: AsyncSession, provider: str, sub: str) -> User | None:
+    return await session.scalar(select(User).where(User.oauth_provider == provider, User.oauth_sub == sub))
+
+
+async def link_oauth(
+    session: AsyncSession, user_id: uuid.UUID, provider: str, sub: str, *, password_hash: str
+) -> bool:
+    """Link an account that has no identity yet. False when another request linked it first."""
+    claimed = await session.scalar(
+        update(User)
+        .where(User.id == user_id, User.oauth_sub.is_(None))
+        .values(oauth_provider=provider, oauth_sub=sub, password_hash=password_hash)
+        .returning(User.id)
+        .execution_options(synchronize_session="fetch")
+    )
+    return claimed is not None
+
+
 async def username_taken(session: AsyncSession, username: str) -> bool:
     found = await session.scalar(select(User.id).where(func.lower(User.username) == username.lower()))
     return found is not None

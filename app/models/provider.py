@@ -31,6 +31,10 @@ class AppSettings(TimestampMixin, Base):
     turnstile_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     turnstile_site_key: Mapped[str] = mapped_column(String(255), default="", nullable=False)
     turnstile_secret_encrypted: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    google_login_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    google_client_id: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    google_client_secret_encrypted: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    trial_credits_google_only: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     base_prompt: Mapped[str] = mapped_column(Text, default="", nullable=False)
 
 

@@ -2,7 +2,7 @@
 {% from "components/_icons.html" import icon %}
 {% block title %}Settings &amp; Prompts{% endblock %}
 {% block heading %}Settings &amp; Prompts{% endblock %}
-{% block heading_note %}Limits, prices, bot protection and the instructions the AI follows.{% endblock %}
+{% block heading_note %}Limits, prices, sign-in and the instructions the AI follows.{% endblock %}
 {% block page_css %}<link rel="stylesheet" href="/static/css/pages/admin.css?v={{ ASSET_VERSION }}" />{% endblock %}
 
 {# One setting: a plain label and a short explanation on the left, its control on the right. #}
@@ -28,15 +28,16 @@
 <form x-data="adminSettings()" @submit.prevent="saveAll()" novalidate class="adm-settings">
   <p class="ui-notice ui-notice-warn" role="alert" x-show="registrationBlockers().length" x-cloak>
     {{ icon('warning-circle') }}
-    <span>Registration is closed because bot protection is not ready. Missing:
+    <span>Registration with email is closed because bot protection is not ready. Missing:
       <strong x-text="registrationBlockers().join(', ')"></strong>.
-      <button type="button" class="adm-link" @click="activeTab = 'protection'">Open Bot protection</button></span>
+      <span x-show="googleReady()">People can still sign up with Google.</span>
+      <button type="button" class="adm-link" @click="activeTab = 'protection'">Open Sign-in</button></span>
   </p>
 
   <section class="ui-card adm-panel" :inert="saving">
     <div class="ui-tabs adm-tabs" role="tablist" aria-label="Settings sections"
          @keydown.arrow-right.prevent="moveTab(1)" @keydown.arrow-left.prevent="moveTab(-1)">
-      {% for key, label in [('general', 'General'), ('prices', 'Prices and trial'), ('protection', 'Bot protection'), ('prompts', 'Prompts')] %}
+      {% for key, label in [('general', 'General'), ('prices', 'Prices and trial'), ('protection', 'Sign-in'), ('prompts', 'Prompts')] %}
       <button type="button" role="tab" id="adm-tab-{{ key }}" aria-controls="adm-panel-{{ key }}"
               :aria-selected="activeTab === '{{ key }}'" :tabindex="activeTab === '{{ key }}' ? 0 : -1"
               @click="activeTab = '{{ key }}'">{{ label }}</button>
@@ -66,7 +67,11 @@
 
     <div class="adm-body" role="tabpanel" id="adm-panel-prices" aria-labelledby="adm-tab-prices" x-show="activeTab === 'prices'" x-cloak>
       <h2>Trial</h2>
+      <p class="ui-notice ui-notice-warn" role="status" x-show="noTrialCredits()" x-cloak>
+        {{ icon('warning-circle') }}<span>No new account gets trial credits yet: they go to Google sign-ups only, and Google sign-in is not on.</span>
+      </p>
       {% call setting('adm-trial-credits', 'Trial credits', 'Free credits a new account starts with.') %}{{ number('adm-trial-credits', 'cfg.trial_credits', 0, 100000) }}{% endcall %}
+      {% call setting('adm-trial-google', 'Trial credits only with Google', 'On: an account made with email and password starts with 0 credits.') %}{{ switch('adm-trial-google', 'cfg.trial_credits_google_only') }}{% endcall %}
       {% call setting('adm-trial-days', 'Trial length (days)', 'How many days the trial lasts.') %}{{ number('adm-trial-days', 'cfg.trial_days', 0, 3650) }}{% endcall %}
 
       <h2>Credits per file</h2>
@@ -92,6 +97,28 @@
                 :aria-label="showSecret ? 'Hide secret key' : 'Show secret key'">
           <span x-show="!showSecret">{{ icon('eye', 16) }}</span><span x-show="showSecret" x-cloak>{{ icon('eye-slash', 16) }}</span>
         </button>
+      </div>
+      {% endcall %}
+
+      <h2>Google sign-in</h2>
+      {% call setting('adm-g-on', 'Turn on Google sign-in', 'Adds "Continue with Google" to the sign-in pages once both keys are saved. Signing up this way needs no bot check.') %}{{ switch('adm-g-on', 'cfg.google_login_enabled') }}{% endcall %}
+      {% call setting('adm-g-id', 'Client ID', 'From your OAuth client (Web application) in Google Cloud.') %}
+      <input id="adm-g-id" type="text" x-model="cfg.google_client_id" placeholder="123456789-abc.apps.googleusercontent.com" autocomplete="off" aria-describedby="adm-g-id-help" />
+      {% endcall %}
+      {% call setting('adm-g-secret', 'Client secret', 'From the same client. A saved secret is never shown again.') %}
+      <div class="adm-secret">
+        <input id="adm-g-secret" :type="showGoogleSecret ? 'text' : 'password'" x-model="googleSecretInput" autocomplete="new-password" aria-describedby="adm-g-secret-help"
+               :placeholder="cfg.google_client_secret_set ? 'Saved. Type to replace it' : 'Not set yet'" />
+        <button type="button" class="ui-btn ui-btn-ghost ui-btn-icon" @click="showGoogleSecret = !showGoogleSecret" :aria-pressed="showGoogleSecret"
+                :aria-label="showGoogleSecret ? 'Hide client secret' : 'Show client secret'">
+          <span x-show="!showGoogleSecret">{{ icon('eye', 16) }}</span><span x-show="showGoogleSecret" x-cloak>{{ icon('eye-slash', 16) }}</span>
+        </button>
+      </div>
+      {% endcall %}
+      {% call setting('adm-g-redirect', 'Redirect address', 'Add this to the OAuth client under "Authorized redirect URIs".') %}
+      <div class="adm-secret">
+        <input id="adm-g-redirect" type="text" readonly :value="redirectUri" aria-describedby="adm-g-redirect-help" />
+        <button type="button" class="ui-btn ui-btn-ghost ui-btn-icon" @click="copyRedirectUri()" aria-label="Copy redirect address">{{ icon('copy', 16) }}</button>
       </div>
       {% endcall %}
     </div>

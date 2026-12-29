@@ -33,6 +33,7 @@ def serialize_settings(cfg: AppSettings) -> AppSettingsOut:
     out = AppSettingsOut.model_validate(cfg)
     out.max_upload_mb = clamp_preview_limit_mb(cfg.max_upload_mb)
     out.turnstile_secret_set = bool(cfg.turnstile_secret_encrypted)
+    out.google_client_secret_set = bool(cfg.google_client_secret_encrypted)
     return out
 
 
@@ -50,6 +51,13 @@ async def update_settings(
     if secret is not None:
         cleaned = secret.strip()
         cfg.turnstile_secret_encrypted = encrypt_secret(cleaned, settings) if cleaned else ""
+    google_secret = changes.pop("google_client_secret", None)
+    if google_secret is not None:
+        cleaned = google_secret.strip()
+        cfg.google_client_secret_encrypted = encrypt_secret(cleaned, settings) if cleaned else ""
+    if changes.get("google_client_id"):
+        # Copied from Google's console, often with a space or a line break at the end.
+        changes["google_client_id"] = str(changes["google_client_id"]).strip()
     if changes.get("gemini_proxy_url"):
         url = str(changes["gemini_proxy_url"]).strip().rstrip("/")
         allow_private = (settings or get_app_settings()).allow_private_byok_urls

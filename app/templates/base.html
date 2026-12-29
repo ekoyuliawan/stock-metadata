@@ -165,7 +165,7 @@
   {% endblock %}
   {% endif %}
 
-  <script id="metadata-shell-boot" type="application/json">{{ {'is_admin': (true if (user and user.role == 'admin') else false), 'ui_labels': UI_LABELS}|tojson }}</script>
+  <script id="metadata-shell-boot" type="application/json">{{ {'is_admin': (true if (user and user.role == 'admin') else false), 'ui_labels': UI_LABELS, 'notice': notice or ''}|tojson }}</script>
   <script src="/static/js/workspace.js?v={{ ASSET_VERSION }}"></script>
   <script src="/static/js/shell.js?v={{ ASSET_VERSION }}"></script>
   {% block scripts %}{% endblock %}

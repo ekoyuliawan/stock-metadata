@@ -1,6 +1,6 @@
 {% extends "auth/base.html" %}
 {% from "components/_icons.html" import icon %}
-{% from "auth/_fields.html" import form_error, password, submit %}
+{% from "auth/_fields.html" import form_error, google_button, or_email, password, submit %}
 {% block title %}Create Account{% endblock %}
 {% block head %}
 {% if registration_open and turnstile_enabled and turnstile_site_key %}
@@ -8,37 +8,43 @@
 {% endif %}
 {% endblock %}
 {% block form %}
-{% if registration_open %}
-<form x-data="registerForm()" @submit.prevent="submit">
-  <h1>Create an account</h1>
-  <ul class="auth-gets">
-    <li><span class="ui-amber">{{ icon('coins', 18) }}</span>{{ trial_credits | number }} {{ 'credit' if trial_credits == 1 else 'credits' }} for our AI models</li>
-    <li><span class="ui-violet">{{ icon('clock-counter-clockwise', 18) }}</span>{{ trial_days }}-day trial</li>
-  </ul>
-  <div class="ui-field">
-    <label for="reg-email">Email</label>
-    <input id="reg-email" type="email" x-model="email" required autocomplete="email" placeholder="you@example.com" />
-  </div>
-  <div class="ui-field">
-    <label for="reg-username">Username</label>
-    <input id="reg-username" type="text" x-model="username" required minlength="3" autocomplete="username" placeholder="stock_creator" />
-  </div>
-  {{ password('reg-password', 'Password', 'new-password', 'Create a strong password', minlength=8) }}
-  {% if turnstile_enabled and turnstile_site_key %}
-  <div class="cf-turnstile auth-check" data-sitekey="{{ turnstile_site_key }}"></div>
-  {% endif %}
-  <p class="auth-agree">By creating an account you agree to the <a href="/terms">Terms of Service</a> and <a href="/privacy">Privacy Policy</a>.</p>
-  {{ form_error() }}
-  {{ submit('Create account', 'Creating account...') }}
-  <p class="auth-switch"><span class="ui-muted">Already registered?</span> <a class="auth-link" href="/login">Sign in</a></p>
-</form>
-{% else %}
 <div>
   <h1>Create an account</h1>
+  {% if registration_open or google_enabled %}
+  <ul class="auth-gets">
+    {# While only Google sign-up brings credits, the line says so, and without that button there are none to offer. #}
+    {% if trial_credits and (google_enabled or not trial_credits_google_only) %}
+    <li><span class="ui-amber">{{ icon('coins', 18) }}</span>{{ trial_credits | number }} {{ 'credit' if trial_credits == 1 else 'credits' }} for our AI models{{ ' when you continue with Google' if trial_credits_google_only }}</li>
+    {% endif %}
+    <li><span class="ui-violet">{{ icon('clock-counter-clockwise', 18) }}</span>{{ trial_days }}-day trial</li>
+  </ul>
+  {% if google_enabled %}
+  {{ google_button() }}
+  {% if registration_open %}{{ or_email() }}{% endif %}
+  {% endif %}
+  {% if registration_open %}
+  <form x-data="registerForm()" @submit.prevent="submit">
+    <div class="ui-field">
+      <label for="reg-email">Email</label>
+      <input id="reg-email" type="email" x-model="email" required autocomplete="email" placeholder="you@example.com" />
+    </div>
+    <div class="ui-field">
+      <label for="reg-username">Username</label>
+      <input id="reg-username" type="text" x-model="username" required minlength="3" autocomplete="username" placeholder="stock_creator" />
+    </div>
+    {{ password('reg-password', 'Password', 'new-password', 'Create a strong password', minlength=8) }}
+    {% if turnstile_enabled and turnstile_site_key %}
+    <div class="cf-turnstile auth-check" data-sitekey="{{ turnstile_site_key }}"></div>
+    {% endif %}
+    {{ form_error() }}
+    {{ submit('Create account', 'Creating account...') }}
+  </form>
+  {% endif %}
+  {% else %}
   <div class="ui-notice ui-notice-warn auth-notice" role="status">{{ icon('warning-circle') }}<span>{{ registration_closed_message }}</span></div>
+  {% endif %}
   <p class="auth-switch"><span class="ui-muted">Already registered?</span> <a class="auth-link" href="/login">Sign in</a></p>
 </div>
-{% endif %}
 {% endblock %}
-{# While registration is open the agreement stands by the button, so the foot only links. #}
-{% block foot %}{% if not registration_open %}<a href="/terms">Terms</a> and <a href="/privacy">Privacy Policy</a>{% endif %}{% endblock %}
+{# The agreement stands in the foot, so it covers Google's button as well as the form. #}
+{% block foot %}{% if registration_open or google_enabled %}By creating an account you agree to the <a href="/terms">Terms of Service</a> and <a href="/privacy">Privacy Policy</a>.{% else %}<a href="/terms">Terms</a> and <a href="/privacy">Privacy Policy</a>{% endif %}{% endblock %}

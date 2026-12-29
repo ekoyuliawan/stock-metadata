@@ -25,7 +25,7 @@ from app.domain.temporary_preview import PREVIEW_TTL
 from app.main import create_app
 from app.models import GenerationBatch, GenerationItem, TemporaryPreview
 from app.models.enums import BatchStatus, InputMode, ItemStatus, KeySource, PreviewStatus
-from app.repositories import credit_repo, generation_repo, user_repo
+from app.repositories import credit_repo, generation_repo, provider_repo, user_repo
 from app.schemas.provider import ApiKeyIn, ProviderUpdate
 from app.services.catalog_service import ScopedCatalog
 from app.services.periodic_sweeps import PeriodicSweeps
@@ -59,6 +59,7 @@ async def _configure_platform_gemini_key(app: FastAPI) -> None:
             gemini.id,
             ApiKeyIn(label="Primary Gemini Key", raw_key="platform-gemini-test-key-123456"),
         )
+        (await provider_repo.get_settings_row(session)).trial_credits_google_only = False
         await session.commit()
 
 

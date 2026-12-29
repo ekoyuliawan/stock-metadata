@@ -31,7 +31,14 @@
 <section>
   <h2 id="credits-and-the-trial">Credits and the trial</h2>
   <p>
+    {% if not trial_credits_google_only %}
     A new account gets a trial of {{ trial_days }} days with {{ trial_credits | number }} credits for our platform models.
+    {% elif google_enabled and trial_credits %}
+    A new account gets a trial of {{ trial_days }} days. An account made with Google also gets
+    {{ trial_credits | number }} credits for our platform models.
+    {% else %}
+    A new account gets a trial of {{ trial_days }} days.
+    {% endif %}
     Credits have no cash value and cannot be transferred. If an item fails, is canceled or is interrupted, the
     credits reserved for it are returned. Credits for completed items are not returned.
   </p>

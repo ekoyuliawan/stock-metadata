@@ -1,0 +1,5 @@
+# Google sign-in takes over an account only for addresses Google is authoritative for
+
+Emails are not verified at sign-up, so somebody may register another person's address and keep the password. When a person signs in with Google and an account with their address already exists, the account is linked only if Google runs that mailbox (the address ends in `@gmail.com`, or the ID token carries `hd`). Linking replaces the password with a random one and revokes every session, so whoever set the old password is locked out; the owner can set a new one with "Forgot password?". For any other address Google's `email_verified` only says the person could read that mailbox once, so the account keeps its password and Google sign-in is refused. Admin accounts never sign in through Google.
+
+What an account already holds (BYOK Connections, Context Presets, Batches) stays with it after linking. A person who registered early with their own Gmail keeps their work; somebody who registered a stranger's address first could leave such settings behind.

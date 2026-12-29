@@ -13,6 +13,7 @@ from app.core.rate_limit import RateLimiter, RedisSlidingWindowLimiter, SlidingW
 from app.db.session import create_engine, create_session_factory
 from app.services.batch_lifecycle import BatchLifecycle
 from app.services.events import EventBus, InMemoryEventBus, RedisEventBus
+from app.services.google_login import GoogleLoginService
 from app.services.mail import MailSender, SmtpMailSender
 from app.services.model_dispatcher import ModelDispatcher
 from app.services.periodic_sweeps import PeriodicSweeps
@@ -46,6 +47,7 @@ class Container:
     batches: BatchLifecycle
     processor: BatchProcessor
     turnstile: TurnstileService
+    google_login: GoogleLoginService
     limiter: RateLimiter
     mail: MailSender
     heartbeat: WorkerHeartbeat
@@ -148,6 +150,7 @@ async def build_container(settings: Settings, *, enqueue_via_taskiq: bool | None
         batches=batches,
         processor=processor,
         turnstile=turnstile,
+        google_login=GoogleLoginService(factory, http, settings),
         limiter=limiter,
         mail=mail,
         heartbeat=heartbeat,

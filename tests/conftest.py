@@ -19,7 +19,7 @@ from app.domain.catalog_scope import PLATFORM_SCOPE
 from app.domain.model_dispatcher import DiscoveryResult, InferenceSpec, PingSpec, VerifiedEndpoint
 from app.main import create_app
 from app.models.enums import PlanSlug, ProviderProtocol
-from app.repositories import user_repo
+from app.repositories import provider_repo, user_repo
 from app.schemas.provider import ApiKeyIn, ProviderUpdate
 from app.services import billing_service
 from app.services.ai_adapters.base import AdapterError, ProviderAdapter
@@ -215,5 +215,7 @@ async def test_app(tmp_path: Path) -> AsyncIterator[FastAPI]:
                 gemini.id,
                 ApiKeyIn(label="Primary Gemini Key", raw_key="platform-gemini-test-key-123456"),
             )
+            # Most tests sign up by email and spend the Trial Grant; by default only Google sign-ups get it.
+            (await provider_repo.get_settings_row(session)).trial_credits_google_only = False
             await session.commit()
         yield app

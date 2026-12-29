@@ -91,9 +91,48 @@
     font-weight: 600;
   }
 
+  /* Google's brand rules fix these colours in both themes. */
+  .auth .auth-google {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    height: 44px;
+    margin-top: 24px;
+    border: 1px solid #747775;
+    border-radius: 9px;
+    background: #fff;
+    color: #1f1f1f;
+    font-size: 15px;
+    font-weight: 600;
+    text-decoration: none;
+  }
+
+  .auth .auth-google:hover { background: #f2f2f2; }
+  .auth .auth-google:active { background: #e3e3e3; }
+
+  .auth-or {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 18px !important;
+    color: var(--mu);
+    font-size: 13px;
+  }
+
+  .auth-or::before,
+  .auth-or::after {
+    content: '';
+    flex: 1;
+    border-top: 1px solid var(--bd);
+  }
+
+  .auth-or + .ui-field,
+  .auth-or + form > .ui-field:first-child { margin-top: 18px; }
+  .auth-gets + form > .ui-field:first-child { margin-top: 24px; }
+
   .auth-aside { display: flex; justify-content: flex-end; margin-top: 6px !important; }
   .auth-check { display: flex; justify-content: center; margin-top: 14px; }
-  .auth-agree { margin-top: 14px !important; color: var(--mu); font-size: 13px; }
   .auth .ui-notice { margin-top: 16px; overflow-wrap: anywhere; }
   .auth .auth-submit { width: 100%; height: 44px; margin-top: 18px; font-size: 15px; }
   .auth-switch { margin-top: 16px !important; }
@@ -158,8 +197,9 @@
     .auth-form { max-width: none; margin: 0; padding: 22px 0 8px; }
     .auth-link { min-height: 44px; }
     /* A link inside a sentence: padding widens its target without moving the lines. */
-    :is(.auth-foot, .auth-agree) a { padding: 13px 0; }
+    .auth-foot a { padding: 13px 0; }
     .auth-secret .ui-btn { right: 2px; }
-    .auth .auth-submit { height: 50px; font-size: 16px; }
+    .auth .auth-submit,
+    .auth .auth-google { height: 50px; font-size: 16px; }
   }
 }

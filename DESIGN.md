@@ -51,6 +51,7 @@ Phosphor (`@phosphor-icons/core` 2.1.1, MIT), `fill` style, `bold` for thin shap
 - **Header:** brand, main menu with tiles, credits (links to `/history`), theme, avatar menu. Below 900 px the main menu becomes a bottom bar with icon and label.
 - **Page title:** `h1` and one short sentence over the gallery light, the primary button on the right. Content below is at most 1180 px wide.
 - **Buttons:** one yellow primary per screen. Others use `--el` or no background. Destructive actions are quiet red text and always ask first.
+- **Continue with Google:** Google's own button (white, `#747775` border, four-colour G), the same in dark and light, as high as the submit button, above the sign-in and register forms with "or use your email" under it.
 - **Dialogs:** native `<dialog>`, radius 16, at most 520 px wide, title 20, close button top right, actions at the bottom: back or cancel on the left, primary on the right.
 - **Menus:** open from their button towards free space, 12 px radius, rows 38 px (54 with a description), close on Escape, outside click and choice, and return focus.
 - **Tables:** a list with hairlines and a sticky header. Below 900 px each row becomes a two-line item. A page never scrolls sideways.
