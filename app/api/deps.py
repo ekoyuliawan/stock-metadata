@@ -3,12 +3,13 @@
 from collections.abc import AsyncIterator, Callable, Coroutine
 from typing import Annotated, Any
 
-from fastapi import Depends, Request
+from fastapi import Depends, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.container import Container
+from app.core.config import Settings
 from app.core.exceptions import AuthError, ForbiddenError, RateLimitError
-from app.core.security import verify_csrf
+from app.core.security import generate_csrf_token, verify_csrf
 from app.db.session import session_scope
 from app.models import User
 from app.models.enums import UserRole
@@ -33,6 +34,24 @@ async def get_db(container: ContainerDep) -> AsyncIterator[AsyncSession]:
 
 # scope="function" commits before the response is sent, so a success status means the data is saved.
 type DbSession = Annotated[AsyncSession, Depends(get_db, scope="function")]
+
+
+def set_auth_cookies(response: Response, settings: Settings, session_token: str) -> None:
+    """Sign the browser in: the session cookie and the CSRF cookie that goes with it."""
+    max_age = settings.session_expire_hours * 3600
+    for key, value, httponly in (
+        (SESSION_COOKIE, session_token, True),
+        (CSRF_COOKIE, generate_csrf_token(), False),
+    ):
+        response.set_cookie(
+            key=key,
+            value=value,
+            httponly=httponly,
+            samesite="lax",
+            secure=settings.cookie_secure,
+            max_age=max_age,
+            path="/",
+        )
 
 
 def client_ip(request: Request) -> str | None:

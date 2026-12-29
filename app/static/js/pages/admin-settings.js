@@ -21,6 +21,9 @@ const _SETTING_LABELS = {
   allow_free_byok: 'Own AI account after the trial',
   turnstile_enabled: 'Bot protection',
   turnstile_site_key: 'Site key',
+  trial_credits_google_only: 'Trial credits only with Google',
+  google_login_enabled: 'Google sign-in',
+  google_client_id: 'Client ID',
   base_prompt: 'Base instructions',
 };
 
@@ -43,6 +46,9 @@ window.adminSettings = function adminSettings() {
     moduleSnapshots: _snapshotModules(initialModules),
     expandedModules: {},
     turnstileSecretInput: '',
+    googleSecretInput: '',
+    showGoogleSecret: false,
+    redirectUri: boot.googleRedirectUri || '',
     testPrompt: 'Explain microstock metadata in one short sentence.',
     testing: false,
     saving: false,
@@ -73,11 +79,24 @@ window.adminSettings = function adminSettings() {
         !saved.turnstile_secret_set && 'Secret key',
       ].filter(Boolean);
     },
+    // Whether people can sign up with Google, judged by the saved settings.
+    googleReady() {
+      const saved = this.savedCfg;
+      return Boolean(saved.google_login_enabled && saved.google_client_id && saved.google_client_secret_set);
+    },
+    noTrialCredits() {
+      const saved = this.savedCfg;
+      return Boolean(saved.trial_credits > 0 && saved.trial_credits_google_only && !this.googleReady());
+    },
+    copyRedirectUri() {
+      return window.Metadata.copyText(this.redirectUri);
+    },
     changes() {
       const list = Object.keys(this.savedCfg)
         .filter((key) => this.cfg[key] !== this.savedCfg[key])
         .map((key) => _SETTING_LABELS[key] || key);
       if (this.turnstileSecretInput.trim()) list.push('Secret key');
+      if (this.googleSecretInput.trim()) list.push('Client secret');
       return list;
     },
     settingsDirty() {
@@ -101,6 +120,7 @@ window.adminSettings = function adminSettings() {
     discardChanges() {
       this.cfg = { ...this.savedCfg };
       this.turnstileSecretInput = '';
+      this.googleSecretInput = '';
       this.saveError = '';
       this.modules.forEach((m, idx) => {
         const snap = this.moduleSnapshots[m.id];
@@ -136,10 +156,13 @@ window.adminSettings = function adminSettings() {
     async saveSettings() {
       const payload = { ...this.cfg };
       delete payload.turnstile_secret_set;
+      delete payload.google_client_secret_set;
+      if (this.googleSecretInput.trim()) payload.google_client_secret = this.googleSecretInput.trim();
       if (this.turnstileSecretInput.trim()) payload.turnstile_secret = this.turnstileSecretInput.trim();
       this.cfg = await window.Metadata.apiFetch('/api/v1/admin/settings', { method: 'PUT', json: payload });
       this.savedCfg = { ...this.cfg };
       this.turnstileSecretInput = '';
+      this.googleSecretInput = '';
     },
     async resetPrompts() {
       if (this.resettingPrompts) return;

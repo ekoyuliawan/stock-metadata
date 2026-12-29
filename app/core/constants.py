@@ -62,10 +62,34 @@ REGISTRATION_CLOSED_MESSAGE: Final[str] = "Registration is not open yet. Please 
 TURNSTILE_VERIFY_URL: Final[str] = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
 MAX_REGENERATE: Final[int] = 3
 
+GOOGLE_AUTHORIZE_URL: Final[str] = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN_URL: Final[str] = "https://oauth2.googleapis.com/token"
+GOOGLE_ISSUERS: Final[tuple[str, str]] = ("https://accounts.google.com", "accounts.google.com")
+# What `/login?error=<code>` may say: never text from the address or from Google.
+GOOGLE_LOGIN_ERRORS: Final[dict[str, str]] = {
+    "canceled": "Sign-in with Google was canceled.",
+    "expired": "That sign-in took too long or was opened twice. Try again.",
+    "google": "Google could not sign you in. Try again in a moment.",
+    "unverified": "Google has not verified this email address. Use your email and password instead.",
+    "password_needed": "An account with this email already exists. Sign in with its password.",
+    "admin": "Admin accounts sign in with a password.",
+    "disabled": "This account is disabled.",
+    "too_many": "Too many attempts. Wait a while and try again.",
+    "off": "Sign-in with Google is not available right now.",
+}
+GOOGLE_LINKED_NOTICE: Final[str] = (
+    'Your account now uses Google. To use a password again, choose "Forgot password?" on the sign-in page.'
+)
+# Added when the takeover found Models on in the account's own Connections.
+GOOGLE_LINKED_MODELS_OFF_NOTICE: Final[str] = (
+    GOOGLE_LINKED_NOTICE
+    + " The models in your own AI connections are now off. In API Connections, turn on only the ones you added"
+    " yourself."
+)
 # Shown on the privacy policy and terms of service. Change the date whenever either text changes.
 LEGAL_OPERATOR_NAME: Final[str] = "AIdoforyou.com"
 LEGAL_CONTACT_EMAIL: Final[str] = "admin@aidoforyou.com"
-LEGAL_LAST_UPDATED: Final[str] = "27 December 2026"
+LEGAL_LAST_UPDATED: Final[str] = "29 December 2026"
 
 
 @dataclass(frozen=True)

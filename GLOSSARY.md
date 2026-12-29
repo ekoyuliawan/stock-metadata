@@ -188,7 +188,7 @@ The initial **Plan** given at registration, pairing a **Trial Grant** with a **T
 The 14-day period during which a **Contributor** on **Trial** may use the **Platform Catalog**; once it ends, remaining **Credits** stay in their balance until they move to a paid **Plan**.
 
 **Trial Grant**:
-The initial 20 **Credits** given to a new **Contributor** on **Trial**.
+The initial 20 **Credits** given to a new **Contributor** on **Trial** who registers with Google. An Admin can give them to email registrations too.
 
 **BYOK Free**:
 The free **Plan** limited strictly to **BYOK Connections**, with no **Platform Catalog** access even if the **Contributor** holds unused **Credits**.

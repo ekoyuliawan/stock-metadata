@@ -7,16 +7,17 @@ import vm from 'node:vm';
 const WORKSPACE_JS_PATH = path.resolve(process.cwd(), 'app/static/js/workspace.js');
 const SHELL_JS_PATH = path.resolve(process.cwd(), 'app/static/js/shell.js');
 
-function load({ isAdmin = false, elements = {} } = {}) {
+function load({ isAdmin = false, elements = {}, notice = '', timers = [] } = {}) {
   const window = {};
   const document = {
     documentElement: { classList: { contains: () => false, toggle() {}, add() {} } },
     getElementById: (id) => elements[id] ?? null,
     querySelector: () => null,
   };
-  const sandbox = { window, document };
+  const setTimeout = (run, delay) => timers.push(delay);
+  const sandbox = { window, document, setTimeout };
   vm.runInNewContext(fs.readFileSync(WORKSPACE_JS_PATH, 'utf8'), sandbox, { filename: WORKSPACE_JS_PATH });
-  window.Metadata.readJsonScript = () => ({ is_admin: isAdmin });
+  window.Metadata.readJsonScript = () => ({ is_admin: isAdmin, notice });
   vm.runInNewContext(fs.readFileSync(SHELL_JS_PATH, 'utf8'), sandbox, { filename: SHELL_JS_PATH });
   return { window, document, shell: window.metadataShell() };
 }
@@ -140,4 +141,29 @@ test('writes credits with thousands separators, whatever the language of the bro
   assert.equal(formatNumber(-1234), '-1,234');
   assert.equal(formatCredits(1), '1 credit');
   assert.equal(formatCredits(50000), '50,000 credits');
+});
+
+function started(options) {
+  const timers = [];
+  const loaded = load({ ...options, timers });
+  const { shell, window } = loaded;
+  window.Metadata.localizeTimestamps = () => {};
+  shell.$refs = {};
+  shell.$nextTick = (fn) => fn();
+  shell._bindGlobalListeners = () => {};
+  shell.init();
+  return { ...loaded, timers };
+}
+
+test('a notice from the server stays until it is dismissed', () => {
+  const { shell, timers } = started({ notice: 'Your account now uses Google.' });
+  assert.deepEqual(Array.from(shell.toasts, (t) => t.message), ['Your account now uses Google.']);
+  assert.deepEqual(timers, []);
+});
+
+test('an ordinary toast leaves by itself, and there is none without a notice', () => {
+  const { shell, timers } = started({});
+  assert.equal(shell.toasts.length, 0);
+  shell.pushToast({ message: 'Saved' });
+  assert.deepEqual(timers, [4500]);
 });

@@ -19,7 +19,7 @@ from app.domain.catalog_scope import PLATFORM_SCOPE
 from app.domain.model_dispatcher import DiscoveryResult, InferenceSpec, PingSpec, VerifiedEndpoint
 from app.main import create_app
 from app.models.enums import PlanSlug, ProviderProtocol
-from app.repositories import user_repo
+from app.repositories import provider_repo, user_repo
 from app.schemas.provider import ApiKeyIn, ProviderUpdate
 from app.services import billing_service
 from app.services.ai_adapters.base import AdapterError, ProviderAdapter
@@ -109,6 +109,13 @@ def install_fake_adapter(app: FastAPI, adapter: ProviderAdapter) -> None:
 
 def bearer_headers(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
+
+
+async def allow_email_trial_credits(app: FastAPI) -> None:
+    """For tests that sign up by email and spend the Trial Grant: by default only Google sign-ups get it."""
+    async with app.state.container.session_factory() as session:
+        (await provider_repo.get_settings_row(session)).trial_credits_google_only = False
+        await session.commit()
 
 
 async def activate_plan_by_email(app: FastAPI, email: str, plan_slug: PlanSlug) -> None:
@@ -216,4 +223,5 @@ async def test_app(tmp_path: Path) -> AsyncIterator[FastAPI]:
                 ApiKeyIn(label="Primary Gemini Key", raw_key="platform-gemini-test-key-123456"),
             )
             await session.commit()
+        await allow_email_trial_credits(app)
         yield app

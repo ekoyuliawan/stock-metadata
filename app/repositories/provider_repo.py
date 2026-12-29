@@ -223,6 +223,19 @@ async def list_models_for_provider(
     return list((await session.scalars(stmt.order_by(AIModel.fallback_priority, AIModel.label))).all())
 
 
+async def deactivate_models(session: AsyncSession, scope: CatalogScope) -> int:
+    """Turn every Model of the scope off, and say how many were on."""
+    result = await session.execute(
+        update(AIModel)
+        .where(
+            AIModel.provider_id.in_(select(AIProvider.id).where(scope_clause(scope))), AIModel.is_active.is_(True)
+        )
+        .values(is_active=False)
+        .execution_options(synchronize_session="fetch")
+    )
+    return int(result.rowcount or 0)  # type: ignore[attr-defined]
+
+
 async def clear_default(session: AsyncSession, scope: CatalogScope) -> None:
     provider_ids = select(AIProvider.id).where(scope_clause(scope))
     await session.execute(update(AIModel).where(AIModel.provider_id.in_(provider_ids)).values(is_default=False))

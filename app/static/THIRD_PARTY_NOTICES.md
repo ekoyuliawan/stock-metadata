@@ -7,6 +7,7 @@ Files in this folder that come from other projects.
 | `fonts/instrument-sans-*.woff2` | Instrument Sans, npm `@fontsource-variable/instrument-sans` | 6.0.0 | OFL-1.1, full text in `fonts/OFL.txt` |
 | Icon paths in `app/templates/components/_icons.html` | Phosphor, npm `@phosphor-icons/core` | 2.1.1 | MIT |
 | `img/services/*.svg` | LobeHub Icons, npm `@lobehub/icons-static-svg` | 1.107.0 | MIT |
+| The "G" logo in `app/templates/auth/_fields.html` | Google, [Sign in with Google branding guidelines](https://developers.google.com/identity/branding-guidelines) | | Google's trademark, used unchanged under those guidelines |
 | `js/vendor/alpine-3.17.6.min.js` | Alpine.js, npm `alpinejs` | 3.17.6 | MIT |
 
 The logos of AI services are trademarks of their owners. They only name the service a connection talks to.

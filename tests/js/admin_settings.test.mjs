@@ -156,3 +156,29 @@ test('an emptied number is not sent', async () => {
   assert.equal(page.calls.api.length, 0);
   assert.equal(page.saveError, 'Trial credits: enter a number.');
 });
+
+const GOOGLE_OFF = { google_login_enabled: false, google_client_id: '', google_client_secret_set: false };
+const GOOGLE_ON = { google_login_enabled: true, google_client_id: 'client', google_client_secret_set: true };
+
+test('warns that no one gets trial credits while they need Google and Google sign-in is not ready', () => {
+  const settings = { ...SETTINGS, ...GOOGLE_OFF, trial_credits_google_only: true };
+  const page = createPage({ settings, modules: [] });
+  assert.equal(page.noTrialCredits(), true);
+  page.savedCfg = { ...settings, ...GOOGLE_ON };
+  assert.equal(page.noTrialCredits(), false);
+  page.savedCfg = { ...settings, trial_credits_google_only: false };
+  assert.equal(page.noTrialCredits(), false);
+  page.savedCfg = { ...settings, trial_credits: 0 };
+  assert.equal(page.noTrialCredits(), false);
+});
+
+test('sends a typed Google client secret once, and never the flag that says one is saved', async () => {
+  const settings = { ...SETTINGS, ...GOOGLE_ON };
+  const page = createPage({ settings, modules: [] }, { reply: (url, options) => ({ ...settings, ...options.json }) });
+  page.googleSecretInput = ' new-google-secret ';
+  assert.equal(page.unsavedSummary(), 'Changed: Client secret');
+  await page.saveAll();
+  assert.equal(page.calls.api[0].json.google_client_secret, 'new-google-secret');
+  assert.equal('google_client_secret_set' in page.calls.api[0].json, false);
+  assert.equal(page.googleSecretInput, '');
+});

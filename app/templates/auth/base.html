@@ -32,5 +32,6 @@
 </div>
 {% endblock %}
 {% block scripts %}
+{% if boot_data %}<script id="auth-boot" type="application/json">{{ boot_data|tojson }}</script>{% endif %}
 <script src="/static/js/pages/auth.js?v={{ ASSET_VERSION }}"></script>
 {% endblock %}

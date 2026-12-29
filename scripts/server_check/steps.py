@@ -167,20 +167,30 @@ class ServerCheck:
         self.http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     def open(
-        self, path: str, *, token: str = "", body: bytes | None = None, headers: dict[str, str] | None = None
+        self,
+        path: str,
+        *,
+        token: str = "",
+        body: bytes | None = None,
+        headers: dict[str, str] | None = None,
+        method: str = "",
     ) -> Any:
         sent = dict(headers or {})
         if token:
             sent["Authorization"] = f"Bearer {token}"
-        return self.http.open(urllib.request.Request(self.base_url + path, data=body, headers=sent), timeout=30)
+        return self.http.open(
+            urllib.request.Request(self.base_url + path, data=body, headers=sent, method=method or None), timeout=30
+        )
 
-    def call(self, path: str, *, token: str = "", payload: object = None, body: bytes | None = None) -> Any:
-        """GET, or POST when there is a payload or a body. Returns the decoded JSON."""
+    def call(
+        self, path: str, *, token: str = "", payload: object = None, body: bytes | None = None, method: str = ""
+    ) -> Any:
+        """GET, or POST when there is a payload or a body, unless `method` says otherwise. Returns the decoded JSON."""
         headers = {"Content-Type": "application/octet-stream"}
         if payload is not None:
             body, headers = json.dumps(payload).encode(), {"Content-Type": "application/json"}
         try:
-            with self.open(path, token=token, body=body, headers=headers) as response:
+            with self.open(path, token=token, body=body, headers=headers, method=method) as response:
                 return json.load(response)
         except urllib.error.HTTPError as exc:
             reason = exc.read().decode(errors="replace")[:500]
@@ -246,6 +256,13 @@ class ServerCheck:
             payload={"provider_id": provider["id"], "model_id": MODEL_ID, "label": "Server check", "tier": "lite"},
         )
         self.model_row_id = model["id"]
+        # The Contributor of this check signs up by email, which brings no Trial Credits by default.
+        self.call(
+            "/api/v1/admin/settings",
+            token=self.admin_token,
+            payload={"trial_credits_google_only": False},
+            method="PUT",
+        )
 
     def balance(self) -> int:
         return int(self.call("/api/v1/auth/me", token=self.token)["credit_balance"])

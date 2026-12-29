@@ -14,11 +14,11 @@ from app.api.deps import (
     client_ip,
     rate_limit,
     require_csrf,
+    set_auth_cookies,
 )
-from app.container import Container
 from app.core.constants import REGISTRATION_CLOSED_MESSAGE
 from app.core.exceptions import AuthError, ForbiddenError
-from app.core.security import decode_token, generate_csrf_token
+from app.core.security import decode_token
 from app.schemas.auth import (
     CreditTransactionOut,
     ForgotPasswordRequest,
@@ -33,28 +33,6 @@ from app.schemas.common import MessageResponse
 from app.services import auth_service, catalog_service
 
 router = APIRouter(tags=["auth"])
-
-
-def _set_auth_cookies(response: Response, container: Container, session_token: str) -> None:
-    max_age = container.settings.session_expire_hours * 3600
-    response.set_cookie(
-        key=SESSION_COOKIE,
-        value=session_token,
-        httponly=True,
-        samesite="lax",
-        secure=container.settings.cookie_secure,
-        max_age=max_age,
-        path="/",
-    )
-    response.set_cookie(
-        key=CSRF_COOKIE,
-        value=generate_csrf_token(),
-        httponly=False,
-        samesite="lax",
-        secure=container.settings.cookie_secure,
-        max_age=max_age,
-        path="/",
-    )
 
 
 @router.post(
@@ -85,7 +63,7 @@ async def register(
         ip,
         request.headers.get("user-agent"),
     )
-    _set_auth_cookies(response, container, res.session_token)
+    set_auth_cookies(response, container.settings, res.session_token)
     return TokenResponse(
         access_token=res.access_token,
         refresh_token=res.refresh_token,
@@ -115,7 +93,7 @@ async def login(
         ip,
         request.headers.get("user-agent"),
     )
-    _set_auth_cookies(response, container, res.session_token)
+    set_auth_cookies(response, container.settings, res.session_token)
     return TokenResponse(
         access_token=res.access_token,
         refresh_token=res.refresh_token,

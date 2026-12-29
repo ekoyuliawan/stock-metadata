@@ -45,11 +45,16 @@
   const openWorkspace = () => { window.location.href = '/'; };
 
   window.loginForm = function loginForm() {
+    // A sign-in with Google that was turned away comes back to this page with its reason.
+    const boot = window.Metadata.readJsonScript?.('auth-boot', {}) || {};
     return {
       identifier: '',
       password: '',
       loading: false,
-      error: '',
+      error: boot.error || '',
+      init() {
+        if (this.error) focusOn(this, 'error');
+      },
       submit() {
         const body = { identifier: this.identifier, password: this.password, cf_turnstile_response: turnstileToken() };
         return send(this, '/api/v1/auth/login', body, openWorkspace);

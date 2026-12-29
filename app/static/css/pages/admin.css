@@ -272,6 +272,16 @@
   }
 
   .adm-secret input { min-width: 0; }
+
+  /* Shown whole: it has to match the one in Google Cloud letter for letter. */
+  .adm-address {
+    flex: 1;
+    min-width: 0;
+    align-self: center;
+    font: 500 13px/1.55 var(--mono);
+    overflow-wrap: anywhere;
+    user-select: all;
+  }
   .adm-secret .ui-btn { flex: none; height: 42px; width: 42px; }
 
   .ui-textarea.adm-code {

@@ -27,6 +27,10 @@ class AppSettingsOut(ORMModel):
     turnstile_enabled: bool
     turnstile_site_key: str
     turnstile_secret_set: bool = False
+    google_login_enabled: bool
+    google_client_id: str
+    google_client_secret_set: bool = False
+    trial_credits_google_only: bool
     base_prompt: str
 
 
@@ -49,6 +53,10 @@ class AppSettingsUpdate(BaseModel):
     turnstile_enabled: bool | None = None
     turnstile_site_key: str | None = Field(default=None, max_length=255)
     turnstile_secret: str | None = Field(default=None, max_length=255)
+    google_login_enabled: bool | None = None
+    google_client_id: str | None = Field(default=None, max_length=255)
+    google_client_secret: str | None = Field(default=None, max_length=255)
+    trial_credits_google_only: bool | None = None
     base_prompt: str | None = Field(default=None, min_length=20)
 
 

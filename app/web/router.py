@@ -8,12 +8,15 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from app.api.deps import ContainerDep, DbSession, OptionalUser
+from app.api.deps import ContainerDep, DbSession, OptionalUser, client_ip, set_auth_cookies
+from app.container import Container
 from app.core.constants import UI_LABELS, format_ui_label
 from app.core.exceptions import ForbiddenError
+from app.domain.google_identity import GoogleLoginFailure
 from app.models import User
 from app.models.enums import UserRole
 from app.services import web_context_service
+from app.services.google_login import STATE_SECONDS, GoogleLoginRefused
 
 APP_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = APP_DIR / "static"
@@ -39,6 +42,10 @@ templates.env.globals["UI_LABELS"] = UI_LABELS
 templates.env.globals["ASSET_VERSION"] = ASSET_VERSION
 router = APIRouter(include_in_schema=False)
 
+GOOGLE_COOKIE = "metadata_google"
+GOOGLE_COOKIE_PATH = "/auth/google"
+NOTICE_COOKIE = "metadata_notice"
+
 
 def _login_redirect() -> RedirectResponse:
     return RedirectResponse(url="/login", status_code=302)
@@ -52,15 +59,87 @@ def _ensure_admin(user: User | None) -> RedirectResponse | None:
     return None
 
 
+def _google_refused(failure: GoogleLoginFailure) -> RedirectResponse:
+    return RedirectResponse(url=f"/login?error={failure.value}", status_code=302)
+
+
+async def _within_limit(
+    request: Request, container: Container, bucket: str, max_calls: int = 20, window_seconds: int = 60
+) -> bool:
+    ok, _ = await container.limiter.check(f"{bucket}:{client_ip(request) or 'unknown'}", max_calls, window_seconds)
+    return ok
+
+
+@router.get("/auth/google")
+async def google_start(request: Request, container: ContainerDep) -> RedirectResponse:
+    if not await _within_limit(request, container, "auth_google_start"):
+        return _google_refused(GoogleLoginFailure.TOO_MANY)
+    try:
+        start = await container.google_login.start()
+    except GoogleLoginRefused as refused:
+        return _google_refused(refused.failure)
+    response = RedirectResponse(url=start.url, status_code=302)
+    response.set_cookie(
+        GOOGLE_COOKIE,
+        start.state_cookie,
+        max_age=STATE_SECONDS,
+        path=GOOGLE_COOKIE_PATH,
+        httponly=True,
+        samesite="lax",
+        secure=container.settings.cookie_secure,
+    )
+    return response
+
+
+@router.get("/auth/google/callback")
+async def google_callback(
+    request: Request,
+    container: ContainerDep,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+) -> RedirectResponse:
+    if not await _within_limit(request, container, "auth_google_callback"):
+        return _google_refused(GoogleLoginFailure.TOO_MANY)
+    try:
+        signed_in = await container.google_login.finish(
+            state_cookie=request.cookies.get(GOOGLE_COOKIE),
+            state=state,
+            code=code,
+            error=error,
+            ip=client_ip(request),
+            user_agent=request.headers.get("user-agent"),
+            # The bucket of email registration: one address makes that many accounts an hour either way.
+            may_create=lambda: _within_limit(request, container, "auth_register", 10, 3600),
+        )
+    except GoogleLoginRefused as refused:
+        response = _google_refused(refused.failure)
+    else:
+        response = RedirectResponse(url="/", status_code=302)
+        set_auth_cookies(response, container.settings, signed_in.session_token)
+        if signed_in.linked:
+            response.set_cookie(
+                NOTICE_COOKIE,
+                "google_linked_models_off" if signed_in.models_turned_off else "google_linked",
+                max_age=60,
+                httponly=True,
+                samesite="lax",
+                secure=container.settings.cookie_secure,
+            )
+    response.delete_cookie(GOOGLE_COOKIE, path=GOOGLE_COOKIE_PATH)
+    return response
+
+
 @router.get("/login", response_class=HTMLResponse)
 async def login_page(
     request: Request,
     session: DbSession,
     user: OptionalUser,
+    error: str = "",
 ) -> Any:
     if user is not None:
         return RedirectResponse(url="/", status_code=302)
-    ctx = await web_context_service.auth_page_ctx(request, session, "login")
+    ctx = await web_context_service.auth_page_ctx(request, session, "login", error=error)
     return templates.TemplateResponse(request, "auth/login.html", ctx)
 
 
@@ -126,7 +205,12 @@ async def metadata_workspace(
     if user is None:
         return _login_redirect()
     ctx = await web_context_service.metadata_ctx(request, session, user, container.batches)
-    return templates.TemplateResponse(request, "workspace/index.html", ctx)
+    notice = request.cookies.get(NOTICE_COOKIE)
+    ctx["notice"] = web_context_service.linked_notice(notice)
+    response = templates.TemplateResponse(request, "workspace/index.html", ctx)
+    if notice:
+        response.delete_cookie(NOTICE_COOKIE)
+    return response
 
 
 @router.get("/history", response_class=HTMLResponse)
