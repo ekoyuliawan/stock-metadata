@@ -12,12 +12,13 @@ import jwt
 import pytest
 from fastapi import FastAPI
 from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.constants import GOOGLE_LOGIN_ERRORS
 from app.core.security import hash_password
 from app.models import CreditTransaction, User
 from app.models.enums import UserRole
-from app.repositories import provider_repo
+from app.repositories import provider_repo, user_repo
 from app.services.google_login import GoogleLoginService
 from app.services.url_guard import SafeMockTransport
 from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD, bearer_headers, register_contributor
@@ -657,3 +658,46 @@ async def test_a_google_account_can_set_a_password_again(
     assert await _password_works(test_app, "rina.putri@gmail.com")
     client.cookies.clear()
     assert (await _sign_in(client, google, "code-2")).headers["location"] == "/"
+
+
+async def test_one_address_cannot_make_google_accounts_without_end(
+    test_app: FastAPI, client: httpx.AsyncClient, google: FakeGoogle
+) -> None:
+    await _turn_on(client)
+    before = await _count_users(test_app)
+    # The limit of email registration: ten an hour from one IP address, shared by both ways in.
+    for number in range(10):
+        res = await _sign_in(client, google, f"code-{number}", sub=str(number), email=f"p{number}@gmail.com")
+        assert res.headers["location"] == "/"
+        client.cookies.clear()
+
+    _refused(await _sign_in(client, google, "code-x", sub="x", email="px@gmail.com"), "too_many")
+
+    assert await _count_users(test_app) == before + 10
+    # Whoever already has an account still gets in.
+    assert (await _sign_in(client, google, "code-y", sub="0")).headers["location"] == "/"
+
+
+async def test_a_password_login_overtaken_by_the_takeover_gets_no_session(
+    test_app: FastAPI, client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _turn_on(client)
+    owner, _ = await _register(test_app, "rina.putri@gmail.com", "rina")
+    await owner.aclose()
+    read = user_repo.get_user_by_identifier
+
+    async def read_then_lose_the_password(session: AsyncSession, identifier: str) -> User | None:
+        user = await read(session, identifier)
+        assert user is not None
+        # What linking does, committed between reading the password hash and opening the session.
+        async with test_app.state.container.session_factory() as other:
+            await user_repo.link_oauth(other, user.id, "google", "1001", password_hash=hash_password("another-one"))
+            await other.commit()
+        return user
+
+    monkeypatch.setattr(user_repo, "get_user_by_identifier", read_then_lose_the_password)
+
+    res = await client.post("/api/v1/auth/login", json={"identifier": "rina", "password": PASSWORD})
+
+    assert res.status_code == 401
+    assert "metadata_session" not in res.cookies

@@ -122,7 +122,8 @@ async def login(
         raise AuthError("Invalid credentials.")
     if not user.is_active:
         raise ForbiddenError("This account is disabled.")
-    user.last_login_at = utcnow()
+    if not await user_repo.record_password_login(session, user.id, user.password_hash):
+        raise AuthError("Invalid credentials.")
     return await issue_session(session, settings, user, ip, user_agent)
 
 

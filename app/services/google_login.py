@@ -4,6 +4,7 @@ import base64
 import hashlib
 import hmac
 import secrets
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
 from urllib.parse import urlencode
@@ -17,6 +18,7 @@ from app.core.constants import GOOGLE_AUTHORIZE_URL, GOOGLE_ISSUERS, GOOGLE_TOKE
 from app.core.exceptions import AuthError, ConflictError
 from app.core.logging import get_logger
 from app.core.security import (
+    OAUTH_STATE_TYPE,
     create_oauth_state_token,
     decode_token,
     decrypt_secret,
@@ -41,7 +43,6 @@ log = get_logger("google_login")
 
 CALLBACK_PATH = "/auth/google/callback"
 STATE_SECONDS = 10 * 60
-_STATE_TYPE = "google_state"
 _ATTEMPTS = 3
 
 
@@ -138,11 +139,15 @@ class GoogleLoginService:
         error: str | None,
         ip: str | None,
         user_agent: str | None,
+        may_create: Callable[[], Awaitable[bool]],
     ) -> GoogleSignIn:
-        """Turn Google's answer into a session. The writes are committed when this returns."""
+        """Turn Google's answer into a session. The writes are committed when this returns.
+
+        `may_create` is asked before a new account is made.
+        """
         cfg = await self._config()
         try:
-            pending = decode_token(state_cookie or "", _STATE_TYPE, self._settings)
+            pending = decode_token(state_cookie or "", OAUTH_STATE_TYPE, self._settings)
         except AuthError as exc:
             raise GoogleLoginRefused(GoogleLoginFailure.EXPIRED) from exc
         if not _same(state, str(pending["state"])):
@@ -155,7 +160,7 @@ class GoogleLoginService:
         for _ in range(_ATTEMPTS):
             try:
                 async with self._sf() as session:
-                    result = await self._sign_in(session, identity, ip, user_agent)
+                    result = await self._sign_in(session, identity, ip, user_agent, may_create)
                     await commit_with_retry(session)
                 return result
             except ConflictError:
@@ -229,7 +234,12 @@ class GoogleLoginService:
         return GoogleLoginRefused(GoogleLoginFailure.GOOGLE)
 
     async def _sign_in(
-        self, session: AsyncSession, identity: GoogleIdentity, ip: str | None, user_agent: str | None
+        self,
+        session: AsyncSession,
+        identity: GoogleIdentity,
+        ip: str | None,
+        user_agent: str | None,
+        may_create: Callable[[], Awaitable[bool]],
     ) -> GoogleSignIn:
         linked = False
         user = await user_repo.get_user_by_oauth(session, GOOGLE_PROVIDER, identity.sub)
@@ -240,6 +250,8 @@ class GoogleLoginService:
                 raise GoogleLoginRefused(GoogleLoginFailure.UNVERIFIED)
             user = await user_repo.get_user_by_email(session, identity.email)
             if user is None:
+                if not await may_create():
+                    raise GoogleLoginRefused(GoogleLoginFailure.TOO_MANY)
                 user = await self._create(session, identity)
             else:
                 _require_allowed(user)

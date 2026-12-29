@@ -63,14 +63,16 @@ def _google_refused(failure: GoogleLoginFailure) -> RedirectResponse:
     return RedirectResponse(url=f"/login?error={failure.value}", status_code=302)
 
 
-async def _over_the_limit(request: Request, container: Container, bucket: str) -> bool:
-    ok, _ = await container.limiter.check(f"{bucket}:{client_ip(request) or 'unknown'}", 20, 60)
-    return not ok
+async def _within_limit(
+    request: Request, container: Container, bucket: str, max_calls: int = 20, window_seconds: int = 60
+) -> bool:
+    ok, _ = await container.limiter.check(f"{bucket}:{client_ip(request) or 'unknown'}", max_calls, window_seconds)
+    return ok
 
 
 @router.get("/auth/google")
 async def google_start(request: Request, container: ContainerDep) -> RedirectResponse:
-    if await _over_the_limit(request, container, "auth_google_start"):
+    if not await _within_limit(request, container, "auth_google_start"):
         return _google_refused(GoogleLoginFailure.TOO_MANY)
     try:
         start = await container.google_login.start()
@@ -97,7 +99,7 @@ async def google_callback(
     state: str | None = None,
     error: str | None = None,
 ) -> RedirectResponse:
-    if await _over_the_limit(request, container, "auth_google_callback"):
+    if not await _within_limit(request, container, "auth_google_callback"):
         return _google_refused(GoogleLoginFailure.TOO_MANY)
     try:
         signed_in = await container.google_login.finish(
@@ -107,6 +109,8 @@ async def google_callback(
             error=error,
             ip=client_ip(request),
             user_agent=request.headers.get("user-agent"),
+            # The bucket of email registration: one address makes that many accounts an hour either way.
+            may_create=lambda: _within_limit(request, container, "auth_register", 10, 3600),
         )
     except GoogleLoginRefused as refused:
         response = _google_refused(refused.failure)
