@@ -96,7 +96,7 @@
           const cost = this.tierCosts[column.tier] ?? 0;
           return {
             ...column,
-            cost: `${plural(cost, 'credit')} a file`,
+            cost: `${window.Metadata.formatCredits(cost)} a file`,
             ranked: column.ranked.filter(matches),
             manual: column.manual.filter(matches),
             empty: !column.ranked.length && !column.manual.length,

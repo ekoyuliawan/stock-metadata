@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
+import { numberHelpers } from './number_helpers.mjs';
 
 const HISTORY_JS_PATH = path.resolve(process.cwd(), 'app/static/js/pages/history.js');
 
@@ -21,6 +22,7 @@ function load({ boot = {}, hash = '', apiFetch = async () => ({ items: [] }) } =
     history: { replaceState: (state, title, url) => replaced.push(url) },
     addEventListener() {},
     Metadata: {
+      ...numberHelpers(),
       readJsonScript: () => boot,
       createCopyTracker: () => ({ copiedKey: '', copyField() {} }),
       setupDialogBackdropDismiss() {},
@@ -168,6 +170,7 @@ test('the export links name the format, and credit changes keep their sign', () 
   assert.equal(app.signed(5), '+5');
   assert.equal(app.signed(-5), '-5');
   assert.equal(app.signed(0), '0');
+  assert.equal(app.signed(-7654), '-7,654');
 });
 
 test('a row click opens Details, except on its buttons or while a menu is open', () => {

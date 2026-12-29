@@ -33,7 +33,7 @@
             <span class="ui-ellipsis ui-muted" x-text="u.email" :title="u.email"></span>
           </span>
           <span class="adm-plan ui-ellipsis" x-text="planLabel(u.plan_slug)"></span>
-          <span class="adm-credits ui-num"><span x-text="u.credit_balance"></span> <span class="ui-muted" x-text="u.credit_balance === 1 ? 'credit' : 'credits'"></span></span>
+          <span class="adm-credits ui-num"><span x-text="Metadata.formatNumber(u.credit_balance)"></span> <span class="ui-muted" x-text="u.credit_balance === 1 ? 'credit' : 'credits'"></span></span>
           <span class="adm-joined ui-muted ui-num" x-text="'Joined ' + joined(u)"></span>
           <button type="button" class="ui-btn ui-btn-sm adm-manage" @click="open(u)" :aria-label="'Manage ' + u.username">Manage</button>
         </li>

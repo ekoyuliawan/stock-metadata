@@ -105,3 +105,14 @@ async def test_each_media_batch_is_named_by_its_first_item_and_partial_refunds_a
         assert [e.delta for e in newest[:3]] == [5, 50, -10]
         assert all(a.balance_after - a.delta == b.balance_after for a, b in itertools.pairwise(newest))
     await engine.dispose()
+
+
+async def test_the_header_balance_has_thousands_separators(test_app: FastAPI) -> None:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=test_app), base_url="http://test") as client:
+        headers = await register_contributor(client, email="rich@example.com", username="rich")
+        async with test_app.state.container.session_factory() as session:
+            user = (await session.execute(select(User).where(User.username == "rich"))).scalar_one()
+            await credit_repo.adjust(session, user.id, 1_000_000 - user.credit_balance, "Top-up")
+            await session.commit()
+        page = await client.get("/history", headers=headers)
+    assert '<span id="header-credit-balance">1,000,000</span>' in page.text

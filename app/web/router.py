@@ -34,6 +34,7 @@ def asset_version(static_dir: Path) -> str:
 ASSET_VERSION = asset_version(STATIC_DIR)
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 templates.env.filters["ui_label"] = format_ui_label
+templates.env.filters["number"] = "{:,}".format
 templates.env.globals["UI_LABELS"] = UI_LABELS
 templates.env.globals["ASSET_VERSION"] = ASSET_VERSION
 router = APIRouter(include_in_schema=False)

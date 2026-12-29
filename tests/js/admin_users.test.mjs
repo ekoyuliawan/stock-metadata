@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
+import { numberHelpers } from './number_helpers.mjs';
 
 const SOURCE = path.resolve(process.cwd(), 'app/static/js/pages/admin-users.js');
 const PLANS = { trial: 'Trial', byok_free: 'BYOK Free', pro: 'Pro', agency: 'Agency' };
@@ -15,6 +16,7 @@ function createPage({ users = [user()], currentUserId = 'admin', answer = true, 
   const calls = { api: [], confirm: [], header: [], toasts: [] };
   const window = {
     Metadata: {
+      ...numberHelpers(),
       readJsonScript: () => ({ users, currentUserId }),
       toast: (message, kind) => calls.toasts.push([message, kind]),
       setupDialogBackdropDismiss() {},
@@ -109,6 +111,9 @@ test('previews the balance and refuses zero, negative and broken amounts', () =>
   page.creditMode = 'remove';
   page.amount = '85';
   assert.equal(page.creditPreview(), '86 becomes 1 credit');
+  page.open(user({ credit_balance: 7654821 }));
+  page.amount = '1000';
+  assert.equal(page.creditPreview(), '7,654,821 becomes 7,655,821 credits');
 });
 
 test('adding sends once, without a question, and updates the administrator header', async () => {

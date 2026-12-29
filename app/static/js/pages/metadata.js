@@ -15,7 +15,7 @@ const STATE_WORDS = {
 const TIER_ORDER = ['lite', 'flash', 'pro'];
 const SHOPS = [['adobe_stock', 'Adobe Stock'], ['shutterstock', 'Shutterstock'], ['freepik', 'Freepik']];
 const TRIAL_CLOSED_KEY = 'metadata_trial_notice_closed';
-const creditsText = (count) => `${count} ${count === 1 ? 'credit' : 'credits'}`;
+const creditsText = (count) => _workspaceRoot.Metadata.formatCredits(count);
 const extensionOf = (name) => (name.includes('.') ? name.split('.').pop().toUpperCase() : 'FILE');
 const kindOf = (name, type = '') => {
   if (type.startsWith('video/') || VIDEO_NAME.test(name)) return 'video';
@@ -402,7 +402,7 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
       return own ? [own, ...choices.filter((m) => m.id !== own.id)] : choices;
     },
     modelOptionLabel(m) {
-      const price = m.platform ? `${m.credit_cost} credits` : 'BYOK';
+      const price = m.platform ? creditsText(m.credit_cost) : 'BYOK';
       return `${m.label} (${m.provider_name}) [${window.Metadata.formatLabel('tier', m.tier)} · ${price}]`;
     },
     retryCostLabel() {
@@ -412,7 +412,7 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
       const model = choices.find((m) => m.id === modelId);
       if (!model) return '';
       const items = `${count} ${count === 1 ? 'item' : 'items'}`;
-      const price = model.platform ? `${model.credit_cost * count} credits` : '0 credits (BYOK)';
+      const price = model.platform ? creditsText(model.credit_cost * count) : '0 credits (BYOK)';
       return `Total: ${price} for ${items}`;
     },
     canRetryFailed() {
@@ -665,7 +665,8 @@ _workspaceRoot.workspaceApp = function workspaceApp() {
       return creditsText(this.requiredCredits());
     },
     shortageText() {
-      return this.insufficientCredits() ? `${this.requiredCredits()} needed, ${this.userCredits} left` : '';
+      const { formatNumber } = window.Metadata;
+      return this.insufficientCredits() ? `${formatNumber(this.requiredCredits())} needed, ${formatNumber(this.userCredits)} left` : '';
     },
     qualityRows() {
       const rank = (m) => (m.platform ? TIER_ORDER.indexOf(m.tier) : TIER_ORDER.length);

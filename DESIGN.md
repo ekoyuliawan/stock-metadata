@@ -32,7 +32,7 @@ Icon tiles have the same colour in both themes: violet `#7a4df0`, blue `#2380e8`
 
 Wall and title light (`--room`): API Connections and the default `#7a34e6`, History `#2380e8`, Admin `#d63a7c`. Studio takes the colour from the photo. The light of History and Admin is dimmed a little so that the sentence under the title keeps 4.5:1.
 
-- **Type:** Instrument Sans only, self-hosted, weights 500 and 600. Body 14.5/1.45 (15 on phones), small text 13, never below 12. Page title 28, card title 20 or 21, photo title in Studio 21. Numbers use `tabular-nums`. System monospace only for JSON, prompts and rules.
+- **Type:** Instrument Sans only, self-hosted, weights 500 and 600. Body 14.5/1.45 (15 on phones), small text 13, never below 12. Page title 28, card title 20 or 21, photo title in Studio 21. Numbers use `tabular-nums` and thousands separators (`Metadata.formatNumber`, or the `number` filter in templates). System monospace only for JSON, prompts and rules.
 - **Radius:** buttons and inputs 9, cards 14, dialogs and dock 16, chips and tiles 7.
 - **Height:** button 36, small button 32, primary in a page title 40, input 42, list row 52 to 62, header 56. Below 900 px every target is at least 44 px and inputs use 16 px type.
 - **Breakpoints:** 1180, 1100, 900 (phone layout), 380.
