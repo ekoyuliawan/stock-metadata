@@ -32,7 +32,7 @@
       <span x-show="notice()?.kind === 'error'"><span x-text="notice()?.text"></span>
         <a x-show="notice()?.signIn" href="/login">Sign in</a></span>
       {% if plan_slug == 'trial' %}
-      <span x-show="notice()?.kind === 'trial'">Trial: Lite ({{ cfg.tier_cost_lite }} credits) and Flash ({{ cfg.tier_cost_flash }} credits) are on. Pro and your own API keys are in <a href="/connections">API Connections</a>.</span>
+      <span x-show="notice()?.kind === 'trial'">Trial: Lite ({{ cfg.tier_cost_lite | number }} credits) and Flash ({{ cfg.tier_cost_flash | number }} credits) are on. Pro and your own API keys are in <a href="/connections">API Connections</a>.</span>
       <span x-show="notice()?.kind === 'trial_ended'">Your trial has ended. <a href="/connections">Connect your own API keys</a> to keep generating at 0 credits.</span>
       {% endif %}
     </p>
@@ -225,7 +225,7 @@
                           <strong class="ui-ellipsis" x-text="row.label"></strong>
                           <small class="ui-ellipsis" x-text="row.reason ? `${row.reason} · ${row.note}` : row.note"></small>
                         </span>
-                        <em class="ui-num" x-text="row.credits"></em>
+                        <em class="ui-num" x-text="Metadata.formatNumber(row.credits)"></em>
                       </button>
                     </template>
                   </div>

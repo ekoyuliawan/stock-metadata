@@ -78,7 +78,7 @@
     </nav>
     <a href="/history" class="ui-credits" title="Credit balance and history">
       <span class="ui-amber">{{ icon('coins', 20) }}</span>
-      <span><span id="header-credit-balance">{{ user.credit_balance }}</span> <span id="header-credit-unit">{{ 'credit' if user.credit_balance == 1 else 'credits' }}</span></span>
+      <span><span id="header-credit-balance">{{ user.credit_balance | number }}</span> <span id="header-credit-unit">{{ 'credit' if user.credit_balance == 1 else 'credits' }}</span></span>
     </a>
     {% include "components/_theme_button.html" %}
     <div class="ui-account" @keydown="onAccountKeydown($event)" @click.outside="closeAccountMenu()">

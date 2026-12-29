@@ -1021,9 +1021,13 @@
       padding: 0 max(12px, env(safe-area-inset-right, 0px)) 0 max(14px, env(safe-area-inset-left, 0px));
     }
 
-    .ui-brand { margin-right: auto; }
-    .ui-brand span { display: inline; overflow: hidden; text-overflow: ellipsis; }
-    .ui-credits { height: 44px; padding: 0 2px; }
+    .ui-brand { gap: 7px; margin-right: auto; }
+    .ui-brand span { display: inline; }
+    /* A long balance pushes the word "credits" to a second line, which is out of sight, so the name stays whole. */
+    .ui-brand,
+    .ui-head > .ui-btn { flex: none; }
+    .ui-credits { gap: 5px; height: 44px; padding: 0; }
+    .ui-credits > span:last-child { display: flex; flex-wrap: wrap; gap: 0 4px; height: 1.45em; overflow: hidden; }
     /* A 34px circle with a 44px target. */
     .ui-avatar { position: relative; width: 34px; height: 34px; margin: 0 5px 0 1px; }
     .ui-avatar::after { content: ''; position: absolute; inset: -5px; }

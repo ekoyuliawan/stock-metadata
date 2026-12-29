@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
+import { numberHelpers } from './number_helpers.mjs';
 
 const METADATA_JS_PATH = path.resolve(process.cwd(), 'app/static/js/pages/metadata.js');
 const WORKSPACE_JS_PATH = path.resolve(process.cwd(), 'app/static/js/workspace.js');
@@ -75,6 +76,7 @@ function createWorkspaceHarness({ boot = {}, apiFetchImpl = null } = {}) {
     },
     EventSource: StubEventSource,
     Metadata: {
+      ...numberHelpers(),
       readJsonScript() {
         return boot;
       },

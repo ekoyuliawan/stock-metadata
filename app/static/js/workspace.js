@@ -55,10 +55,14 @@ _metadataRoot.Metadata = Object.assign(_metadataRoot.Metadata || {}, (() => {
     return SERVICE_LOGOS.includes(slug) ? `/static/img/services/${slug}.svg` : '';
   }
 
+  /* The app is in English, so numbers are too, whatever the language of the browser. */
+  const formatNumber = (n) => Number(n).toLocaleString('en-US');
+  const formatCredits = (n) => `${formatNumber(n)} ${Number(n) === 1 ? 'credit' : 'credits'}`;
+
   function showCreditBalance(balance) {
     const amount = document.getElementById('header-credit-balance');
     const unit = document.getElementById('header-credit-unit');
-    if (amount) amount.textContent = balance;
+    if (amount) amount.textContent = formatNumber(balance);
     if (unit) unit.textContent = Number(balance) === 1 ? 'credit' : 'credits';
   }
 
@@ -255,6 +259,8 @@ _metadataRoot.Metadata = Object.assign(_metadataRoot.Metadata || {}, (() => {
     formatLabel,
     setupDialogBackdropDismiss,
     serviceLogo,
+    formatNumber,
+    formatCredits,
     showCreditBalance,
   };
 })());

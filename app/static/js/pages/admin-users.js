@@ -3,7 +3,7 @@ window.adminUsers = function adminUsers() {
   const LIST_LIMIT = 200; // The server sends at most this many accounts.
   const boot = window.Metadata.readJsonScript('admin-users-boot', { users: [], currentUserId: '' });
   const planLabel = (slug) => window.Metadata.formatLabel('plan', slug) || 'No plan';
-  const credits = (n) => `${n} ${n === 1 ? 'credit' : 'credits'}`;
+  const { formatNumber, formatCredits: credits } = window.Metadata;
   // A value the server refuses (422) arrives as a list, not as a sentence.
   const errorText = (e, fallback) => {
     const detail = e.data?.detail;
@@ -116,7 +116,7 @@ window.adminUsers = function adminUsers() {
       if (!n) return this.amount === '' ? `Balance now: ${credits(this.selected.credit_balance)}` : 'Enter a whole number above 0.';
       const balance = this.selected.credit_balance;
       if (this.creditMode === 'remove' && n > balance) return `This account has only ${credits(balance)}.`;
-      return `${balance} becomes ${credits(this.creditMode === 'remove' ? balance - n : balance + n)}`;
+      return `${formatNumber(balance)} becomes ${credits(this.creditMode === 'remove' ? balance - n : balance + n)}`;
     },
     canSaveCredits() {
       return this.creditAmount() > 0 && !this.savingCredits;

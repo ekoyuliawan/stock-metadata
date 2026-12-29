@@ -232,7 +232,8 @@ window.historyApp = function historyApp() {
     },
 
     signed(delta) {
-      return delta > 0 ? `+${delta.toLocaleString()}` : delta.toLocaleString();
+      const text = window.Metadata.formatNumber(delta);
+      return delta > 0 ? `+${text}` : text;
     },
   };
 };

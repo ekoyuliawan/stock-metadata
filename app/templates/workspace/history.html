@@ -128,7 +128,7 @@
     <section id="history-panel-credits" role="tabpanel" aria-labelledby="history-tab-credits" x-show="tab === 'credits'" x-cloak>
       <div class="hist-balance">
         <span class="ui-tile ui-tile-amber">{{ icon('coins', 22) }}</span>
-        <p><b class="ui-num" x-text="balance.toLocaleString()"></b><span class="ui-muted" x-text="balance === 1 ? 'credit left' : 'credits left'"></span></p>
+        <p><b class="ui-num" x-text="Metadata.formatNumber(balance)"></b><span class="ui-muted" x-text="balance === 1 ? 'credit left' : 'credits left'"></span></p>
       </div>
       <template x-if="credits.length === 0">
         <div class="ui-empty">
@@ -153,7 +153,7 @@
             </span>
             <time class="hist-when ui-muted ui-num" :datetime="c.created_at" :title="`UTC: ${c.created_at}`" x-text="dateTimeOf(c.created_at)"></time>
             <b class="hist-delta ui-num" :class="c.delta > 0 ? 'ui-green' : (c.delta < 0 ? 'ui-coral' : 'ui-muted')" x-text="signed(c.delta)"></b>
-            <span class="hist-after ui-muted ui-num" x-text="`${c.balance_after.toLocaleString()} after`"></span>
+            <span class="hist-after ui-muted ui-num" x-text="`${Metadata.formatNumber(c.balance_after)} after`"></span>
           </li>
         </template>
       </ul>

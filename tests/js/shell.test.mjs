@@ -126,7 +126,18 @@ test('writes the header balance with one credit in the singular', () => {
   const unit = { textContent: '' };
   const { window } = load({ elements: { 'header-credit-balance': balance, 'header-credit-unit': unit } });
   window.Metadata.showCreditBalance(1);
-  assert.deepEqual([balance.textContent, unit.textContent], [1, 'credit']);
+  assert.deepEqual([balance.textContent, unit.textContent], ['1', 'credit']);
   window.Metadata.showCreditBalance(0);
-  assert.deepEqual([balance.textContent, unit.textContent], [0, 'credits']);
+  assert.deepEqual([balance.textContent, unit.textContent], ['0', 'credits']);
+  window.Metadata.showCreditBalance(7657033);
+  assert.deepEqual([balance.textContent, unit.textContent], ['7,657,033', 'credits']);
+});
+
+test('writes credits with thousands separators, whatever the language of the browser', () => {
+  const { window } = load();
+  const { formatNumber, formatCredits } = window.Metadata;
+  assert.equal(formatNumber(1234567), '1,234,567');
+  assert.equal(formatNumber(-1234), '-1,234');
+  assert.equal(formatCredits(1), '1 credit');
+  assert.equal(formatCredits(50000), '50,000 credits');
 });

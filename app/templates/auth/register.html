@@ -12,7 +12,7 @@
 <form x-data="registerForm()" @submit.prevent="submit">
   <h1>Create an account</h1>
   <ul class="auth-gets">
-    <li><span class="ui-amber">{{ icon('coins', 18) }}</span>{{ trial_credits }} {{ 'credit' if trial_credits == 1 else 'credits' }} for our AI models</li>
+    <li><span class="ui-amber">{{ icon('coins', 18) }}</span>{{ trial_credits | number }} {{ 'credit' if trial_credits == 1 else 'credits' }} for our AI models</li>
     <li><span class="ui-violet">{{ icon('clock-counter-clockwise', 18) }}</span>{{ trial_days }}-day trial</li>
   </ul>
   <div class="ui-field">
