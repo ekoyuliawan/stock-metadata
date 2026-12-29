@@ -100,7 +100,7 @@ _Avoid_: two-phase, analyze-then-write
 The structured plan a **Model** writes before the **Metadata** in the same response: visual evidence, IP neutralization, commercial concept, applied **Prompt Modules**, and title and keyword strategy.
 
 **Base Prompt**:
-The **Admin**-maintained universal rules that every generation follows.
+The **Admin**-maintained universal rules that every generation follows. The real text is confidential and lives outside the repository.
 _Avoid_: system prompt
 
 **Prompt Module**:

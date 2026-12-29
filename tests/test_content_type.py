@@ -13,10 +13,9 @@ import pytest
 from alembic import command
 from fastapi import FastAPI
 
-from app.core.constants import DEFAULT_BASE_PROMPT, PREVIOUS_DEFAULT_BASE_PROMPT, UI_LABELS, format_ui_label
-from app.db.seed import seed_database
+from app.core.constants import BUILTIN_BASE_PROMPT, UI_LABELS, format_ui_label
 from app.domain.model_dispatcher import InferenceSpec, VerifiedEndpoint
-from app.models import AppSettings, GenerationItem
+from app.models import GenerationItem
 from app.models.enums import ExportFormat, ItemStatus
 from app.schemas.ai import GeneratedMetadata
 from app.services import csv_service
@@ -129,13 +128,13 @@ def test_build_user_text_instructs_vector_and_video_content_types() -> None:
     assert "media_type" not in video_text
 
 
-def test_default_base_prompt_defines_four_content_types() -> None:
-    assert "content_type" in DEFAULT_BASE_PROMPT
-    assert "CONTENT TYPE:" in DEFAULT_BASE_PROMPT
+def test_builtin_base_prompt_defines_four_content_types() -> None:
+    assert "content_type" in BUILTIN_BASE_PROMPT
+    assert "CONTENT TYPE:" in BUILTIN_BASE_PROMPT
     for canonical in ("'Photos'", "'Illustrations'", "'Vectors'", "'Videos'"):
-        assert canonical in DEFAULT_BASE_PROMPT
-    assert "media_type" not in DEFAULT_BASE_PROMPT
-    assert "MEDIA TYPE:" not in DEFAULT_BASE_PROMPT
+        assert canonical in BUILTIN_BASE_PROMPT
+    assert "media_type" not in BUILTIN_BASE_PROMPT
+    assert "MEDIA TYPE:" not in BUILTIN_BASE_PROMPT
 
 
 def _completed_item(filename: str, content_type: str) -> GenerationItem:
@@ -248,35 +247,6 @@ async def test_batch_api_exposes_content_type_exports_csv_and_regenerates(test_a
         assert detail_after.json()["items"][0]["content_type"] == "Illustrations"
 
 
-async def test_seed_database_upgrades_untouched_legacy_base_prompt_only(test_app: FastAPI) -> None:
-    container = test_app.state.container
-    async with container.session_factory() as session:
-        cfg = await session.get(AppSettings, 1)
-        assert cfg is not None
-        cfg.base_prompt = f"\n{PREVIOUS_DEFAULT_BASE_PROMPT.replace('\n', '\r\n')}  \n"
-        await session.commit()
-
-    async with container.session_factory() as session:
-        await seed_database(session, container.settings)
-
-    async with container.session_factory() as session:
-        cfg = await session.get(AppSettings, 1)
-        assert cfg is not None
-        assert cfg.base_prompt == DEFAULT_BASE_PROMPT
-
-        custom_prompt = "Custom Admin Base Prompt — do not overwrite."
-        cfg.base_prompt = custom_prompt
-        await session.commit()
-
-    async with container.session_factory() as session:
-        await seed_database(session, container.settings)
-
-    async with container.session_factory() as session:
-        cfg = await session.get(AppSettings, 1)
-        assert cfg is not None
-        assert cfg.base_prompt == custom_prompt
-
-
 def _seed_v0002_rows(db_path: Path, *, base_prompt: str) -> str:
     now = "2026-12-16 00:00:00"
     user_id = uuid.uuid4().hex
@@ -339,19 +309,8 @@ def _seed_v0002_rows(db_path: Path, *, base_prompt: str) -> str:
     return item_id
 
 
-@pytest.mark.parametrize(
-    ("initial_prompt", "expected_after_upgrade", "expected_after_downgrade"),
-    [
-        (f"  {PREVIOUS_DEFAULT_BASE_PROMPT}  ", DEFAULT_BASE_PROMPT, PREVIOUS_DEFAULT_BASE_PROMPT),
-        ("Custom admin prompt", "Custom admin prompt", "Custom admin prompt"),
-    ],
-)
-def test_alembic_migration_0003_renames_column_and_safely_upgrades_prompt(
-    tmp_path: Path,
-    initial_prompt: str,
-    expected_after_upgrade: str,
-    expected_after_downgrade: str,
-) -> None:
+def test_alembic_migration_0003_renames_column_and_keeps_the_prompt(tmp_path: Path) -> None:
+    initial_prompt = "Custom admin prompt"
     db_path = tmp_path / "migration.db"
     cfg = alembic_config_for(db_path)
 
@@ -366,7 +325,7 @@ def test_alembic_migration_0003_renames_column_and_safely_upgrades_prompt(
         row = conn.execute("SELECT content_type FROM generation_items WHERE id = ?", (item_id,)).fetchone()
         assert row == ("Illustrations",)
         prompt_row = conn.execute("SELECT base_prompt FROM app_settings WHERE id = 1").fetchone()
-        assert prompt_row == (expected_after_upgrade,)
+        assert prompt_row == (initial_prompt,)
 
     command.downgrade(cfg, "0002")
     with sqlite3.connect(db_path) as conn:
@@ -376,7 +335,7 @@ def test_alembic_migration_0003_renames_column_and_safely_upgrades_prompt(
         row = conn.execute("SELECT media_type FROM generation_items WHERE id = ?", (item_id,)).fetchone()
         assert row == ("Illustrations",)
         prompt_row = conn.execute("SELECT base_prompt FROM app_settings WHERE id = 1").fetchone()
-        assert prompt_row == (expected_after_downgrade,)
+        assert prompt_row == (initial_prompt,)
 
 
 def test_ui_labels_include_content_type_group() -> None:

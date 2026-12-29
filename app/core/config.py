@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     smtp_password: str = ""
     smtp_from: str = "no-reply@example.com"
 
+    # The service's own prompts, kept out of this public repository. Without the file the built-in generic ones apply.
+    prompts_file: str = "private/prompts.json"
+
     log_level: str = "INFO"
     seed_on_startup: bool = True
 

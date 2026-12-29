@@ -16,6 +16,10 @@ build/
 htmlcov/
 .coverage
 
+# The service's own prompts: this repository is public
+private/*
+!private/README.md
+
 # Local databases, secrets & logs
 .env
 .env.*

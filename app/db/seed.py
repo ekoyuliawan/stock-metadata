@@ -5,13 +5,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.constants import (
-    DEFAULT_BASE_PROMPT,
-    DEFAULT_PROMPT_MODULES,
+    BUILTIN_BASE_PROMPT,
+    BUILTIN_PROMPT_MODULES,
     DEFAULT_SEED_MODELS,
-    LEGACY_DEFAULT_BASE_PROMPTS,
     PROVIDER_PRESETS,
     normalize_base_prompt,
 )
+from app.core.default_prompts import load_default_prompts
 from app.core.security import hash_password
 from app.models import AIModel, AIProvider, AppSettings, Plan, PromptModule, User
 
@@ -38,18 +38,30 @@ async def seed_database(session: AsyncSession, settings: Settings) -> None:
             session.add(plan)
             existing_plans[slug] = plan
 
+    prompts = load_default_prompts(settings)
     if (cfg := await session.get(AppSettings, 1)) is None:
-        session.add(AppSettings(id=1, base_prompt=DEFAULT_BASE_PROMPT, max_upload_mb=5))
+        session.add(AppSettings(id=1, base_prompt=prompts.base_prompt, max_upload_mb=5))
     else:
         if cfg.max_upload_mb > 10 or cfg.max_upload_mb < 1:
             cfg.max_upload_mb = 5
-        if normalize_base_prompt(cfg.base_prompt) in LEGACY_DEFAULT_BASE_PROMPTS:
-            cfg.base_prompt = DEFAULT_BASE_PROMPT
+        # Only the untouched built-in text gives way to the private prompts file, never an Admin's own.
+        if normalize_base_prompt(cfg.base_prompt) == normalize_base_prompt(BUILTIN_BASE_PROMPT):
+            cfg.base_prompt = prompts.base_prompt
 
-    existing_modules = set((await session.scalars(select(PromptModule.slug))).all())
-    for idx, mod in enumerate(DEFAULT_PROMPT_MODULES):
-        if mod["slug"] not in existing_modules:
-            session.add(PromptModule(sort_order=idx, **mod))
+    existing_modules = {m.slug: m for m in (await session.scalars(select(PromptModule))).all()}
+    builtin_modules = {m["slug"]: m for m in BUILTIN_PROMPT_MODULES}
+    for idx, mod in enumerate(prompts.modules):
+        row = existing_modules.get(mod.slug)
+        if row is None:
+            session.add(PromptModule(sort_order=idx, **mod.model_dump()))
+        elif {
+            "slug": row.slug,
+            "title": row.title,
+            "trigger_condition": row.trigger_condition,
+            "content": row.content,
+        } == builtin_modules.get(mod.slug):
+            row.title, row.trigger_condition, row.content = mod.title, mod.trigger_condition, mod.content
+            row.sort_order = idx
 
     providers = {
         p.slug: p for p in (await session.scalars(select(AIProvider).where(AIProvider.owner_user_id.is_(None)))).all()

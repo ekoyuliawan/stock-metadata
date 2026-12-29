@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.config import get_settings as get_app_settings
-from app.core.constants import DEFAULT_BASE_PROMPT, DEFAULT_PROMPT_MODULES
+from app.core.default_prompts import load_default_prompts
 from app.core.exceptions import ConflictError, DomainValidationError, NotFoundError
 from app.core.security import encrypt_secret
 from app.db.base import utcnow
@@ -69,18 +69,24 @@ async def update_settings(
     return serialize_settings(cfg)
 
 
-async def reset_prompts_to_default(session: AsyncSession) -> AppSettingsOut:
+async def reset_prompts_to_default(session: AsyncSession, settings: Settings) -> AppSettingsOut:
+    try:
+        prompts = load_default_prompts(settings)
+    except RuntimeError as exc:
+        raise ConflictError(f"{exc}. Nothing was changed.") from exc
+    if not prompts.private:  # the generic built-in text would silently replace the real prompts
+        raise ConflictError("The private prompts file is missing, so nothing can be restored. Nothing was changed.")
     cfg = await provider_repo.get_settings_row(session)
-    cfg.base_prompt = DEFAULT_BASE_PROMPT
+    cfg.base_prompt = prompts.base_prompt
     existing = {m.slug: m for m in await provider_repo.list_modules(session)}
-    for idx, mod in enumerate(DEFAULT_PROMPT_MODULES):
-        row = existing.get(mod["slug"])
+    for idx, mod in enumerate(prompts.modules):
+        row = existing.get(mod.slug)
         if row is None:
-            session.add(PromptModule(sort_order=idx, **mod))
+            session.add(PromptModule(sort_order=idx, **mod.model_dump()))
         else:
-            row.title = mod["title"]
-            row.trigger_condition = mod["trigger_condition"]
-            row.content = mod["content"]
+            row.title = mod.title
+            row.trigger_condition = mod.trigger_condition
+            row.content = mod.content
             row.is_active = True
             row.sort_order = idx
     await session.flush()
