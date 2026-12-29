@@ -117,7 +117,7 @@
       {% endcall %}
       {% call setting('adm-g-redirect', 'Redirect address', 'Add this to the OAuth client under "Authorized redirect URIs".') %}
       <div class="adm-secret">
-        <input id="adm-g-redirect" type="text" readonly :value="redirectUri" aria-describedby="adm-g-redirect-help" />
+        <output id="adm-g-redirect" class="adm-address" x-text="redirectUri" aria-describedby="adm-g-redirect-help"></output>
         <button type="button" class="ui-btn ui-btn-ghost ui-btn-icon" @click="copyRedirectUri()" aria-label="Copy redirect address">{{ icon('copy', 16) }}</button>
       </div>
       {% endcall %}

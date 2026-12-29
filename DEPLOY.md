@@ -96,7 +96,7 @@ SMTP_FROM=no-reply@aidoforyou.com
 
 4. **Siapkan kunci Turnstile sebelum situs dibuka untuk umum.** Di Production Mode, pendaftaran tertutup sampai Turnstile aktif dan kedua kuncinya terisi. Login tetap bisa dipakai.
    - Buat widget Turnstile untuk domain situs di dashboard Cloudflare.
-   - Sesudah stack berjalan, login sebagai Admin, buka Settings › Bot Protection, isi Site Key dan Secret Key, aktifkan, lalu simpan.
+   - Sesudah stack berjalan, login sebagai Admin, buka Settings › Sign-in, bagian Bot protection, isi Site Key dan Secret Key, aktifkan, lalu simpan.
    - Biarkan `ALLOW_REGISTRATION_WITHOUT_TURNSTILE` tidak diisi atau `false`. Nilai `true` hanya untuk pemeriksaan otomatis tanpa kunci.
 
 5. **Penuhi janji halaman `/privacy` dan `/terms` sebelum situs dibuka untuk umum.**
@@ -108,6 +108,15 @@ SMTP_FROM=no-reply@aidoforyou.com
    - File ini tidak ada di Git atau di image, jadi kirim terpisah (misalnya `scp`) ke `/opt/stock-metadata/private/prompts.json`, lalu `chmod 644` supaya container bisa membacanya. Formatnya di `private/README.md`.
    - Sesudah menyala, log `stock-metadata-web` tidak boleh memuat `private_prompts_file_missing`. Kalau filenya baru ditaruh belakangan, nyalakan ulang `stock-metadata-web`: prompt umum yang belum diubah diganti dengan isi file.
    - Sesudah itu prompt diubah di Admin › Settings › Prompts, dan ikut dalam cadangan database. Simpan `private/` saat memasang rilis baru.
+
+7. **Login Google (opsional).** Tombol "Continue with Google" baru muncul setelah Client ID dan Client secret diisi di Admin. Selama belum, akun baru tidak mendapat Credits trial, karena bawaannya trial hanya untuk pendaftar Google (bisa diubah di Admin › Settings › Prices and trial).
+   - Buka [Google Auth Platform](https://console.developers.google.com/auth/clients) di Google Cloud, buat project, lalu tekan **Get started**: isi nama aplikasi dan email dukungan, pilih Audience **External**.
+   - Di **Branding**, isi Authorized domain `aidoforyou.com`, link privasi `https://metadata.aidoforyou.com/privacy`, dan link ketentuan `https://metadata.aidoforyou.com/terms`.
+   - Di **Clients**, tekan **Create client**, pilih **Web application**, lalu isi **Authorized redirect URIs**: `https://metadata.aidoforyou.com/auth/google/callback` dan, untuk mencoba di laptop, `http://localhost:8000/auth/google/callback`. Alamat persisnya juga tertulis di Admin.
+   - Salin Client ID dan Client secret saat itu juga: secret hanya ditampilkan sekali. Jangan menaruhnya di GitHub atau di `.env`.
+   - Di **Audience**, tekan **Publish app** supaya statusnya **In production**. Aplikasi ini hanya meminta `openid` dan `email`, jadi tidak perlu daftar test user dan tidak kena batas 100 pengguna.
+   - Login sebagai Admin, buka Settings › Sign-in, bagian Google sign-in, isi kedua kunci, aktifkan, lalu simpan. `APP_URL` di `.env` harus sama dengan alamat situs, karena redirect URI dibuat dari situ.
+   - Nama dan logo aplikasi baru tampil di layar Google setelah verifikasi brand, yang meminta halaman depan publik. Saat ini `/` langsung ke halaman masuk, jadi yang tampil hanya nama domain.
 
 > **Catatan Shared `tmpfs` Ephemeral Transit:**
 > - Tidak ada bucket S3/R2 pihak ketiga: `stock-metadata-web`, `worker`, dan `scheduler` berbagi volume RAM `transit_media` (`tmpfs` `256m,mode=1777`) di `/var/tmp/stock-metadata-transit`.

@@ -60,7 +60,9 @@
     margin-top: 12px !important;
   }
 
-  .auth-gets li { display: flex; align-items: center; gap: 9px; }
+  /* A long line, such as who gets the credits, wraps beside its icon. */
+  .auth-gets li { display: flex; align-items: flex-start; gap: 9px; text-wrap: balance; }
+  .auth-gets li > span { flex: none; margin-top: 1px; }
 
   .auth-secret { position: relative; }
   .auth-secret input { padding-right: 46px !important; }
