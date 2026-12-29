@@ -10,6 +10,7 @@ Applies to every code change for a GitHub issue, ticket, feature, or bugfix—wh
    - **Parent spec inheritance:** if `parent_issue_url` is not null, fetch the parent spec issue the same way so its `## Implementation Decisions` and `## Testing Decisions` supply the pre-agreed architecture and test seams.
    - **Parent spec routing:** if `<n>` itself has open sub-issues (`sub_issues_summary.total > sub_issues_summary.completed`), inspect the unblocked frontier (**Frontier query** in `docs/agents/issue-tracker.md`) and ask the user whether to orchestrate the full task graph via `/implement-spec` or implement the first unblocked frontier sub-issue via the single-issue lifecycle (highlighting `(Recommended)` based on ticket count and parallelism).
    - Read `GLOSSARY.md`, relevant ADRs in `docs/adr/`, and `CODING_STANDARDS.md`.
+   - **UI gate:** when the change touches how a page looks, read `docs/agents/ui-ticket.md` now; its checks (K2 comparison, `break-ui`, Tinjauan tampilan) are mandatory before the PR.
    - Sync `main` (`git checkout main; git pull --ff-only`), record the base commit SHA (`git rev-parse HEAD`), and check out a dedicated branch (`fix/<slug>-<n>` or `feat/<slug>-<n>`; a cloud thread uses the branch assigned to its session).
 
 2. **Unisolated / hard bug on-ramp (`diagnosing-bugs`) OR pre-agreed seams & `tdd` (`red → green`):**
@@ -28,7 +29,7 @@ Applies to every code change for a GitHub issue, ticket, feature, or bugfix—wh
 
 5. **Pull Request (`/pr`):**
    - Read `pr` (`SKILL.md`).
-   - Push the feature branch (`git push -u origin HEAD`) and open a GitHub PR targeting `main` with the **Open a PR** command in `docs/agents/issue-tracker.md`, using the `pr` template (`Summary`, `Evidence`, `Merge Danger`).
+   - Push the feature branch (`git push -u origin HEAD`) and open a GitHub PR targeting `main` with the **Open a PR** command in `docs/agents/issue-tracker.md`, using the `pr` template (`Summary`, `Evidence`, `Merge Danger`), plus `## Uji tampilan` for a change to how a page looks (`docs/agents/ui-ticket.md`).
    - **Sub-issue closing rule:** when `<n>` is a sub-issue of a parent spec with other sub-issues still open, write `Closes #<n>` and `Part of #<parent>`—do **not** close `#<parent>` until the final open sub-issue is resolved (or when `/implement-spec` lands the full integration PR).
 
 6. **Contextual next-step recommendation:**

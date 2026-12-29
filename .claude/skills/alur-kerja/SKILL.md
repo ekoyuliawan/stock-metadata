@@ -19,7 +19,7 @@ Aturan di sini menang atas skill lain di `.claude/skills/` bila berbeda.
 - Pertahankan model yang sama dari awal sampai akhir thread.
 - Pisahkan rencana dan eksekusi: Opus menulis issue, lalu setiap eksekusi dikerjakan di thread (sesi) baru dengan Sonnet.
 - Satu issue dikerjakan di satu thread. Perbaikan kecil hasil review tetap di sesi PR tersebut.
-- Issue untuk eksekusi memuat: keputusan yang sudah diambil, file terkait, perintah tes, kriteria selesai, serta model dan effort.
+- Issue untuk eksekusi memuat: keputusan yang sudah diambil, file terkait, perintah tes, kriteria selesai, serta model dan effort. Issue yang mengubah tampilan juga menunjuk `docs/agents/ui-ticket.md` dan gambar K2 halamannya.
 
 ## Tes
 
@@ -47,6 +47,8 @@ Satu ronde: kirim semua pertanyaan sekaligus, masing-masing dengan saran jawaban
 
 - Perubahan yang menyentuh Credits, login, keamanan, atau migrasi: satu subagent reviewer, mencakup kedua sumbu `code-review` (Standards dan Spec).
 - Perubahan lain: review sendiri.
+- Perubahan tampilan: ditambah `break-ui` dan tinjauan tampilan menurut `docs/agents/ui-ticket.md`. Keduanya wajib dan hasilnya ditulis di PR.
+- Audit di `rancang-tampilan` memakai satu subagent penilai, karena yang menggambar tidak menilai.
 
 ## Merge
 

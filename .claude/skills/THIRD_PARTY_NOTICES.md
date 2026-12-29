@@ -1,6 +1,6 @@
 # Third-party notices
 
-`alur-kerja` and `ahli-ui-ux` belong to this project. The design skills below are unmodified copies from their own sources; each folder carries its upstream license file.
+`alur-kerja`, `ahli-ui-ux` and `rancang-tampilan` belong to this project. The design skills below are unmodified copies from their own sources; each folder carries its upstream license file.
 
 | Folder | Source | Version | License |
 | --- | --- | --- | --- |

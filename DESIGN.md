@@ -75,7 +75,10 @@ Only as an answer to an action or to mark something as finished: 120 to 200 ms, 
 
 ## Definition of done for a page
 
+How to check each point, and what the PR must report: `docs/agents/ui-ticket.md`.
+
 1. Compared with its image in `docs/design/k2/screens/` at 1366×860 and 390×844, in dark and light.
 2. Checked with the worst-case demo data (`break-ui`): long names, zero items, 50 items, large numbers. Nothing overflows or is cut without an ellipsis.
 3. Every function of the old page still works, by keyboard too, with a visible focus ring. Text contrast is at least 4.5:1.
 4. No new inline `style`, raw colour or remote asset.
+5. Reviewed against the K2 image and the `impeccable` rubric (Tinjauan tampilan), with no P0 or P1 left.
