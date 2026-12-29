@@ -127,6 +127,13 @@ class _Demo:
         self.session.add(User(email=EMPTY_EMAIL, username="empty", password_hash=password_hash, role=UserRole.MEMBER))
         return admin, EMPTY_EMAIL
 
+    async def google_sign_in(self) -> None:
+        """On, so the sign-in pages show their button. The keys are not real."""
+        cfg = await provider_repo.get_settings_row(self.session)
+        cfg.google_login_enabled = True
+        cfg.google_client_id = self.name("123456789012-demo.apps.googleusercontent.com", 200)
+        cfg.google_client_secret_encrypted = encrypt_secret("demo-google-secret", self.settings)
+
     async def _add_key(
         self, provider: AIProvider, raw_key: str, *, resting: bool = False, requests: int = 412
     ) -> None:
@@ -326,6 +333,7 @@ async def load(session: AsyncSession, settings: Settings, *, worst: bool) -> Acc
     await seed_database(session, settings)
     demo = _Demo(session, settings, worst=worst)
     admin, empty = await demo.users()
+    await demo.google_sign_in()
     platform = await demo.platform_catalog()
     byok = await demo.byok_catalog(admin)
     await demo.batches(admin, platform, byok)

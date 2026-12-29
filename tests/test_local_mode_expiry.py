@@ -25,7 +25,7 @@ from app.domain.temporary_preview import PREVIEW_TTL
 from app.main import create_app
 from app.models import GenerationBatch, GenerationItem, TemporaryPreview
 from app.models.enums import BatchStatus, InputMode, ItemStatus, KeySource, PreviewStatus
-from app.repositories import credit_repo, generation_repo, provider_repo, user_repo
+from app.repositories import credit_repo, generation_repo, user_repo
 from app.schemas.provider import ApiKeyIn, ProviderUpdate
 from app.services.catalog_service import ScopedCatalog
 from app.services.periodic_sweeps import PeriodicSweeps
@@ -34,6 +34,7 @@ from app.services.worker_watch import WorkerWatch
 from app.worker.queue import InProcessTaskQueue
 from tests.conftest import (
     FakeProviderAdapter,
+    allow_email_trial_credits,
     bootstrap_sqlite_schema,
     build_local_file_settings,
     install_fake_adapter,
@@ -59,8 +60,8 @@ async def _configure_platform_gemini_key(app: FastAPI) -> None:
             gemini.id,
             ApiKeyIn(label="Primary Gemini Key", raw_key="platform-gemini-test-key-123456"),
         )
-        (await provider_repo.get_settings_row(session)).trial_credits_google_only = False
         await session.commit()
+    await allow_email_trial_credits(app)
 
 
 async def _upload_temporary_preview(
@@ -408,6 +409,7 @@ async def test_local_mode_expiry_uses_commit_with_retry_and_isolates_errors_from
     async with app1.router.lifespan_context(app1):
         container1 = app1.state.container
         await stop_watchdog(app1)
+        await allow_email_trial_credits(app1)
 
         transport1 = httpx.ASGITransport(app=app1)
         async with httpx.AsyncClient(transport=transport1, base_url="http://testserver") as client1:
@@ -545,6 +547,7 @@ async def test_production_mode_skips_expiry_on_web_startup_and_watchdog(
     # Seed expired Temporary Previews, a stale orphan file, and a stale in-flight Item.
     seed_app = create_app(local_seed_settings)
     async with seed_app.router.lifespan_context(seed_app):
+        await allow_email_trial_credits(seed_app)
         transport = httpx.ASGITransport(app=seed_app)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
             headers = await register_contributor(

@@ -111,6 +111,13 @@ def bearer_headers(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
+async def allow_email_trial_credits(app: FastAPI) -> None:
+    """For tests that sign up by email and spend the Trial Grant: by default only Google sign-ups get it."""
+    async with app.state.container.session_factory() as session:
+        (await provider_repo.get_settings_row(session)).trial_credits_google_only = False
+        await session.commit()
+
+
 async def activate_plan_by_email(app: FastAPI, email: str, plan_slug: PlanSlug) -> None:
     async with app.state.container.session_factory() as session:
         user = await user_repo.get_user_by_email(session, email)
@@ -215,7 +222,6 @@ async def test_app(tmp_path: Path) -> AsyncIterator[FastAPI]:
                 gemini.id,
                 ApiKeyIn(label="Primary Gemini Key", raw_key="platform-gemini-test-key-123456"),
             )
-            # Most tests sign up by email and spend the Trial Grant; by default only Google sign-ups get it.
-            (await provider_repo.get_settings_row(session)).trial_credits_google_only = False
             await session.commit()
+        await allow_email_trial_credits(app)
         yield app
