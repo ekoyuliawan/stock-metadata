@@ -177,6 +177,7 @@ def app_environment(work: Path, password: str) -> dict[str, str]:
     return {
         **os.environ,
         "PYTHONPATH": str(ROOT),
+        "PROMPTS_FILE": "",  # demo screenshots must never show the private prompts
         "APP_ENV": "development",
         "DATABASE_URL": f"sqlite+aiosqlite:///{(work / 'shots.db').as_posix()}",
         "TASK_QUEUE_BACKEND": "inprocess",

@@ -178,135 +178,41 @@ def format_ui_label(value: str | None, group: str) -> str:
     return raw.replace("_", " ").title()
 
 def normalize_base_prompt(text: str) -> str:
-    """Normalize line endings and surrounding whitespace for default-prompt comparisons."""
+    """Normalize line endings and surrounding whitespace for built-in prompt comparisons."""
     return text.replace("\r\n", "\n").strip()
 
 
-PREVIOUS_DEFAULT_BASE_PROMPT: Final[str] = """You are an expert multimodal Adobe Stock metadata architect.
+# Generic on purpose: this repository is public. The prompts the service really uses live in the database and in
+# the private prompts file (`default_prompts`). Never paste their text into code, tests, docs, issues or PRs.
+BUILTIN_BASE_PROMPT: Final[str] = """You write Adobe Stock metadata for the attached asset or text concept.
 
-Analyze the visual asset (or text concept) and return valid JSON based strictly on visual evidence.
-Never guess or embellish unsupported facts. Prefer visible evidence over inference.
+Describe only what is visible or stated. First fill in pre_generation_audit, then output content_type, category,
+title and keywords as valid JSON.
 
-== DETERMINISM ==
-Produce the single most probable, canonical and accurate description. Avoid poetic flourishes and obscure synonyms.
-Prefer universally searched stock terms with maximum visual ground-truth alignment.
+- CONTENT TYPE: 'Photos', 'Illustrations', 'Vectors' or 'Videos'.
+- CATEGORY: the one category that fits best.
+- TITLE: 45 to 150 characters, a plain English phrase.
+- KEYWORDS: up to 49, most relevant first, separated by commas.
+- Do not use brand names, trademarks or names of real people."""
 
-== WORKFLOW (STRICT ORDER) ==
-1. pre_generation_audit: detect which specific modules apply (detected_modules, using module ids), list literal visual
-   evidence, sweep for intellectual property and plan its neutralization, write a commercial_concept sentence (commercial
-   theme first, then literal facts), then plan the category/title strategy and keyword strategy.
-2. Then output media_type, category, title and keywords strictly following that audit and the active modules below.
-   If Additional Context is provided by the user, fuse its intent into the commercial concept.
-
-== ADOBE STOCK RULES ==
-- CATEGORY: choose the ONE most accurate category. Prefer the overarching commercial theme over literal objects
-  (a keto diet flat lay is 'Lifestyle' or 'Science', not just 'Food'; a corporate meeting is 'Business', not 'People').
-- INTELLECTUAL PROPERTY BAN: no company names, brands, products, logos, trademarks, real people, celebrities or
-  fictional characters in title or keywords. Generalize them ('iPhone' -> 'smartphone').
-- TITLE: 45 to 150 characters (hard maximum 200). Commercial concept first, then literal subjects and actions.
-  Natural English phrase in sentence case. No colons, no ALL CAPS, no keyword lists, no file extensions, no camera numbers.
-- KEYWORDS: up to 49 relevant keywords, most important first.
-  * Tier 1: the most important words mirrored from the title (commercial intent + primary literal facts).
-  * Tier 2: secondary objects, visible details, relevant conceptual extensions.
-  * Tier 3: composition, angle, colors, lighting, setting.
-  * Keep words SEPARATE ('red', 'apple', 'fresh'); compound phrases only for standard industry concepts
-    ('flat lay', 'copy space', 'white background', 'no people', 'low carb').
-  * No taxonomic dumping or synonym spam. Singular nouns only. No camera/lens brands or settings.
-  * Objective vocabulary only; never 'cute', 'beautiful', 'gorgeous', 'best'.
-- MEDIA TYPE: 'Photos' for photographic assets, 'Illustrations' for vector, drawn or 3D render assets, 'Videos' for video footage and motion clips."""
-
-LEGACY_DEFAULT_BASE_PROMPTS: Final[frozenset[str]] = frozenset({normalize_base_prompt(PREVIOUS_DEFAULT_BASE_PROMPT)})
-
-DEFAULT_BASE_PROMPT: Final[str] = """You are an expert multimodal Adobe Stock metadata architect.
-
-Analyze the visual asset (or text concept) and return valid JSON based strictly on visual evidence.
-Never guess or embellish unsupported facts. Prefer visible evidence over inference.
-
-== DETERMINISM ==
-Produce the single most probable, canonical and accurate description. Avoid poetic flourishes and obscure synonyms.
-Prefer universally searched stock terms with maximum visual ground-truth alignment.
-
-== WORKFLOW (STRICT ORDER) ==
-1. pre_generation_audit: detect which specific modules apply (detected_modules, using module ids), list literal visual
-   evidence, sweep for intellectual property and plan its neutralization, write a commercial_concept sentence (commercial
-   theme first, then literal facts), then plan the category/title strategy and keyword strategy.
-2. Then output content_type, category, title and keywords strictly following that audit and the active modules below.
-   If Additional Context is provided by the user, fuse its intent into the commercial concept.
-
-== ADOBE STOCK RULES ==
-- CATEGORY: choose the ONE most accurate category. Prefer the overarching commercial theme over literal objects
-  (a keto diet flat lay is 'Lifestyle' or 'Science', not just 'Food'; a corporate meeting is 'Business', not 'People').
-- INTELLECTUAL PROPERTY BAN: no company names, brands, products, logos, trademarks, real people, celebrities or
-  fictional characters in title or keywords. Generalize them ('iPhone' -> 'smartphone').
-- TITLE: 45 to 150 characters (hard maximum 200). Commercial concept first, then literal subjects and actions.
-  Natural English phrase in sentence case. No colons, no ALL CAPS, no keyword lists, no file extensions, no camera numbers.
-- KEYWORDS: up to 49 relevant keywords, most important first.
-  * Tier 1: the most important words mirrored from the title (commercial intent + primary literal facts).
-  * Tier 2: secondary objects, visible details, relevant conceptual extensions.
-  * Tier 3: composition, angle, colors, lighting, setting.
-  * Keep words SEPARATE ('red', 'apple', 'fresh'); compound phrases only for standard industry concepts
-    ('flat lay', 'copy space', 'white background', 'no people', 'low carb').
-  * No taxonomic dumping or synonym spam. Singular nouns only. No camera/lens brands or settings.
-  * Objective vocabulary only; never 'cute', 'beautiful', 'gorgeous', 'best'.
-- CONTENT TYPE: 'Photos' for photographic assets, 'Illustrations' for drawn, painted or 3D render assets, 'Vectors' for scalable vector graphics and icons, 'Videos' for video footage and motion clips."""
-
-DEFAULT_PROMPT_MODULES: Final[list[dict[str, str]]] = [
+BUILTIN_PROMPT_MODULES: Final[list[dict[str, str]]] = [
     {
         "slug": "people",
-        "title": "People & Human Subjects",
-        "trigger_condition": "Human subjects are visible or described.",
-        "content": "- Include gender, verifiable age group (baby, teen, adult, senior), activity, role/relationship, "
-        "clothing, facial expression and supported concepts (teamwork, fitness).\n"
-        "- Describe ethnicity or sensitive attributes ONLY if factually supported. Never guess.\n"
-        "- Use respectful, non-stereotyping wording.",
-    },
-    {
-        "slug": "objects",
-        "title": "Objects & Commercial Products",
-        "trigger_condition": "A physical object or product is the main subject.",
-        "content": "- Use the most specific singular noun possible.\n"
-        "- Identify commercial function: unlabeled container for design = mockup; clean studio object on solid "
-        "background = packshot; top-down arrangement = flat lay.\n"
-        "- Describe material, pattern, texture and arrangement when commercially relevant.\n"
-        "- If no humans are visible include 'no people'.",
-    },
-    {
-        "slug": "animals",
-        "title": "Animals & Wildlife",
-        "trigger_condition": "Animals are present.",
-        "content": "- Include common name and species; keep a scientific name together as ONE keyword.\n"
-        "- Include visible gender, age and group terms plus habitat or behavior.\n"
-        "- If no humans are visible include 'no people'.",
+        "title": "People",
+        "trigger_condition": "People are visible or described.",
+        "content": "Describe their activity respectfully. Do not guess personal attributes.",
     },
     {
         "slug": "places",
-        "title": "Places, Landmarks & Architecture",
-        "trigger_condition": "Locations, buildings or geographic scenes.",
-        "content": "- Name landmark, city, region or country ONLY if factually verified.\n"
-        "- Describe structure type, setting (rural, urban, skyline) and visible time/climate.\n"
-        "- If no humans are visible include 'no people'.",
-    },
-    {
-        "slug": "food",
-        "title": "Food, Drink & Culinary",
-        "trigger_condition": "Food, beverages or dining.",
-        "content": "- Use specific singular nouns for dish, ingredients and cookware.\n"
-        "- Describe cooking technique, stage (preparation, serving) and quality cues.\n"
-        "- If no humans are visible include 'no people'.",
-    },
-    {
-        "slug": "business",
-        "title": "Business, Industry & Labor",
-        "trigger_condition": "Corporate, industrial or workplace concepts.",
-        "content": "- Identify the exact industry field (manufacturing, finance, software).\n"
-        "- Integrate relevant workflow concepts (collaboration, efficiency, corporate).",
+        "title": "Places",
+        "trigger_condition": "A location is the main subject.",
+        "content": "Name the location only when it is certain.",
     },
     {
         "slug": "illustration",
-        "title": "Illustration, Vector & 3D Render",
-        "trigger_condition": "Non-photographic graphic assets.",
-        "content": "- State the medium explicitly in title and keywords (illustration, watercolor, vector, icon, 3d render).\n"
-        "- Describe core theme, composition and artistic style.",
+        "title": "Illustrations",
+        "trigger_condition": "The asset is not a photograph.",
+        "content": "Mention the medium in the title and keywords.",
     },
 ]
 

@@ -14,6 +14,7 @@ from app.api.v1.health import router as health_router
 from app.api.v1.router import router as api_v1_router
 from app.container import build_container
 from app.core.config import Settings, get_settings
+from app.core.default_prompts import load_default_prompts
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging, get_logger, request_id_ctx
 from app.db.base import Base
@@ -27,12 +28,15 @@ log = get_logger("main")
 def create_app(settings: Settings | None = None) -> FastAPI:
     cfg = settings or get_settings()
     cfg.validate_production_security()
+    prompts = load_default_prompts(cfg)  # a broken file stops the start instead of quietly lowering quality
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         configure_logging(cfg.log_level)
         if cfg.is_production and cfg.allow_registration_without_turnstile:
             log.warning("registration_without_turnstile_allowed")
+        if not prompts.private:
+            log.warning("private_prompts_file_missing", path=cfg.prompts_file)
         container = await build_container(cfg)
         app.state.container = container
         if cfg.is_sqlite and ":memory:" in cfg.database_url:

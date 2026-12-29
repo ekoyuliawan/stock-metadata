@@ -44,8 +44,8 @@ async def update_settings(
 
 
 @router.post("/settings/reset-prompts", response_model=AppSettingsOut)
-async def reset_prompts(session: DbSession) -> AppSettingsOut:
-    return await admin_service.reset_prompts_to_default(session)
+async def reset_prompts(session: DbSession, container: ContainerDep) -> AppSettingsOut:
+    return await admin_service.reset_prompts_to_default(session, container.settings)
 
 
 @router.get("/prompt-modules", response_model=list[PromptModuleOut])

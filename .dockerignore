@@ -13,6 +13,7 @@ metadata.db*
 .env
 .env.*
 !.env.example
+private/
 .git/
 .gitignore
 .agents/
