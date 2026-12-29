@@ -72,6 +72,8 @@ services:
       TRANSIT_STORAGE_DIR: /var/tmp/stock-metadata-transit
     volumes:
       - transit_media:/var/tmp/stock-metadata-transit
+      # The service's own prompts (DEPLOY.md). Only the web server reads them.
+      - ./private:/app/private:ro
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:

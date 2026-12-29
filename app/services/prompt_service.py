@@ -7,14 +7,14 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from app.core.constants import ADOBE_STOCK_CATEGORIES, DEFAULT_BASE_PROMPT
+from app.core.constants import ADOBE_STOCK_CATEGORIES, BUILTIN_BASE_PROMPT
 from app.domain.temporary_preview import SourceMediaKind, infer_source_media_kind, sanitize_original_filename
 from app.models import PromptModule
 from app.schemas.ai import GeneratedMetadata
 
 
 def build_system_prompt(base_prompt: str, modules: Sequence[PromptModule]) -> str:
-    base = base_prompt.strip() or DEFAULT_BASE_PROMPT
+    base = base_prompt.strip() or BUILTIN_BASE_PROMPT
     parts = [
         "# SYSTEM ROLE & UNIVERSAL RULES",
         base,
@@ -52,17 +52,13 @@ def build_user_text(*, text_input: str, user_context: str, has_image: bool, orig
     kind = infer_source_media_kind(original_filename, has_image=has_image)
     if kind == SourceMediaKind.VIDEO:
         lines.append(
-            "The attached image is a single chronological 6-frame storyboard (#1 through #6) extracted "
-            "from ONE continuous video clip. Analyze temporal progression, subject action, and camera "
-            "movement across frames #1 to #6 as one unified video scene. Set content_type to 'Videos' and "
-            "reflect video/footage motion accurately. NEVER describe or tag this asset as a collage, "
-            "grid, split-screen, contact sheet, storyboard, or montage."
+            "The attached image shows 6 frames, in order from #1 to #6, of ONE video. Describe the video as a whole, "
+            "not the frame layout. Set content_type to 'Videos'."
         )
         lines.extend(_source_context_lines(original_filename))
     elif kind == SourceMediaKind.VECTOR:
         lines.append(
-            "The attached preview was rendered from a scalable vector graphic. Set content_type to "
-            "'Vectors' and reflect vector graphic media accurately in the title and keywords."
+            "The attached preview was rendered from a vector graphic. Set content_type to 'Vectors'."
         )
         lines.extend(_source_context_lines(original_filename))
     elif kind == SourceMediaKind.RASTER:

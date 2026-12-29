@@ -104,6 +104,11 @@ SMTP_FROM=no-reply@aidoforyou.com
    - `admin@aidoforyou.com` harus kotak surat yang benar-benar dibaca. Permintaan akses, koreksi, dan hapus akun masuk ke sana dan dikerjakan dalam 3 hari.
    - Pasang cadangan tiap malam (bagian 5), karena halaman privasi menyebut cadangan disimpan 14 hari.
 
+6. **Taruh prompt asli di `private/prompts.json` sebelum stack pertama kali dinyalakan.** Repository ini publik dan hanya memuat prompt umum.
+   - File ini tidak ada di Git atau di image, jadi kirim terpisah (misalnya `scp`) ke `/opt/stock-metadata/private/prompts.json`, lalu `chmod 644` supaya container bisa membacanya. Formatnya di `private/README.md`.
+   - Sesudah menyala, log `stock-metadata-web` tidak boleh memuat `private_prompts_file_missing`. Kalau filenya baru ditaruh belakangan, nyalakan ulang `stock-metadata-web`: prompt umum yang belum diubah diganti dengan isi file.
+   - Sesudah itu prompt diubah di Admin › Settings › Prompts, dan ikut dalam cadangan database. Simpan `private/` saat memasang rilis baru.
+
 > **Catatan Shared `tmpfs` Ephemeral Transit:**
 > - Tidak ada bucket S3/R2 pihak ketiga: `stock-metadata-web`, `worker`, dan `scheduler` berbagi volume RAM `transit_media` (`tmpfs` `256m,mode=1777`) di `/var/tmp/stock-metadata-transit`.
 > - Hanya temporary preview terkompresi (<= 5 MB default, batas keras 10 MB) yang dikirim ke server; preview milik Item yang gagal otomatis kadaluarsa dalam 30 menit (`1800s`) dan dibersihkan cron GC.

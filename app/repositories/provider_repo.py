@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import ColumnElement, case, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.constants import DEFAULT_BASE_PROMPT
+from app.core.constants import BUILTIN_BASE_PROMPT
 from app.models import AIModel, AIProvider, AppSettings, PromptModule, ProviderApiKey
 
 if TYPE_CHECKING:
@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 async def get_settings_row(session: AsyncSession) -> AppSettings:
     row = await session.get(AppSettings, 1)
     if row is None:
-        row = AppSettings(id=1, base_prompt=DEFAULT_BASE_PROMPT)
+        row = AppSettings(id=1, base_prompt=BUILTIN_BASE_PROMPT)
         session.add(row)
         await session.flush()
     return row

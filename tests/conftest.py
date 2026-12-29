@@ -146,6 +146,7 @@ def build_test_settings() -> Settings:
         bootstrap_admin_email=ADMIN_EMAIL,
         bootstrap_admin_username="admin",
         bootstrap_admin_password=ADMIN_PASSWORD,
+        prompts_file="",  # never the private prompts of the computer that runs the tests
     )
 
 
