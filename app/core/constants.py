@@ -80,6 +80,12 @@ GOOGLE_LOGIN_ERRORS: Final[dict[str, str]] = {
 GOOGLE_LINKED_NOTICE: Final[str] = (
     'Your account now uses Google. To use a password again, choose "Forgot password?" on the sign-in page.'
 )
+# Added when the takeover found Models on in the account's own Connections.
+GOOGLE_LINKED_MODELS_OFF_NOTICE: Final[str] = (
+    GOOGLE_LINKED_NOTICE
+    + " The models in your own AI connections are now off. In API Connections, turn on only the ones you added"
+    " yourself."
+)
 # Shown on the privacy policy and terms of service. Change the date whenever either text changes.
 LEGAL_OPERATOR_NAME: Final[str] = "AIdoforyou.com"
 LEGAL_CONTACT_EMAIL: Final[str] = "admin@aidoforyou.com"

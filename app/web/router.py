@@ -120,7 +120,7 @@ async def google_callback(
         if signed_in.linked:
             response.set_cookie(
                 NOTICE_COOKIE,
-                "google_linked",
+                "google_linked_models_off" if signed_in.models_turned_off else "google_linked",
                 max_age=60,
                 httponly=True,
                 samesite="lax",

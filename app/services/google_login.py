@@ -27,6 +27,7 @@ from app.core.security import (
 )
 from app.db.base import utcnow
 from app.db.session import commit_with_retry
+from app.domain.catalog_scope import ByokUserScope
 from app.domain.google_identity import (
     GOOGLE_PROVIDER,
     USERNAME_FALLBACK,
@@ -63,6 +64,8 @@ class GoogleSignIn:
     session_token: str
     linked: bool
     """True once: an account made with a password was just taken over by its Google identity."""
+    models_turned_off: bool = False
+    """The takeover found Models on in the account's own Connections, and turned them off."""
 
 
 def _has_both_keys(cfg: AppSettings) -> bool:
@@ -241,7 +244,7 @@ class GoogleLoginService:
         user_agent: str | None,
         may_create: Callable[[], Awaitable[bool]],
     ) -> GoogleSignIn:
-        linked = False
+        linked = turned_off = False
         user = await user_repo.get_user_by_oauth(session, GOOGLE_PROVIDER, identity.sub)
         if user is not None:
             _require_allowed(user)
@@ -257,11 +260,11 @@ class GoogleLoginService:
                 _require_allowed(user)
                 # The same `sub` here means another request linked it after the first lookup.
                 if user.oauth_sub != identity.sub:
-                    await _link(session, user, identity)
+                    turned_off = await _link(session, user, identity)
                     linked = True
         user.last_login_at = utcnow()
         result = await auth_service.issue_session(session, self._settings, user, ip, user_agent)
-        return GoogleSignIn(session_token=result.session_token, linked=linked)
+        return GoogleSignIn(session_token=result.session_token, linked=linked, models_turned_off=turned_off)
 
     async def _create(self, session: AsyncSession, identity: GoogleIdentity) -> User:
         cfg = await provider_repo.get_settings_row(session)
@@ -283,8 +286,12 @@ def _require_allowed(user: User) -> None:
         raise GoogleLoginRefused(GoogleLoginFailure.DISABLED)
 
 
-async def _link(session: AsyncSession, user: User, identity: GoogleIdentity) -> None:
-    """Hand a password account to the Google identity that owns its address (ADR-0006)."""
+async def _link(session: AsyncSession, user: User, identity: GoogleIdentity) -> bool:
+    """Hand a password account to the Google identity that owns its address (ADR-0006).
+
+    True when Models of the account's own Connections were on and are now off: whoever set the old password
+    may have pointed one at an endpoint of theirs.
+    """
     if user.oauth_sub is not None or not identity.google_is_authoritative:
         raise GoogleLoginRefused(GoogleLoginFailure.PASSWORD_NEEDED)
     claimed = await user_repo.link_oauth(
@@ -293,6 +300,7 @@ async def _link(session: AsyncSession, user: User, identity: GoogleIdentity) -> 
     if not claimed:
         raise ConflictError("The account was linked meanwhile.")
     await user_repo.revoke_all_sessions(session, user.id)
+    return await provider_repo.deactivate_models(session, ByokUserScope(user.id)) > 0
 
 
 async def _free_username(session: AsyncSession, email: str) -> str:

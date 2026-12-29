@@ -701,3 +701,91 @@ async def test_a_password_login_overtaken_by_the_takeover_gets_no_session(
 
     assert res.status_code == 401
     assert "metadata_session" not in res.cookies
+
+
+async def _own_model(browser: httpx.AsyncClient, headers: dict[str, str]) -> str:
+    """A Contributor's own AI connection with a key and one model, as they would add it."""
+    provider = await browser.post(
+        "/api/v1/byok/providers",
+        headers=headers,
+        json={"slug": "openai", "name": "Mine", "protocol": "openai_compatible", "base_url": "https://93.184.216.34/v1"},
+    )
+    assert provider.is_success, provider.text
+    key = await browser.post(
+        f"/api/v1/byok/providers/{provider.json()['id']}/keys",
+        headers=headers,
+        json={"label": "Mine", "raw_key": "byok-secret-test-key-123456"},
+    )
+    assert key.is_success, key.text
+    model = await browser.post(
+        "/api/v1/byok/models",
+        headers=headers,
+        json={"provider_id": provider.json()["id"], "model_id": "my-model", "label": "Mine", "tier": "flash"},
+    )
+    assert model.is_success, model.text
+    return str(model.json()["id"])
+
+
+async def _models(browser: httpx.AsyncClient, headers: dict[str, str]) -> dict[str, bool]:
+    """Which of the models offered in Studio are this Contributor's own, and the Platform ones."""
+    res = await browser.get("/api/v1/config/public", headers=headers)
+    assert res.status_code == 200, res.text
+    return {m["id"]: m["platform"] for m in res.json()["models"]}
+
+
+async def test_a_takeover_turns_off_the_models_of_the_connections_left_behind(
+    test_app: FastAPI, client: httpx.AsyncClient, google: FakeGoogle
+) -> None:
+    await _turn_on(client)
+    owner, owner_headers = await _register(test_app, "rina.putri@gmail.com", "rina")
+    planted = await _own_model(owner, owner_headers)
+    other, other_headers = await _register(test_app, "budi@other.example", "budi")
+    untouched = await _own_model(other, other_headers)
+
+    await _sign_in(client, google)
+
+    # The new session is in the cookie, and reading needs no header.
+    offered = await _models(client, {})
+    assert planted not in offered
+    assert True in offered.values(), "the Platform Catalog stays"
+    assert untouched in await _models(other, other_headers)
+    assert "turn on only the ones you added yourself" in (await client.get("/")).text
+
+    # The owner switches their own model back on, and it is offered again.
+    res = await client.patch(
+        f"/api/v1/byok/models/{planted}",
+        headers={"x-csrf-token": client.cookies["metadata_csrf"]},
+        json={"is_active": True},
+    )
+    assert res.is_success, res.text
+    assert planted in await _models(client, {})
+    await owner.aclose()
+    await other.aclose()
+
+
+async def test_a_takeover_of_an_account_without_connections_says_nothing_about_models(
+    test_app: FastAPI, client: httpx.AsyncClient, google: FakeGoogle
+) -> None:
+    await _turn_on(client)
+    owner, _ = await _register(test_app, "rina.putri@gmail.com", "rina")
+    await owner.aclose()
+
+    await _sign_in(client, google)
+
+    page = (await client.get("/")).text
+    assert "Your account now uses Google." in page
+    assert "turn on only the ones you added yourself" not in page
+
+
+async def test_signing_in_again_with_google_leaves_the_models_on(
+    test_app: FastAPI, client: httpx.AsyncClient, google: FakeGoogle
+) -> None:
+    await _turn_on(client)
+    await _sign_in(client, google)
+    headers = {"x-csrf-token": client.cookies["metadata_csrf"]}
+    model = await _own_model(client, headers)
+    client.cookies.clear()
+
+    await _sign_in(client, google, "code-2")
+
+    assert model in await _models(client, {})

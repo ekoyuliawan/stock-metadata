@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.constants import (
+    GOOGLE_LINKED_MODELS_OFF_NOTICE,
     GOOGLE_LINKED_NOTICE,
     GOOGLE_LOGIN_ERRORS,
     LEGAL_CONTACT_EMAIL,
@@ -83,7 +84,8 @@ async def forgot_password_ctx(request: Request, session: AsyncSession, settings:
 
 def linked_notice(code: str | None) -> str:
     """The sentence for a one-time notice left by the last request."""
-    return GOOGLE_LINKED_NOTICE if code == "google_linked" else ""
+    notices = {"google_linked": GOOGLE_LINKED_NOTICE, "google_linked_models_off": GOOGLE_LINKED_MODELS_OFF_NOTICE}
+    return notices.get(code or "", "")
 
 
 async def legal_ctx(
