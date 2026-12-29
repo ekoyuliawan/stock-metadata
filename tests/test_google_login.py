@@ -114,7 +114,9 @@ def _claims(asked_nonce: str, **changes: Any) -> dict[str, Any]:
     return {key: value for key, value in claims.items() if value is not None}
 
 
-async def _sign_in(browser: httpx.AsyncClient, google: FakeGoogle, code: str = "code-1", **changes: Any) -> httpx.Response:
+async def _sign_in(
+    browser: httpx.AsyncClient, google: FakeGoogle, code: str = "code-1", **changes: Any
+) -> httpx.Response:
     """Press the button, come back from Google as the person `changes` describes."""
     asked = await _start(browser)
     google.people[code] = _claims(asked["nonce"], **changes)
@@ -141,7 +143,7 @@ async def _count_users(app: FastAPI) -> int:
 
 async def _user(app: FastAPI, email: str) -> User:
     async with app.state.container.session_factory() as session:
-        user = await session.scalar(select(User).where(User.email == email))
+        user: User | None = await session.scalar(select(User).where(User.email == email))
         assert user is not None
         return user
 
@@ -289,7 +291,9 @@ async def _disable(app: FastAPI, email: str) -> None:
         await session.commit()
 
 
-@pytest.mark.parametrize(("change", "code"), [(_make_admin, "admin"), (_disable, "disabled")], ids=["admin", "disabled"])
+@pytest.mark.parametrize(
+    ("change", "code"), [(_make_admin, "admin"), (_disable, "disabled")], ids=["admin", "disabled"]
+)
 @pytest.mark.parametrize("linked", [False, True], ids=["by-email", "already-linked"])
 async def test_an_admin_and_a_disabled_account_cannot_come_in_through_google(
     test_app: FastAPI, client: httpx.AsyncClient, google: FakeGoogle, change: Any, code: str, linked: bool
