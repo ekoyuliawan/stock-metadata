@@ -7,8 +7,9 @@
     python scripts/check.py postgres [args]      temporary PostgreSQL 18: migration round trip, then pytest args
     python scripts/check.py redis [args]         temporary Redis 8, then pytest args
     python scripts/check.py server               start the Production Mode stack and process one Batch in it
-    python scripts/check.py shots PATH... [--worst] [--out DIR]
-                                                 screenshots of those pages in Local Mode with demo data
+    python scripts/check.py shots PATH... [--worst] [--measure] [--out DIR]
+                                                 screenshots of those pages in Local Mode with demo data;
+                                                 --measure adds contrast, cut text and text sizes
 
 Add --full before the command to see untrimmed output.
 """
@@ -213,7 +214,7 @@ def answers(url: str, server: subprocess.Popen[bytes]) -> bool:
     return False
 
 
-def capture(node: str, work: Path, out: Path, paths: Sequence[str], *, worst: bool) -> bool:
+def capture(node: str, work: Path, out: Path, paths: Sequence[str], *, worst: bool, measure: bool) -> bool:
     password = secrets.token_urlsafe(18)
     env = app_environment(work, password)
     seed = subprocess.run(
@@ -241,6 +242,7 @@ def capture(node: str, work: Path, out: Path, paths: Sequence[str], *, worst: bo
                 "baseUrl": base_url,
                 "outDir": str(out),
                 "paths": list(paths),
+                "debugPort": free_port() if measure else None,
             }
         ),
         encoding="utf-8",
@@ -274,6 +276,7 @@ def shots(args: Sequence[str]) -> bool:
     parser = argparse.ArgumentParser(prog="check.py shots")
     parser.add_argument("paths", nargs="+", help="pages to capture, e.g. / /history /admin/users")
     parser.add_argument("--worst", action="store_true", help="fill the app with worst-case data")
+    parser.add_argument("--measure", action="store_true", help="also list what Impeccable's detector measures")
     parser.add_argument("--out", type=Path, help="folder for the images (default: a new temporary one)")
     options = parser.parse_args(args)
     for path in options.paths:
@@ -289,7 +292,7 @@ def shots(args: Sequence[str]) -> bool:
     out: Path = options.out.resolve() if options.out else Path(tempfile.mkdtemp(prefix="stockmeta-shots-"))
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="stockmeta-app-", ignore_cleanup_errors=True) as work:
-        passed = capture(node, Path(work), out, options.paths, worst=options.worst)
+        passed = capture(node, Path(work), out, options.paths, worst=options.worst, measure=options.measure)
     print(f"{'PASS' if passed else 'FAIL'} shots ({time.monotonic() - started:.0f}s) | images: {out}")
     return passed
 

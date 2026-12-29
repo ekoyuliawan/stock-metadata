@@ -7,6 +7,7 @@
 ## Alur Kerja Eko
 - **Before planning or executing any work**, and whenever Eko complains or corrects you, read `.claude/skills/alur-kerja/SKILL.md` and follow it (model and thread choice, tests, review, server access).
 - **Before designing, changing or judging how any page looks or works**, read `.claude/skills/ahli-ui-ux/SKILL.md` and take the role it describes. It holds Eko's taste. Follow `DESIGN.md` for the approved look (tokens, icons, components, placement) and compare with the images in `docs/design/k2/screens/`.
+- **Before editing a template, stylesheet or image**, read `docs/agents/ui-ticket.md`: `break-ui` and a look review with `impeccable` are mandatory before the PR, and CI checks that the PR reports both. For a new look, a kind of page without a K2 image, or a UI/UX audit, use `.claude/skills/rancang-tampilan/SKILL.md`.
 - Cloud threads are the main workplace. The laptop is only for trying the app and for work that needs the accounts or files there.
 
 ## Delivery Workflow (Issues, Features & Bugfixes)
@@ -20,7 +21,7 @@
 - Run checks only through `scripts/check.py`, which prints one line per passing step and the end of the output for a failing one. Do not pipe it through `grep`, `sed` or `tail`; put `--full` before the command when you need everything.
   - Before committing and before a PR (ruff, mypy, JS tests): `.venv\Scripts\python.exe scripts/check.py fast`, plus the related tests below. CI runs the full suite on every PR.
   - Everything at once, when a change reaches most of the suite: `.venv\Scripts\python.exe scripts/check.py`
-  - Screenshots with demo data (desktop and phone, dark and light; needs Playwright for Node, so a cloud thread): `.venv/bin/python scripts/check.py shots / /history --worst`. It fails on an element sticking out on the right or a page error.
+  - Screenshots with demo data (desktop and phone, dark and light; needs Playwright for Node, so a cloud thread): `.venv/bin/python scripts/check.py shots / /history --worst`. It fails on an element sticking out on the right or a page error. `--measure` also lists low contrast, cut text and tiny text, for you to judge.
   - Related tests: `.venv\Scripts\python.exe scripts/check.py test tests/test_x.py -k name`
   - Flaky test: `.venv\Scripts\python.exe scripts/check.py repeat 20 tests/test_x.py -k name`
   - Migrations or race conditions on PostgreSQL 18 (needs Docker running): `.venv\Scripts\python.exe scripts/check.py postgres tests`

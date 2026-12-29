@@ -52,6 +52,7 @@ Dasarnya:
 2. Baca `frontend-design` dan `impeccable` untuk arah visual, `emil-design-eng` untuk gerak.
 3. Tunjukkan pilihan sebagai gambar yang bisa diklik, dengan isi asli aplikasi. Beberapa pilihan harus langsung terlihat berbeda dari jauh, bukan variasi kecil dari satu gagasan.
 4. Lihat hasilnya di 1366×860 dan 390×844. Bandingkan dengan tabel selera di atas dan perbaiki yang paling lemah sebelum mengirim.
-5. Halaman yang sudah punya gambar K2 langsung dikerjakan mengikuti `DESIGN.md`. Susunan baru yang belum pernah dilihat Eko ditunjukkan dulu sebagai gambar. Uji dengan `break-ui`.
+5. Halaman yang sudah punya gambar K2 langsung dikerjakan mengikuti `DESIGN.md`. Susunan baru yang belum pernah dilihat Eko ditunjukkan dulu sebagai gambar.
+6. Sebelum PR, jalankan pemeriksaan wajib di `docs/agents/ui-ticket.md`: `break-ui` dan tinjauan tampilan dengan `impeccable`. Jenis halaman baru, alur yang dirombak, dan audit memakai `rancang-tampilan`.
 
 Setiap komentar Eko tentang desain masuk ke bagian "Selera Eko" pada thread yang sama. `learn-taste` membantu mengubahnya menjadi aturan.

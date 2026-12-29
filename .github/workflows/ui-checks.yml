@@ -1,0 +1,38 @@
+name: UI checks
+
+# A PR that changes how a page looks must say what break-ui and the look review found
+# (docs/agents/ui-ticket.md). Editing the PR body runs this again.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  ui-checks:
+    name: Uji tampilan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Look for both checks in the PR body
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          files=$(gh api --paginate "$PR/files?per_page=100" --jq '.[].filename')
+          if ! grep -E '^app/(templates|static/css|static/img)/' <<<"$files"; then
+            echo "No page changes its look."
+            exit 0
+          fi
+          body=$(gh api "$PR" --jq '.body // ""')
+          missing=0
+          for check in "break-ui" "Tinjauan tampilan"; do
+            grep -qi -- "$check" <<<"$body" && continue
+            missing=1
+            echo "::error::The PR body does not name \"$check\". Do it (docs/agents/ui-ticket.md), then write the result, or why it was skipped, in the PR."
+          done
+          exit "$missing"
